@@ -492,6 +492,21 @@ button{font-family:inherit}
 .lock-meta strong{color:var(--ink)}
 .lock-result-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
 .lock-tip{flex-basis:100%;margin:0;font-size:12px;color:#cbb79e;line-height:1.75}
+.lock-sms{flex-basis:100%;padding-top:14px;border-top:1px dashed rgba(0,176,186,.28);min-width:0}
+.lock-sms-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;font-weight:800;color:#cfeff2;line-height:1.6}
+.lock-sms-state{
+  padding:16px 14px;border-radius:11px;border:1px dashed rgba(0,176,186,.28);
+  background:rgba(0,0,0,.22);font-size:12.5px;color:var(--muted);line-height:1.8;text-align:center;
+}
+.lock-sms-state .h-btn-ghost{margin-top:10px}
+.lock-sms-state.is-error{border-color:rgba(220,100,80,.4);background:rgba(200,70,50,.1);color:#ffc2b6}
+.lock-sms-hint{margin-top:8px;font-size:11.5px;color:#cbb79e;word-break:break-all}
+.lock-sms-list{display:flex;flex-direction:column;gap:10px}
+.lock-sms-item{padding:12px 14px;border-radius:11px;background:rgba(0,0,0,.28);border:1px solid rgba(230,152,74,.2);min-width:0}
+.lock-sms-code{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lock-sms-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:7px;font-size:11.5px;color:var(--muted);line-height:1.7}
+.lock-sms-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+.lock-sms-foot{margin-top:12px;display:flex;justify-content:center}
 .h-list{display:flex;flex-direction:column;gap:10px}
 .h-item{
   display:flex;align-items:center;gap:16px;flex-wrap:wrap;
@@ -1313,6 +1328,6 @@ function renderSphere(now){
 
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
-<script src="helper.js?v=20261220b"></script>
+<script src="helper.js?v=20261220c"></script>
 </body>
 </html>

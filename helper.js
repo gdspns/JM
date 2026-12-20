@@ -100,8 +100,21 @@
       btnLocking: '获取中…',
       lockPrice: '本次费用',
       lockAppLabel: '项目',
-      lockTip: '号码已锁定，可前往「我的号码」订阅保留；收到的验证码会显示在「验证码记录」中（需在 PingMe 后台配置回调地址）。',
+      lockTip: '号码已锁定；收到的短信验证码会直接显示在下方（每 5 秒自动刷新，需在 PingMe 后台配置短信回调地址）。',
       btnGoNumbers: '查看我的号码',
+      btnSubKeep: '订阅保留（自动续费）',
+      lockSubscribed: '已订阅（按月自动续费）',
+      lockSmsTitle: '以下将显示您收到的验证码短信：',
+      lockSmsEmpty: '等待验证码短信… 在目标 App/网站输入上面的号码并请求发送验证码，收到后会自动显示在这里。',
+      lockSmsWaitingHint: '一直收不到？请确认 PingMe 后台的短信回调地址为 {cb}',
+      lockSmsLoading: '正在加载短信…',
+      lockSmsError: '短信加载失败：{msg}',
+      btnNewNumber: '换个新号试试',
+      btnCopyText: '复制短信全文',
+      confirmNewNumber: '将重新获取一个新号码并再次扣除本次费用 {price}，确定继续吗？',
+      confirmNewNumberNoPrice: '将重新获取一个新号码并再次计费，确定继续吗？',
+      newNumberDone: '已获取新号码，请重新发送验证码',
+      smsRefresh: '刷新短信',
 
       numbersDesc: '仅展示你名下未过期的号码（用户之间相互隔离，其他用户的号码不会出现在这里）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
       btnRefresh: '刷新',
@@ -306,8 +319,21 @@
       btnLocking: 'Getting…',
       lockPrice: 'Charge',
       lockAppLabel: 'Project',
-      lockTip: 'The number is locked. Subscribe it under "My Numbers" to keep it. Incoming codes appear under "Verification Codes" (a callback URL is required).',
+      lockTip: 'Number locked. Incoming SMS codes appear right below (auto-refresh every 5s; requires the callback URL configured in PingMe).',
       btnGoNumbers: 'View My Numbers',
+      btnSubKeep: 'Keep it (subscribe, auto-renew)',
+      lockSubscribed: 'Subscribed (monthly auto-renew)',
+      lockSmsTitle: 'Verification codes you receive will appear below:',
+      lockSmsEmpty: 'Waiting for SMS… Enter the number above in the target app/site and request a code; it will show up here automatically.',
+      lockSmsWaitingHint: 'Still nothing? Make sure the SMS callback URL in PingMe is set to {cb}',
+      lockSmsLoading: 'Loading messages…',
+      lockSmsError: 'Failed to load SMS: {msg}',
+      btnNewNumber: 'Try another number',
+      btnCopyText: 'Copy full text',
+      confirmNewNumber: 'A new number will be locked and {price} will be charged again. Continue?',
+      confirmNewNumberNoPrice: 'A new number will be locked and charged again. Continue?',
+      newNumberDone: 'New number locked. Please request the code again.',
+      smsRefresh: 'Refresh SMS',
 
       numbersDesc: 'Only unexpired numbers owned by you are shown (users are isolated from each other). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
       btnRefresh: 'Refresh',
@@ -528,6 +554,9 @@
     lockBusy: false,
     lockError: null,
     lockResult: null,
+    lockMessages: null,
+    lockMessagesLoading: false,
+    lockMessagesError: '',
     lastApp: '',
     lastCountry: 'US',
     lastReuse: '',
@@ -991,6 +1020,9 @@
     state.messages = null;
     state.messagesError = null;
     state.lockResult = null;
+    state.lockMessages = null;
+    state.lockMessagesLoading = false;
+    state.lockMessagesError = '';
     state.lockError = null;
     state.lastReuse = '';
     state.tab = 'get';
@@ -1022,6 +1054,9 @@
     state.messages = null;
     state.messagesError = null;
     state.lockResult = null;
+    state.lockMessages = null;
+    state.lockMessagesLoading = false;
+    state.lockMessagesError = '';
     state.lockError = null;
     state.busyAction = null;
     state.inboxFilterNumber = '';
@@ -1040,6 +1075,11 @@
     state.numbersLoading = false;
     state.messagesLoading = false;
     state.appsLoading = false;
+    state.lockBusy = false;
+    state.lockResult = null;
+    state.lockMessages = null;
+    state.lockMessagesLoading = false;
+    state.lockMessagesError = '';
     state.busyAction = null;
     state.inboxFilterNumber = '';
     closeDrawer(true);
@@ -1215,6 +1255,57 @@
     }
   }
 
+  // 获取号码结果下方：拉取该号码收到的短信（与「验证码记录」数据一致，仅当前号码）
+  // 获取号码后后台同步一次订阅状态（复用旧号码时避免把已订阅显示成未订阅）
+  async function syncLockNumberState(target) {
+    if (!target) return;
+    try {
+      const d = await api('/api/pingme/numbers');
+      const list = Array.isArray(d.numbers) ? d.numbers : [];
+      state.numbers = list;
+      if (!state.lockResult || normDigits(state.lockResult.number) !== normDigits(target)) return;
+      const nd = normDigits(target);
+      const hit = list.find((n) => normDigits(n.phone) === nd || (nd.length >= 6 && normDigits(n.phone).endsWith(nd.slice(-6))));
+      const nowSubscribed = !!(hit && Number(hit.subStatus) === 1);
+      if (state.lockResult.subscribed !== nowSubscribed) {
+        state.lockResult.subscribed = nowSubscribed;
+        if (state.tab === 'get') renderPanel();
+      }
+    } catch (err) { /* 忽略：不影响获取号码与短信显示 */ }
+  }
+
+  async function loadLockMessages(silent) {
+    const r = state.lockResult;
+    if (!r || !r.number) return;
+    if (state.lockMessagesLoading) return;
+    if (!isConfigured()) { if (!silent) renderPanel(); return; }
+    const target = r.number;
+    if (!silent) {
+      state.lockMessagesLoading = true;
+      state.lockMessagesError = '';
+      renderPanel();
+    }
+    try {
+      const query = new URLSearchParams({ limit: '20', to: target });
+      const d = await api('/api/pingme/messages?' + query.toString());
+      const fresh = Array.isArray(d.messages) ? d.messages : [];
+      if (!state.lockResult || state.lockResult.number !== target) { state.lockMessagesLoading = false; return; }
+      const before = (state.lockMessages || []).map((m) => m.id).join(',');
+      const after = fresh.map((m) => m.id).join(',');
+      state.lockMessages = fresh;
+      state.lockMessagesError = '';
+      state.lockMessagesLoading = false;
+      if (!silent || before !== after) {
+        if (state.tab === 'get' && state.lockResult && state.lockResult.number === target) renderPanel();
+      }
+    } catch (err) {
+      state.lockMessagesLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.lockMessagesError = err.message;
+      if (!silent && state.tab === 'get') renderPanel();
+    }
+  }
+
   async function loadBilling(force) {
     if (state.billingLoading) return;
     if (!force && state.billing) return;
@@ -1283,10 +1374,9 @@
   function startPolling() {
     stopPolling();
     state.pollTimer = setInterval(() => {
-      if (!state.user || state.tab !== 'inbox') return;
-      if (!isConfigured()) return;
-      if (document.hidden) return;
-      loadMessages(true);
+      if (!state.user || !isConfigured() || document.hidden) return;
+      if (state.tab === 'inbox') loadMessages(true);
+      else if (state.tab === 'get' && state.lockResult && state.lockResult.number) loadLockMessages(true);
     }, 5000);
   }
 
@@ -1343,6 +1433,60 @@
     renderDrawer();
   }
 
+  function viewLockSmsItem(m) {
+    const code = m.code || '';
+    const metaBits = [];
+    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(m.app) + '</span>');
+    if (m.from) metaBits.push('<span>' + esc(t('inboxFrom')) + sep() + esc(m.from) + '</span>');
+    const timeText = fmtTime(m.time) || fmtTime(m.receivedAt);
+    if (timeText) metaBits.push('<span>' + esc(t('inboxTime')) + sep() + esc(timeText) + '</span>');
+    return '' +
+      '<div class="lock-sms-item">' +
+        '<div class="lock-sms-code">' +
+          (code
+            ? '<span class="msg-code">' + esc(code) + '</span>' +
+              '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(code) + '" aria-label="' + esc(t('copyCode')) + '" title="' + esc(t('copyCode')) + '">' + ICON_COPY + '</button>'
+            : '<span class="h-badge">' + esc(t('noCode')) + '</span>') +
+        '</div>' +
+        '<p class="msg-text">' + esc(m.text || '') + '</p>' +
+        '<div class="lock-sms-meta">' + metaBits.join('') + '</div>' +
+        '<div class="lock-sms-actions">' +
+          (code ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="copy" data-copy="' + esc(code) + '">' + esc(t('copyCode')) + '</button>' : '') +
+          '<button class="h-btn-ghost h-btn-sm" type="button" data-action="copy" data-copy="' + esc(m.text || '') + '">' + esc(t('btnCopyText')) + '</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function viewLockSms() {
+    const r = state.lockResult;
+    if (!r || !r.number) return '';
+    const cb = callbackUrl();
+    let body;
+    if (state.lockMessagesError) {
+      body = '<div class="lock-sms-state is-error">' + esc(t('lockSmsError', { msg: state.lockMessagesError })) +
+        '<div><button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-lock-messages">' + esc(t('btnRefresh')) + '</button></div></div>';
+    } else if (state.lockMessagesLoading && state.lockMessages === null) {
+      body = '<div class="lock-sms-state"><span class="h-loading"><span class="h-spinner"></span>' + esc(t('lockSmsLoading')) + '</span></div>';
+    } else if (!state.lockMessages || !state.lockMessages.length) {
+      body = '<div class="lock-sms-state">' +
+        '<div>' + esc(t('lockSmsEmpty')) + '</div>' +
+        '<div class="lock-sms-hint">' + esc(t('lockSmsWaitingHint', { cb: cb })) + '</div>' +
+        '</div>';
+    } else {
+      body = '<div class="lock-sms-list">' + state.lockMessages.map(viewLockSmsItem).join('') + '</div>';
+    }
+    return '<div class="lock-sms">' +
+      '<div class="lock-sms-head">' +
+        '<span>' + esc(t('lockSmsTitle')) + '</span>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-lock-messages">' + ICON_REFRESH + '<span>' + esc(t('smsRefresh')) + '</span></button>' +
+      '</div>' +
+      body +
+      '<div class="lock-sms-foot">' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="new-lock-number">' + esc(t('btnNewNumber')) + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
   function viewGet() {
     const options = (state.apps || []).map((a) =>
       '<option value="' + esc(a.app) + '" label="' + esc(a.name) + '"></option>'
@@ -1358,6 +1502,9 @@
       if (r.price !== null && r.price !== undefined && r.price !== '') {
         meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>$' + esc(r.price) + '</strong></span>';
       }
+      const subCtrl = r.subscribed
+        ? '<span class="h-badge is-on">' + esc(t('lockSubscribed')) + '</span>'
+        : '<button class="h-btn h-btn-sm" type="button" data-action="sub" data-app="' + esc(r.app) + '" data-number="' + esc(r.number) + '">' + esc(t('btnSubKeep')) + '</button>';
       resultHtml +=
         '<div class="lock-result">' +
           '<div class="lock-result-main">' +
@@ -1367,9 +1514,11 @@
             '<div class="lock-meta">' + meta + '</div>' +
           '</div>' +
           '<div class="lock-result-actions">' +
-            '<button class="h-btn h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
+            subCtrl +
+            '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
           '</div>' +
           '<p class="lock-tip">' + esc(t('lockTip')) + '</p>' +
+          viewLockSms() +
         '</div>';
     }
 
@@ -1804,14 +1953,22 @@
     try {
       await api(action === 'sub' ? '/api/pingme/sub' : '/api/pingme/unsub', { method: 'POST', body: { app: app, number: number } });
       state.busyAction = null;
+      if (state.lockResult && normDigits(state.lockResult.number) === normDigits(number)) {
+        state.lockResult.subscribed = action === 'sub';
+      }
       toast(t(action === 'sub' ? 'subSuccess' : 'unsubSuccess'));
       await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
+      if (!state.numbers || !state.numbers.length) renderPanel();
     } catch (err) {
       state.busyAction = null;
       if (err.status === 401) { onSessionExpired(); return; }
       renderPanel();
       toast(err.message, true);
     }
+  }
+
+  function normDigits(value) {
+    return String(value || '').replace(/\D/g, '');
   }
 
   async function submitLock(e) {
@@ -1822,26 +1979,78 @@
     if (!app) {
       state.lockError = t('errAppRequired');
       state.lockResult = null;
+      state.lockMessages = null;
       renderPanel();
       return;
     }
     state.lockBusy = true;
     state.lockError = null;
     state.lockResult = null;
+    state.lockMessages = null;
+    state.lockMessagesLoading = false;
+    state.lockMessagesError = '';
     renderPanel();
     try {
       const d = await api('/api/pingme/lock', {
         method: 'POST',
         body: { app: app, countryCode: state.lastCountry || 'US', number: state.lastReuse || '' }
       });
-      state.lockResult = { number: d.number || '', price: d.price, app: app };
+      state.lockResult = { number: d.number || '', price: d.price, app: app, subscribed: false };
       state.numbers = null; // 下次进入「我的号码」重新拉取
     } catch (err) {
+      state.lockBusy = false;
       if (err.status === 401) { onSessionExpired(); return; }
       state.lockError = err.message;
+      renderPanel();
+      return;
     }
     state.lockBusy = false;
     renderPanel();
+    if (state.lockResult && state.lockResult.number) {
+      loadLockMessages(false);
+      syncLockNumberState(state.lockResult.number);
+    }
+  }
+
+  // 「换个新号试试」：确认后直接重新锁定一个新号码（会再次计费）
+  async function reLockNew() {
+    if (state.lockBusy) return;
+    const r = state.lockResult;
+    if (!r) return;
+    const price = r.price !== null && r.price !== undefined && r.price !== '' ? '$' + r.price : '';
+    const msg = price ? t('confirmNewNumber', { price: price }) : t('confirmNewNumberNoPrice');
+    if (!window.confirm(msg)) return;
+    const app = (r.app || state.lastApp || '').trim();
+    if (!app) return;
+    state.lastReuse = '';
+    state.lockBusy = true;
+    state.lockError = null;
+    state.lockResult = null;
+    state.lockMessages = null;
+    state.lockMessagesLoading = false;
+    state.lockMessagesError = '';
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/lock', {
+        method: 'POST',
+        body: { app: app, countryCode: state.lastCountry || 'US', number: '' }
+      });
+      state.lockResult = { number: d.number || '', price: d.price, app: app, subscribed: false };
+      state.numbers = null;
+    } catch (err) {
+      state.lockBusy = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.lockError = err.message;
+      renderPanel();
+      return;
+    }
+    state.lockBusy = false;
+    renderPanel();
+    toast(t('newNumberDone'));
+    if (state.lockResult && state.lockResult.number) {
+      loadLockMessages(false);
+      syncLockNumberState(state.lockResult.number);
+    }
   }
 
   function selectedPayMethod() {
@@ -2068,6 +2277,8 @@
           return;
         }
         if (action === 'goto-numbers') { switchTab('numbers'); return; }
+        if (action === 'refresh-lock-messages') { loadLockMessages(false); return; }
+        if (action === 'new-lock-number') { reLockNew(); return; }
         if (action === 'open-number') { openDrawer(btn.dataset.key || ''); return; }
         if (action === 'receive') { openInboxFor(btn.dataset.number || ''); return; }
         if (action === 'clear-inbox-filter') { state.inboxFilterNumber = ''; state.messages = null; loadMessages(false); return; }
@@ -2084,6 +2295,8 @@
         }
         if (action === 'use-app') {
           state.lastApp = btn.dataset.app || '';
+          const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === state.lastApp.toLowerCase());
+          if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || ''))) state.lastCountry = 'GB';
           switchTab('get');
           const input = $('#lockApp');
           if (input) { input.focus(); }
@@ -2097,6 +2310,17 @@
         if (e.target && e.target.id === 'lockForm') submitLock(e);
         else if (e.target && e.target.id === 'rechargeForm') submitRecharge(e);
         else if (e.target && e.target.id === 'kycForm') submitKyc(e);
+      });
+      // 选了带「推荐英国 +44」标注的项目（如 chatgpt）时自动切到英国
+      panel.addEventListener('change', (e) => {
+        if (!e.target || e.target.id !== 'lockApp') return;
+        state.lastApp = e.target.value.trim();
+        const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === state.lastApp.toLowerCase());
+        if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || ''))) {
+          const sel = $('#lockCountry');
+          if (sel) sel.value = 'GB';
+          state.lastCountry = 'GB';
+        }
       });
       panel.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
