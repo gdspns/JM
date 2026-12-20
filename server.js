@@ -745,17 +745,15 @@ async function handleCreateOrder(req, res) {
           if (isAlipaySignatureError(err.message)) throw err;
           console.warn('[alipay] 当面付预下单不可用，改用网页支付链接生成二维码：', err.message);
         }
-        payUrl = mobile
-          ? alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject })
-          : alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+        // 统一使用手机网站支付（wap）收银台链接：电脑/手机浏览器均可打开；
+        // 电脑网站支付（page.pay）需单独签约，未签约时会报 insufficient-isv-permissions。
+        payUrl = alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject });
         if (!precreateOk) {
-          qrCode = alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+          qrCode = payUrl;
           payChannel = 'qr-url';
         }
       } else {
-        payUrl = mobile
-          ? alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject })
-          : alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+        payUrl = alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject });
       }
     } catch (err) {
       console.error('[alipay] 下单失败：', err.message);
