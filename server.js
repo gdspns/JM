@@ -1666,10 +1666,10 @@ function maskPhoneNumber(phone) {
   let cc = '', local = digits;
   if (digits.length === 11 && digits.charAt(0) === '1') { cc = '+1'; local = digits.slice(1); }
   else if (digits.length === 12 && digits.slice(0, 2) === '44') { cc = '+44'; local = digits.slice(2); }
-  let maskedLocal;
-  if (local.length >= 8) maskedLocal = local.slice(0, 3) + '****' + local.slice(-4);
-  else if (local.length >= 5) maskedLocal = local.slice(0, 1) + '****' + local.slice(-2);
-  else maskedLocal = '****';
+  // 只保留后 4 位（如 +1 ******2836），其余每一位都打码，避免多账号并行猜号
+  const stars = local.length > 4 ? local.length - 4 : 4;
+  const tail = local.length > 4 ? local.slice(-4) : '';
+  const maskedLocal = '*'.repeat(stars) + tail;
   return cc ? cc + ' ' + maskedLocal : maskedLocal;
 }
 function insufficientSmsError(gate) {

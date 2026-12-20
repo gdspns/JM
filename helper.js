@@ -564,7 +564,7 @@
   function splitPhone(raw) {
     const s = String(raw === null || raw === undefined ? '' : raw).trim();
     if (s.indexOf('*') !== -1) {
-      // 打码号码（如 "+1 442****2836"）：保留星号，只拆国家码标签
+      // 打码号码（如 "+1 ******2836"）：保留星号，只拆国家码标签
       const m = s.match(/^\+(\d{1,3})\s*(.+)$/);
       if (m) return { cc: '+' + m[1], local: m[2].replace(/\s+/g, '') };
       return { cc: '', local: s.replace(/\s+/g, '') };
