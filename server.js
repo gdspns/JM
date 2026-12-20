@@ -23,16 +23,11 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = __dirname;
-const DATA_DIR = process.env.JM_DATA_DIR ? path.resolve(process.env.JM_DATA_DIR) : path.join(ROOT, 'data');
-const Store = require('./lib/store').Store;
-const sha = require('./lib/store').sha;
-const rand = require('./lib/store').token;
-const captcha = require('./lib/captcha');
-const mailer = require('./lib/mailer');
-const alipay = require('./lib/alipay');
 
 /* ------------------------------------------------------------------ *
- * 配置：优先读取进程环境变量，其次读取项目根目录的 .env 文件
+ * 配置：优先读取进程环境变量，其次读取项目根目录的 .env 文件。
+ * 必须在 require 各 lib 与计算 DATA_DIR 之前加载：
+ * lib/mailer.js、lib/alipay.js 在模块顶层就会快照 process.env。
  * ------------------------------------------------------------------ */
 function loadEnvFile(file) {
   if (!fs.existsSync(file)) return;
@@ -50,6 +45,18 @@ function loadEnvFile(file) {
   }
 }
 loadEnvFile(path.join(ROOT, '.env'));
+
+const DATA_DIR = process.env.JM_DATA_DIR ? path.resolve(process.env.JM_DATA_DIR) : path.join(ROOT, 'data');
+const Store = require('./lib/store').Store;
+const sha = require('./lib/store').sha;
+const rand = require('./lib/store').token;
+const captcha = require('./lib/captcha');
+const mailer = require('./lib/mailer');
+const alipay = require('./lib/alipay');
+
+/* ------------------------------------------------------------------ *
+ * 运行时配置（.env 已在上方加载完毕）
+ * ------------------------------------------------------------------ */
 
 const CONFIG = {
   port: parseInt(process.env.PORT || '3000', 10) || 3000,
@@ -1681,6 +1688,8 @@ function serveStatic(req, res, rawPath) {
   let pathname;
   try { pathname = decodeURIComponent(rawPath); } catch { return sendText(res, 400, 'Bad Request'); }
   if (pathname === '/') pathname = '/index.html';
+  // 后台入口：/admin 与 /admin/ 都指向同一个登录页 admin.html
+  if (pathname === '/admin' || pathname === '/admin/') pathname = '/admin.html';
   if (pathname === '/favicon.ico') { res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' }); return res.end(); }
   if (!STATIC_ALLOW.test(pathname)) return sendText(res, 404, 'Not Found');
   const filePath = path.join(ROOT, pathname);
@@ -1983,12 +1992,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const allowPortShift = /^(1|true|yes)$/i.test(process.env.JM_ALLOW_PORT_SHIFT || '');
+
 function listenOn(port, attempt) {
   const onError = (err) => {
-    if (err && err.code === 'EADDRINUSE' && attempt < 10) {
+    if (err && err.code === 'EADDRINUSE' && allowPortShift && attempt < 10) {
       console.warn(`端口 ${port} 已被占用，尝试使用端口 ${port + 1}`);
       setTimeout(() => listenOn(port + 1, attempt + 1), 30);
       return;
+    }
+    if (err && err.code === 'EADDRINUSE') {
+      console.error(`服务启动失败：端口 ${port} 已被占用。反代端口必须固定，请释放该端口后重启（如确需自动顺延端口请设置 JM_ALLOW_PORT_SHIFT=1）。`);
+      process.exit(1);
     }
     console.error('服务启动失败：', err);
     process.exit(1);
@@ -2002,7 +2017,7 @@ function listenOn(port, attempt) {
     console.log('');
     console.log('  JM 网站服务已启动');
     console.log(`  页面地址:      ${base}/`);
-    console.log(`  管理后台:      ${base}/admin.html`);
+    console.log(`  管理后台:      ${base}/admin`);
     console.log(`  存储引擎:      ${store.kind === 'supabase' ? 'Supabase PostgreSQL（分表：jm_admins / jm_users / jm_orders / jm_ledger 等）' : store.kind === 'sqlite' ? 'SQLite (WAL)' : 'JSON 文件（建议切换 Supabase）'}`);
     console.log(`  验证码接口 Key: ${pingmeConfigured() ? '已配置（来自环境变量）' : '未配置（请在 .env 填写 PINGME_APP_KEY / PINGME_USER_ID）'}`);
     console.log(`  管理后台:      ${adminAccountsCount() ? '管理员 ' + adminAccountsCount() + ' 个（存储于数据库 jm_admins 表）' : '无管理员账号（请配置 ADMIN_LOGIN_* 作为初始管理员）'}${CONFIG.adminToken ? '，兼容 ADMIN_TOKEN' : ''}`);

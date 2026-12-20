@@ -19,6 +19,9 @@ a{color:var(--gold-2)}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
   background:radial-gradient(900px 500px at 12% -10%,rgba(224,170,90,.14),transparent 70%),radial-gradient(700px 500px at 95% 10%,rgba(188,110,45,.10),transparent 70%)}
 .layout{position:relative;z-index:1;display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+/* 未通过登录校验前，后台界面完全不显示，只展示登录窗口 */
+body:not(.authed) .layout{display:none}
+body:not(.authed) .drawer,body:not(.authed) .toast{display:none}
 .side{border-right:1px solid var(--line);background:rgba(18,11,5,.86);padding:20px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh;overflow:auto}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;border-bottom:1px solid var(--line);margin-bottom:10px}
 .brand .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(145deg,#e0aa5a,#a9662c);color:#241506;font-weight:900;font-size:18px}
@@ -128,7 +131,7 @@ tr:hover td{background:rgba(224,170,90,.04)}
   </main>
 </div>
 
-<div class="overlay" id="loginOverlay">
+<div class="overlay show" id="loginOverlay">
   <div class="dialog">
     <h2>管理员登录</h2>
     <p>管理员账号与密码以加盐哈希保存在数据库 <span class="mono">jm_admins</span> 表，登录会话同样入库；浏览器只保存 HttpOnly Cookie，12 小时有效。</p>

@@ -77,8 +77,12 @@
   }
 
   function showLogin() {
+    // 未登录时隐藏整个后台界面，只显示登录窗口
+    document.body.classList.remove('authed');
+    const drawer = $('#drawer');
+    if (drawer) drawer.classList.remove('show');
     $('#loginOverlay').classList.add('show');
-    if (!state.authed) setTimeout(() => $('#adminEmail').focus(), 60);
+    setTimeout(() => $('#adminEmail').focus(), 60);
   }
   function hideLogin() { $('#loginOverlay').classList.remove('show'); }
 
@@ -93,6 +97,7 @@
       state.authed = true;
       state.email = d.email || email;
       $('#adminPassword').value = '';
+      document.body.classList.add('authed');
       hideLogin();
       const o = await api('/api/admin/overview');
       $('#storeKind').textContent = '存储：' + storeLabel(o.store);
@@ -568,7 +573,8 @@
   $('#logoutBtn').addEventListener('click', async () => {
     try { await api('/api/admin/logout', { method: 'POST' }); } catch { /* ignore */ }
     state.authed = false;
-    $('#content').innerHTML = empty('已退出');
+    document.body.classList.remove('authed');
+    $('#content').innerHTML = '';
     showLogin();
   });
   $('#loginBtn').addEventListener('click', doLogin);
@@ -584,6 +590,7 @@
   api('/api/admin/session').then((d) => {
     state.authed = true;
     state.email = d.email || '';
+    document.body.classList.add('authed');
     hideLogin();
     render();
   }).catch(() => showLogin());

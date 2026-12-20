@@ -10,7 +10,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 ```
 
 - 用户前台：`http://127.0.0.1:3000/`
-- 管理后台：`http://127.0.0.1:3000/admin.html`（管理员账号密码存数据库 `jm_admins` 表；`.env` 中的 `ADMIN_LOGIN_*` 只用于首次初始化）
+- 管理后台：`http://127.0.0.1:3000/admin`（等价 `/admin.html`；未登录只显示登录窗口，不展示后台界面。管理员账号密码存数据库 `jm_admins` 表；`.env` 中的 `ADMIN_LOGIN_*` 只用于首次初始化）
 
 必须在由 `server.js` 提供的地址访问（不能直接双击 `index.html`）。
 
@@ -18,7 +18,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 
 | 变量 | 说明 |
 | --- | --- |
-| `PORT` / `HOST` | 监听端口与地址，默认 `3000` / `127.0.0.1`；公网部署设 `HOST=0.0.0.0` |
+| `PORT` / `HOST` | 监听端口与地址，本地默认 `3000` / `127.0.0.1`；宝塔生产固定 `PORT=18120`、`HOST=127.0.0.1`（由 Nginx 反代，不监听公网） |
 | `PUBLIC_BASE_URL` | 对外域名，用于生成短信回调地址，如 `https://jm.example.com` |
 | `TRUST_PROXY` | 反向代理后设为 `1`，启用 Secure Cookie / 获取真实 IP |
 | `PINGME_APP_KEY` / `PINGME_USER_ID` | PingMe 开通后提供的 `x-app-key` 与 `userId`，只保存在服务端 |
@@ -89,10 +89,94 @@ node server.js           # 默认 http://127.0.0.1:3000
 7. secret key 绕过 RLS、权限等同管理员，**只能放服务端 `.env`**，不得写入前端、截图或提交仓库；如已泄露请在 Supabase 后台轮换。连接失败时服务直接报错，不会静默写回本地文件。
 
 ### 生产部署
-- `node:sqlite` 存储（WAL + 跨进程文件锁），老版本 Node 自动回退 JSON 文件；配置 Supabase 后由外部 PostgreSQL 分表接管。
+- `node:sqlite` 存储（Node 22.5+，WAL + 跨进程文件锁），老版本 Node 自动回退 JSON 文件；配置 Supabase 后由外部 PostgreSQL 分表接管。
 - 反向代理后支持 `X-Forwarded-Proto` Secure Cookie、真实 IP、HSTS。
 - 短信回调支持 token 校验；公网部署必须配置 `PINGME_CALLBACK_TOKEN` 与 `PUBLIC_BASE_URL`。
 - 邮件、实名资料、余额流水全部服务端保存；敏感文件（`server.js`/`.env`/`data/`）不对外暴露。
+
+### 宝塔单机生产部署（jm.ip520.top）
+固定环境约定（Supervisor 以 `www` 用户运行 `node server.js`，工作目录为站点根）：
+
+- 站点根目录：`/www/wwwroot/jm.ip520.top`，域名 `https://jm.ip520.top`（Cloudflare 橙云代理）。
+- Node 版本 `/usr/bin/node` **v18.19.1**：代码保持兼容 Node 18；`node:sqlite` 在 18 不可用，启动时会自动回退 JSON（仅开发用），生产存储务必用 Supabase。
+- 监听地址固定 `127.0.0.1:18120`，不监听 `0.0.0.0`；端口被占用时默认直接报错退出（不会自动漂移到 18121 造成 502），只有显式设置 `JM_ALLOW_PORT_SHIFT=1` 才允许顺延重试。
+- 生产 `.env` 放在 `/www/wwwroot/jm.ip520.top/.env`：`chown www:www .env && chmod 600 .env`，不提交 git。启动时**先加载 `.env` 再加载各 lib 并计算数据目录**，单独运行 `node server.js` 时 `MAIL_*`、`ALIPAY_*`、`JM_DATA_DIR` 等全部生效。
+- 先在 Supabase 控制台 SQL Editor 执行 `supabase/schema.sql`。
+
+生产 `.env` 必填键：
+
+```ini
+PORT=18120
+HOST=127.0.0.1
+PUBLIC_BASE_URL=https://jm.ip520.top
+TRUST_PROXY=1
+JM_STORE=supabase
+JM_DATA_DIR=/www/bt-apps/data/jm   # 仅 JSON 回退时使用，运维已建目录并授权 www 可写
+SUPABASE_URL=                      # Supabase 项目地址
+SUPABASE_SECRET_KEY=               # Supabase 服务端密钥（sb_secret_ 开头）
+```
+
+其余按功能填写：`PINGME_APP_KEY`、`PINGME_USER_ID`、`PINGME_CALLBACK_TOKEN`、`PINGME_API_BASE`；`ADMIN_LOGIN_EMAIL` / `ADMIN_LOGIN_SALT` / `ADMIN_LOGIN_HASH`（首次初始化管理员）；`MAIL_*` / `SMTP_*`、`ALIPAY_*` 可留空，直接在管理后台「邮件与支付」填写并保存到数据库。
+
+Supervisor 配置示例（宝塔「Supervisor 管理器」）：
+
+```ini
+[program:jm]
+command=/usr/bin/node server.js
+directory=/www/wwwroot/jm.ip520.top
+user=www
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+environment=NODE_ENV="production"
+```
+
+Nginx 配置要点（SSL 证书在宝塔面板申请；Cloudflare 橙云下用 Full (strict)）：
+
+```nginx
+# http 块内：真实客户端 IP，优先 CF-Connecting-IP
+map $http_cf_connecting_ip $jm_client_ip {
+    default $http_cf_connecting_ip;
+    ""      $remote_addr;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name jm.ip520.top;
+    root /www/wwwroot/jm.ip520.top;
+    index index.html;
+
+    # 后台入口：https://jm.ip520.top/admin 与 /admin/ 都指向 admin.html（未登录只显示登录窗口）
+    location = /admin  { try_files /admin.html =404; }
+    location = /admin/ { try_files /admin.html =404; }
+
+    # 静态文件直出（仅白名单）
+    location ~ ^/(index\.html|admin\.html|helper\.js|admin\.js|terms\.html|privacy\.html)$ { try_files $uri =404; }
+    location ~ ^/assets/[A-Za-z0-9._-]+\.(png|svg|webp|jpg|jpeg|gif|css|js)$ { try_files $uri =404; }
+
+    # 敏感路径一律 404
+    location ~ ^/(server\.js|lib/|data/|supabase/|\.env|\.git|README) { return 404; }
+
+    # API 反代到固定端口 18120（含 PingMe 回调、支付宝 notify/return，不加 Cookie/登录校验）
+    location /api/ {
+        proxy_pass http://127.0.0.1:18120;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $jm_client_ip;
+        proxy_set_header X-Forwarded-For $jm_client_ip;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host jm.ip520.top;
+        proxy_read_timeout 60s;
+    }
+
+    location / { return 404; }
+}
+```
+
+- 回调地址：PingMe `https://jm.ip520.top/api/pingme/callback`（保留 `PINGME_CALLBACK_TOKEN` 校验），支付宝 `https://jm.ip520.top/api/alipay/notify` 与 `https://jm.ip520.top/api/alipay/return`。这些路由不需要登录或 Cookie。
+- 静态白名单：`/index.html`、`/admin.html`、`/helper.js`、`/admin.js`、`/terms.html`、`/privacy.html`、`/assets/*`（png/svg/webp/jpg/jpeg/gif/css/js）；`/admin`、`/admin/` 为 `admin.html` 的别名路由，未新增根目录静态文件。
+- 后台登录状态校验通过前，`admin.html` 不渲染后台布局（仅展示登录窗口）；所有管理接口仍需管理员会话 Cookie 鉴权。
 
 ## API 概览
 
