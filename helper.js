@@ -47,6 +47,7 @@
       resetSuccess: '密码已重置，请重新登录',
       verifyTitle: '请先验证邮箱',
       verifyBody: '为保证账号安全与合规，请先完成邮箱验证后再使用接码功能。',
+      btnVerifyEmail: '验证邮箱',
       verified: '邮箱验证通过',
 
       footLogin: '还没有账号？',
@@ -266,6 +267,7 @@
       resetSuccess: 'Password reset. Please log in again',
       verifyTitle: 'Verify your email first',
       verifyBody: 'For account security and compliance, please verify your email before using the helper.',
+      btnVerifyEmail: 'Verify email',
       verified: 'Email verified',
 
       footLogin: "Don't have an account?",
@@ -1127,14 +1129,15 @@
   function renderVerifyBanner() {
     const box = $('#verifyBanner');
     if (!box) return;
-    if (!state.user || state.user.emailVerified) { box.hidden = true; box.innerHTML = ''; return; }
+    const required = !!(state.status && state.status.requireEmailVerify);
+    if (!state.user || state.user.emailVerified || !required) { box.hidden = true; box.innerHTML = ''; return; }
     box.hidden = false;
     box.innerHTML =
       '<strong>' + esc(t('verifyTitle')) + '</strong><div>' + esc(t('verifyBody')) + '</div>' +
       '<div class="h-field">' +
         '<input id="verifyCode" type="text" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="' + esc(t('phEmailCode')) + '">' +
         '<div class="captcha-row" style="margin-top:8px">' +
-          '<button class="h-btn h-btn-sm" data-action="verify-email"' + (state.verifyBusy ? ' disabled' : '') + '>' + esc(t('verifyTitle')) + '</button>' +
+          '<button class="h-btn h-btn-sm" data-action="verify-email"' + (state.verifyBusy ? ' disabled' : '') + '>' + esc(t('btnVerifyEmail')) + '</button>' +
           '<button class="h-btn-ghost h-btn-sm" data-action="send-verify-code">' + esc(t('btnSendCode')) + '</button>' +
         '</div>' +
       '</div>';

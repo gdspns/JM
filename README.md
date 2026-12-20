@@ -31,7 +31,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `JM_DATA_DIR` | 数据目录，默认项目下 `data/`；使用 Supabase 时不需要 |
 | `ADMIN_LOGIN_EMAIL` / `ADMIN_LOGIN_SALT` / `ADMIN_LOGIN_HASH` | 初始管理员种子：首次启动若 `jm_admins` 无此邮箱则写入一次；之后以数据库为准（后台可改密/新增/停用） |
 | `ADMIN_TOKEN` | 旧版管理端接口口令，仍兼容（Header `x-admin-token`） |
-| `REQUIRE_EMAIL_VERIFY` | 是否强制邮箱验证，默认 1 |
+| `REQUIRE_EMAIL_VERIFY` | 已停用：注册时已校验邮箱验证码，注册后可直接登录，无需二次邮箱验证 |
 | `CAPTCHA_REQUIRED` | 是否启用图形验证码，默认 1 |
 | `KYC_REQUIRED` | 是否强制实名后才能接码，默认 0 |
 | `AGREEMENT_VERSION` | 用户协议版本，注册时需同意该版本 |

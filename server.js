@@ -77,7 +77,8 @@ const CONFIG = {
     timeoutMs: parseInt(process.env.PINGME_TIMEOUT_MS || '15000', 10) || 15000
   },
   compliance: {
-    requireEmailVerify: /^(1|true|yes)$/i.test(process.env.REQUIRE_EMAIL_VERIFY || '1'),
+    // 登录后的二次邮箱验证已取消：注册时已校验邮箱验证码，注册成功即视为已验证
+    requireEmailVerify: false,
     captchaRequired: /^(1|true|yes)$/i.test(process.env.CAPTCHA_REQUIRED || '1'),
     kycRequired: /^(1|true|yes)$/i.test(process.env.KYC_REQUIRED || '0'),
     bannedApps: String(process.env.BANNED_APPS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
@@ -438,10 +439,9 @@ async function handleRegister(req, res) {
   if (db.users.some((u) => u.email === email)) throw new ApiError(409, 'email_taken', '该邮箱已注册，请直接登录');
   if (!checkRate(registerCounts, clientIp(req), 10, 60 * 60 * 1000)) throw new ApiError(429, 'too_many_registers', '注册过于频繁，请 1 小时后再试');
   await requireCaptcha(body, req);
-  if (CONFIG.compliance.requireEmailVerify) {
-    if (!body.emailCode) throw new ApiError(400, 'email_code_required', '请先获取并填写邮箱验证码');
-    consumeCode(email, body.emailCode, 'register');
-  }
+  // 注册始终需要邮箱验证码（注册表单自带），验证通过即视为邮箱已验证
+  if (!body.emailCode) throw new ApiError(400, 'email_code_required', '请先获取并填写邮箱验证码');
+  consumeCode(email, body.emailCode, 'register');
   if (body.agreementVersion !== CONFIG.compliance.agreementVersion || body.acceptAgreement !== true) {
     throw new ApiError(400, 'agreement_required', '请先阅读并同意用户协议与隐私政策');
   }
@@ -452,7 +452,7 @@ async function handleRegister(req, res) {
     nickname: sanitizeNickname(body.nickname, email.split('@')[0]),
     passSalt: salt, passHash: hashPassword(password, salt),
     createdAt: new Date().toISOString(),
-    emailVerified: !CONFIG.compliance.requireEmailVerify,
+    emailVerified: true,
     balanceFen: 0, arrears: false, status: 'active',
     agreement: { version: CONFIG.compliance.agreementVersion, acceptedAt: Date.now() }
   };
@@ -478,9 +478,6 @@ async function handleLogin(req, res) {
   if (!ok) {
     recordLoginFailure(key);
     throw new ApiError(401, 'invalid_credentials', '邮箱或密码不正确');
-  }
-  if (CONFIG.compliance.requireEmailVerify && !user.emailVerified) {
-    throw new ApiError(403, 'email_unverified', '邮箱尚未验证，请先完成邮箱验证');
   }
   loginFailures.delete(key);
   const token = createSession(user.id);
