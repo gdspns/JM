@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>JM 管理后台</title>
+<style>
+:root{
+  --bg:#130c05; --panel:#1c1209; --panel-2:#25190e; --line:rgba(224,170,90,.22);
+  --text:#f7e8cf; --muted:#c6ad8c; --gold:#e0aa5a; --gold-2:#f0c988;
+  --danger:#ff8a7a; --ok:#7dd6a0; --warn:#ffcf70;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+a{color:var(--gold-2)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(900px 500px at 12% -10%,rgba(224,170,90,.14),transparent 70%),radial-gradient(700px 500px at 95% 10%,rgba(188,110,45,.10),transparent 70%)}
+.layout{position:relative;z-index:1;display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+.side{border-right:1px solid var(--line);background:rgba(18,11,5,.86);padding:20px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.brand .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(145deg,#e0aa5a,#a9662c);color:#241506;font-weight:900;font-size:18px}
+.brand b{font-size:18px;letter-spacing:2px}
+.brand small{display:block;color:var(--muted);font-size:11px;letter-spacing:0}
+.nav{display:flex;flex-direction:column;gap:3px}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);text-align:left;transition:.15s}
+.nav button:hover{background:rgba(224,170,90,.08);color:var(--text)}
+.nav button.active{background:rgba(224,170,90,.16);color:var(--gold-2);font-weight:700}
+.nav .ico{width:18px;text-align:center;opacity:.9}
+.side-foot{margin-top:auto;padding:14px 10px 0;border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:1.8}
+.main{min-width:0;padding:24px 30px 60px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+.top h1{font-size:22px;margin:0;letter-spacing:.5px}
+.top .sub{color:var(--muted);font-size:12px;margin-top:5px}
+.top-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:rgba(224,170,90,.08);color:var(--text);padding:8px 14px;border-radius:9px;transition:.15s}
+.btn:hover{border-color:var(--gold);background:rgba(224,170,90,.16)}
+.btn.primary{background:var(--gold);border-color:var(--gold);color:#241506;font-weight:700}
+.btn.primary:hover{background:var(--gold-2)}
+.btn.danger{color:var(--danger);border-color:rgba(255,138,122,.4)}
+.btn.sm{padding:5px 10px;font-size:12px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin-bottom:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card .k{color:var(--muted);font-size:12px}
+.card .v{font-size:24px;font-weight:800;margin-top:8px;color:var(--gold-2)}
+.card .v.small{font-size:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px}
+.panel h2{font-size:16px;margin:0 0 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.panel h3{font-size:13px;margin:20px 0 8px;color:var(--gold-2)}
+.hint{color:var(--muted);font-size:12px;line-height:1.8;margin:6px 0}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+input,select,textarea{background:#120b05;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;outline:none;max-width:100%}
+input:focus,select:focus,textarea:focus{border-color:var(--gold)}
+input[type=number]{width:120px}
+label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}
+.field{margin-bottom:12px}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;min-width:680px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid rgba(224,170,90,.12);font-size:13px;white-space:nowrap}
+th{color:var(--muted);font-weight:600;background:rgba(224,170,90,.05);position:sticky;top:0}
+tr:last-child td{border-bottom:0}
+tr:hover td{background:rgba(224,170,90,.04)}
+.tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line)}
+.tag.ok{color:var(--ok);border-color:rgba(125,214,160,.35)}
+.tag.warn{color:var(--warn);border-color:rgba(255,207,112,.35)}
+.tag.bad{color:var(--danger);border-color:rgba(255,138,122,.35)}
+.empty{padding:26px;text-align:center;color:var(--muted);font-size:13px}
+.err{color:var(--danger);font-size:12px;margin-top:8px;min-height:16px}
+.ok-msg{color:var(--ok);font-size:12px;margin-top:8px;min-height:16px}
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(8,5,3,.82);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(4px)}
+.overlay.show{display:flex}
+.dialog{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:0 24px 80px rgba(0,0,0,.55)}
+.dialog h2{margin:0 0 6px;font-size:19px}
+.dialog p{color:var(--muted);font-size:12px;line-height:1.8;margin:0 0 18px}
+.dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.code{display:block;background:#100902;border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--gold-2);font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all;margin:6px 0 12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.status-item{padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+.status-item b{display:block;margin-bottom:6px;font-size:13px}
+.status-item span{color:var(--muted);font-size:12px;word-break:break-all}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);z-index:60;background:var(--panel);border-left:1px solid var(--line);transform:translateX(102%);transition:transform .25s;overflow:auto;padding:22px;box-shadow:-20px 0 60px rgba(0,0,0,.4)}
+.drawer.show{transform:translateX(0)}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:16px}
+.drawer-head h2{margin:0;font-size:18px}
+.close-x{border:0;background:transparent;color:var(--muted);font-size:22px;line-height:1}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);z-index:80;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 18px;opacity:0;transition:.2s;pointer-events:none;font-size:13px}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.bad{border-color:rgba(255,138,122,.5);color:var(--danger)}
+.toast.good{border-color:rgba(125,214,160,.5);color:var(--ok)}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+@media(max-width:820px){.layout{grid-template-columns:1fr}.side{position:static;height:auto;display:block}.nav{flex-direction:row;overflow:auto}.nav button{white-space:nowrap;width:auto}.side-foot{display:none}.main{padding:18px 14px 50px}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand"><div class="logo">J</div><div><b>JM</b><small>运营控制台</small></div></div>
+    <nav class="nav" id="nav">
+      <button data-section="overview" class="active"><span class="ico">◈</span>总览</button>
+      <button data-section="users"><span class="ico">◉</span>用户管理</button>
+      <button data-section="orders"><span class="ico">▤</span>充值订单</button>
+      <button data-section="kyc"><span class="ico">◎</span>实名审核</button>
+      <button data-section="ledger"><span class="ico">≡</span>流水对账</button>
+      <button data-section="audit"><span class="ico">⌁</span>审计日志</button>
+      <button data-section="settings"><span class="ico">⚙</span>资费与额度</button>
+      <button data-section="channels"><span class="ico">✦</span>邮件与支付</button>
+    </nav>
+    <div class="side-foot">
+      站点 <a href="/" target="_blank">前台首页</a><br>
+      协议 <a href="/terms.html" target="_blank">用户协议</a> · <a href="/privacy.html" target="_blank">隐私政策</a><br>
+      <span id="storeKind"></span>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="top">
+      <div><h1 id="sectionTitle">总览</h1><div class="sub" id="sectionSub">运营数据与系统状态</div></div>
+      <div class="top-actions">
+        <button class="btn sm" id="refreshBtn">刷新</button>
+        <button class="btn sm" id="logoutBtn">退出后台</button>
+      </div>
+    </div>
+    <div id="content"><div class="empty">加载中…</div></div>
+  </main>
+</div>
+
+<div class="overlay" id="loginOverlay">
+  <div class="dialog">
+    <h2>管理员登录</h2>
+    <p>管理口令来自服务端 <span class="mono">.env</span> 中的 <span class="mono">ADMIN_TOKEN</span>，不会保存在服务器会话里，只存在当前浏览器标签页。</p>
+    <div class="field"><label for="adminToken">管理口令</label><input id="adminToken" type="password" autocomplete="off" style="width:100%" placeholder="粘贴 ADMIN_TOKEN"></div>
+    <div class="err" id="loginErr"></div>
+    <div class="row"><button class="btn primary" id="loginBtn">进入后台</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="modalOverlay">
+  <div class="dialog">
+    <h2 id="modalTitle">操作</h2>
+    <p id="modalDesc"></p>
+    <div id="modalBody"></div>
+    <div class="err" id="modalErr"></div>
+    <div class="row"><button class="btn" id="modalCancel">取消</button><button class="btn primary" id="modalOk">确定</button></div>
+  </div>
+</div>
+
+<div class="drawer" id="drawer"><div id="drawerBody"></div></div>
+<div class="toast" id="toast"></div>
+<script src="/admin.js"></script>
+</body>
+</html>

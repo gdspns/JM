@@ -1,0 +1,2156 @@
+/* JM 登录 / 注册 + 验证码助手前端逻辑 */
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   * 文案（中 / 英）
+   * ------------------------------------------------------------------ */
+  const STR = {
+    zh: {
+      authBtn: '登录 / 注册',
+      menuHelper: '验证码助手',
+      menuLogout: '退出登录',
+      authTitleLogin: '登录 JM',
+      authTitleRegister: '注册 JM 账号',
+      authTitleReset: '找回密码',
+      tabLogin: '登录',
+      tabRegister: '注册',
+      tabReset: '找回密码',
+      labelEmail: '邮箱',
+      phEmail: 'you@example.com',
+      labelPassword: '密码',
+      phPassword: '至少 6 位',
+      labelNickname: '昵称（可选）',
+      phNickname: '不填则使用邮箱前缀',
+      labelPasswordNew: '密码',
+      phPasswordNew: '6-128 位',
+      labelPasswordConfirm: '确认密码',
+      phPasswordConfirm: '再次输入密码',
+      btnLogin: '登录',
+      btnRegister: '注册并登录',
+      btnReset: '重置密码',
+      btnLoading: '请稍候…',
+      labelCaptcha: '图形验证码',
+      phCaptcha: '输入图中 4 位字符',
+      labelEmailCode: '邮箱验证码',
+      phEmailCode: '6 位数字',
+      btnSendCode: '发送验证码',
+      btnCodeSent: '已发送',
+      forgotPassword: '忘记密码？',
+      agreementPrefix: '我已阅读并同意',
+      linkTerms: '用户协议',
+      linkPrivacy: '隐私政策',
+      errCaptcha: '请输入图形验证码',
+      errEmailCode: '请输入邮箱验证码',
+      errAgreement: '请先阅读并同意用户协议与隐私政策',
+      codeSent: '验证码已发送（开发环境请查看服务端控制台）',
+      resetSuccess: '密码已重置，请重新登录',
+      verifyTitle: '请先验证邮箱',
+      verifyBody: '为保证账号安全与合规，请先完成邮箱验证后再使用接码功能。',
+      verified: '邮箱验证通过',
+
+      footLogin: '还没有账号？',
+      footLinkLogin: '立即注册',
+      footRegister: '已有账号？',
+      footLinkRegister: '直接登录',
+      close: '关闭',
+      errOffline: '无法连接后端服务。请先在项目目录运行 node server.js，再访问 http://127.0.0.1:3000（直接双击打开 index.html 无法使用登录功能）。',
+      errNetwork: '网络异常，无法连接服务，请确认服务已启动',
+      errServer: '服务暂时不可用，请稍后重试',
+      errEmail: '请输入有效的邮箱地址',
+      errPassword: '密码长度需为 6-128 位',
+      errPasswordMismatch: '两次输入的密码不一致',
+      errEmailRequired: '请输入邮箱和密码',
+      errAppRequired: '请选择或填写项目 / 应用标识',
+      welcome: '欢迎，{name}！',
+      loggedOut: '已退出登录',
+      sessionExpired: '登录已过期，请重新登录',
+      copied: '已复制',
+      copyFail: '复制失败，请手动选择复制',
+
+      helperTitle: '验证码助手',
+      helperSub: '登录后通过 JM 验证码小助手接口获取号码、接收并查看短信验证码。',
+      statusChecking: '正在检查接口状态…',
+      statusOk: '接口已就绪',
+      statusOff: '接口 Key 未配置',
+      statusError: '接口连接异常',
+      noticeOffTitle: '接口 Key 尚未配置（功能已做好，审核通过后填环境变量即可）',
+      noticeOffBody: '等 PingMe 审核通过后，在项目根目录新建 <code class="inline">.env</code> 文件（可复制 .env.example），填入下面两项并重启 <code class="inline">node server.js</code>，无需修改任何代码：',
+      noticeOffFoot: '当前上游地址：{base}　·　短信回调地址（POST）：{cb}',
+      tabGet: '获取号码',
+      tabNumbers: '我的号码',
+      tabInbox: '验证码记录',
+      tabApps: '项目列表',
+      tabWallet: '钱包 / 账单',
+      tabKyc: '实名认证',
+      menuWallet: '钱包 / 账单',
+      menuKyc: '实名认证',
+
+      getDesc: '选择项目与国家/地区后获取号码；首次接码成功后建议到「我的号码」中订阅，以免号码到期被回收。',
+      labelApp: '项目 / 应用',
+      phApp: '选择或输入项目标识（如 jd）',
+      appHint: '项目标识来自「项目列表」接口；列表加载失败时可直接手动填写，例如 jd、amazon。',
+      labelCountry: '国家 / 地区',
+      countryUS: '美国 (+1)',
+      countryGB: '英国 (+44)',
+      labelReuse: '复用旧号码（可选）',
+      phReuse: '留空 = 获取新号码；填写旧号码 = 继续使用该号码',
+      reuseHint: '同一号码再次接码时填写，避免重复计费；留空则锁定一个新号码。',
+      btnLock: '获取号码',
+      btnLocking: '获取中…',
+      lockPrice: '本次费用',
+      lockAppLabel: '项目',
+      lockTip: '号码已锁定，可前往「我的号码」订阅保留；收到的验证码会显示在「验证码记录」中（需在 PingMe 后台配置回调地址）。',
+      btnGoNumbers: '查看我的号码',
+
+      numbersDesc: '仅展示你名下未过期的号码（用户之间相互隔离，其他用户的号码不会出现在这里）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
+      btnRefresh: '刷新',
+      btnSub: '订阅号码（自动续费）',
+      btnUnsub: '取消订阅',
+      btnCopy: '复制',
+      btnReceive: '接收验证码',
+      subOn: '已订阅',
+      subOff: '未订阅',
+      metaExpiry: '下次扣费',
+      metaRent: '月租',
+      metaRate: '短信费率',
+      numbersEmptyTitle: '暂无号码',
+      numbersEmptyBody: '还没有未过期的号码，去「获取号码」获取一个吧。',
+      subSuccess: '订阅成功，已开启按月自动续费',
+      unsubSuccess: '已取消订阅，不再自动续费',
+      subConfirmRent: '订阅号码 {number} 后，资费 {rent} 将按月自动续费扣款，确定订阅吗？',
+      subConfirmNoRent: '订阅号码 {number} 后，将按月自动续费扣款，确定订阅吗？',
+      confirmUnsub: '确定要取消订阅号码 {number} 吗？取消后不再自动续费，到期后该号码可能无法继续接收短信。',
+      loading: '加载中…',
+      retry: '重试',
+
+      drawerTitle: '号码详情',
+      dwApp: 'App / 网站',
+      dwNextCharge: '下次扣费日期',
+      dwExpire: '过期日',
+      dwRent: '资费',
+      dwNote: '备注',
+      dwNotePh: '请输入备注内容…',
+      dwNoteHint: '备注仅保存在本机浏览器，接口未提供备注字段。',
+      dwNoValue: '—',
+      dwAutoRenew: '该号码已订阅：会在「下次扣费日期」自动从账户余额扣费续订（按月自动续费）。接口没有单独的“续费”接口，取消订阅即停止续费。',
+      dwNotSub: '该号码尚未订阅：到期后可能被回收，订阅后按月自动续费；不想续费可随时取消订阅。',
+      dwUnsub: '取消订阅',
+      dwSub: '订阅号码（自动续费）',
+
+      inboxDesc: '验证码短信由 PingMe 回调推送并保存在本服务中，仅展示你名下号码收到的短信，每 5 秒自动刷新。',
+      inboxCallback: '短信回调地址（POST）',
+      inboxCopyCb: '复制回调地址',
+      inboxFilter: '仅显示号码 {number} 的短信',
+      clearFilter: '清除筛选',
+      inboxEmptyTitle: '暂未收到验证码',
+      inboxEmptyBody: '当号码收到短信后，PingMe 会把内容推送到回调地址并显示在这里。若刚配置好回调，请稍等几秒后刷新。',
+      inboxFrom: '发件',
+      inboxTo: '收件',
+      inboxTime: '时间',
+      copyCode: '复制验证码',
+      copyText: '复制全文',
+      noCode: '未识别到验证码',
+
+      appsDesc: '可接码的项目列表（来自接口 getAppList），点击右侧按钮即可用该项目获取号码。',
+      appsEmptyTitle: '暂无项目数据',
+      appsEmptyBody: '接口未返回项目列表，可稍后重试，或在「获取号码」中手动填写项目标识。',
+      btnUseApp: '用此获取号码',
+      rawFallback: '查看接口原始返回',
+      ncBody: '在项目根目录的 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 并重启服务后即可使用（无需改代码）。',
+      callbackCopied: '回调地址已复制',
+
+      walletDesc: '余额用于获取号码、订阅与短信接收。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
+      walletBalance: '账户余额',
+      walletArrears: '欠费停用中，请先充值恢复',
+      walletPrices: '当前资费',
+      walletPriceLock: '获取号码',
+      walletPriceSub: '订阅月租',
+      walletPriceSms: '每条短信',
+      walletUsage: '使用情况',
+      walletLockedToday: '今日已获取',
+      walletActiveNumbers: '在用号码',
+      walletQuota: '额度上限',
+      walletRecharge: '充值',
+      walletAmount: '充值金额（元）',
+      walletAmountHint: '最少 ¥1.00，支付宝支付完成并确认后自动到账',
+      walletOrderCreated: '订单已创建，请在支付宝完成支付',
+      walletMethod: '支付方式',
+      walletMethodAlipay: '支付宝（官方网关）',
+      walletMethodManual: '人工充值（管理员确认）',
+      walletMethodUnavailable: '支付宝尚未配置，可选人工充值',
+      walletPayCreated: '已打开支付宝收银台；支付完成后点「查询到账」',
+      walletPayChecking: '正在向支付宝查询订单状态…',
+      walletPayPaid: '支付宝已确认到账，余额已更新',
+      walletPayPending: '支付宝尚未确认到账，请完成支付后再查',
+      walletPayCheck: '查询到账',
+      walletPayJump: '打开收银台',
+      walletPayTip: '到账以支付宝异步通知或主动查单为准，同步返回页不作为到账依据。',
+      walletTradeNo: '交易号',
+      walletOrders: '充值订单',
+      walletLedger: '消费流水',
+      walletEmptyOrders: '暂无充值订单',
+      walletEmptyLedger: '暂无流水记录',
+      walletOrderStatus: { pending: '待确认', paid: '已到账', rejected: '已拒绝' },
+      walletType: { recharge: '充值', lock: '获取号码', sub: '订阅号码', sms: '短信', adjust: '管理员调整' },
+      walletRefresh: '刷新账单',
+      walletKycHint: '实名认证由管理员审核，审核通过前相关功能可能受限。',
+
+      kycDesc: '根据合规要求，你可能需要提交实名资料。证件号码仅保存哈希与后四位，不会明文存储。',
+      kycStatus: '认证状态',
+      kycNone: '未提交',
+      kycPending: '审核中',
+      kycApproved: '已通过',
+      kycRejected: '已拒绝，请重新提交',
+      kycRealName: '真实姓名',
+      kycPhRealName: '与证件一致',
+      kycIdNumber: '证件号码',
+      kycPhIdNumber: '请输入证件号码',
+      kycPhone: '手机号',
+      kycPhPhone: '11 位手机号',
+      kycSubmit: '提交审核',
+      kycSubmitted: '实名资料已提交，请等待审核',
+      kycNote: '审核意见'
+    },
+    en: {
+      authBtn: 'Log in / Sign up',
+      menuHelper: 'SMS Helper',
+      menuLogout: 'Log out',
+      authTitleLogin: 'Log in to JM',
+      authTitleRegister: 'Create a JM account',
+      authTitleReset: 'Reset password',
+      tabLogin: 'Log in',
+      tabRegister: 'Sign up',
+      tabReset: 'Reset password',
+      labelEmail: 'Email',
+      phEmail: 'you@example.com',
+      labelPassword: 'Password',
+      phPassword: 'At least 6 characters',
+      labelNickname: 'Nickname (optional)',
+      phNickname: 'Defaults to the part before @',
+      labelPasswordNew: 'Password',
+      phPasswordNew: '6-128 characters',
+      labelPasswordConfirm: 'Confirm password',
+      phPasswordConfirm: 'Enter the password again',
+      btnLogin: 'Log in',
+      btnRegister: 'Sign up & log in',
+      btnReset: 'Reset password',
+      btnLoading: 'Please wait…',
+      labelCaptcha: 'Image captcha',
+      phCaptcha: 'Enter the 4 characters',
+      labelEmailCode: 'Email code',
+      phEmailCode: '6 digits',
+      btnSendCode: 'Send code',
+      btnCodeSent: 'Sent',
+      forgotPassword: 'Forgot password?',
+      agreementPrefix: 'I have read and agree to the',
+      linkTerms: 'Terms of Service',
+      linkPrivacy: 'Privacy Policy',
+      errCaptcha: 'Please enter the image captcha',
+      errEmailCode: 'Please enter the email code',
+      errAgreement: 'Please accept the Terms and Privacy Policy first',
+      codeSent: 'Code sent (in dev mode, check the server console)',
+      resetSuccess: 'Password reset. Please log in again',
+      verifyTitle: 'Verify your email first',
+      verifyBody: 'For account security and compliance, please verify your email before using the helper.',
+      verified: 'Email verified',
+
+      footLogin: "Don't have an account?",
+      footLinkLogin: 'Sign up now',
+      footRegister: 'Already have an account?',
+      footLinkRegister: 'Log in instead',
+      close: 'Close',
+      errOffline: 'Cannot reach the backend. Run "node server.js" in the project folder and open http://127.0.0.1:3000 (opening index.html directly cannot use login).',
+      errNetwork: 'Network error: cannot reach the server. Make sure it is running.',
+      errServer: 'Service temporarily unavailable, please try again later',
+      errEmail: 'Please enter a valid email address',
+      errPassword: 'Password must be 6-128 characters',
+      errPasswordMismatch: 'The two passwords do not match',
+      errEmailRequired: 'Please enter your email and password',
+      errAppRequired: 'Please choose or enter a project/app key',
+      welcome: 'Welcome, {name}!',
+      loggedOut: 'Logged out',
+      sessionExpired: 'Session expired, please log in again',
+      copied: 'Copied',
+      copyFail: 'Copy failed, please select and copy manually',
+
+      helperTitle: 'SMS Verification Helper',
+      helperSub: 'Once logged in, get numbers and read incoming SMS codes through the JM helper API.',
+      statusChecking: 'Checking API status…',
+      statusOk: 'API ready',
+      statusOff: 'API key not configured',
+      statusError: 'API connection error',
+      noticeOffTitle: 'API key not configured yet (built and ready — just fill env later)',
+      noticeOffBody: 'Once PingMe approves your API, create a <code class="inline">.env</code> file in the project root (copy .env.example), fill in the two values below and restart <code class="inline">node server.js</code>. No code changes needed:',
+      noticeOffFoot: 'Upstream: {base} · SMS callback (POST): {cb}',
+      tabGet: 'Get a Number',
+      tabNumbers: 'My Numbers',
+      tabInbox: 'Verification Codes',
+      tabApps: 'Projects',
+      tabWallet: 'Wallet / Billing',
+      tabKyc: 'Identity Verification',
+      menuWallet: 'Wallet / Billing',
+      menuKyc: 'Identity Verification',
+
+      getDesc: 'Pick a project and country to get a number. After the first successful verification, subscribe it under "My Numbers" so it is not recycled.',
+      labelApp: 'Project / App',
+      phApp: 'Choose or type an app key (e.g. jd)',
+      appHint: 'App keys come from the Projects list API. If the list fails to load, type the key manually (e.g. jd, amazon).',
+      labelCountry: 'Country / Region',
+      countryUS: 'United States (+1)',
+      countryGB: 'United Kingdom (+44)',
+      labelReuse: 'Reuse an existing number (optional)',
+      phReuse: 'Empty = get a new number; fill in = keep using that number',
+      reuseHint: 'Enter the same number when receiving another code to avoid a new charge; leave empty to lock a new number.',
+      btnLock: 'Get Number',
+      btnLocking: 'Getting…',
+      lockPrice: 'Charge',
+      lockAppLabel: 'Project',
+      lockTip: 'The number is locked. Subscribe it under "My Numbers" to keep it. Incoming codes appear under "Verification Codes" (a callback URL is required).',
+      btnGoNumbers: 'View My Numbers',
+
+      numbersDesc: 'Only unexpired numbers owned by you are shown (users are isolated from each other). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
+      btnRefresh: 'Refresh',
+      btnSub: 'Subscribe (auto-renew)',
+      btnUnsub: 'Cancel subscription',
+      btnCopy: 'Copy',
+      btnReceive: 'Receive Code',
+      subOn: 'Subscribed',
+      subOff: 'Not subscribed',
+      metaExpiry: 'Next charge',
+      metaRent: 'Rent',
+      metaRate: 'SMS rate',
+      numbersEmptyTitle: 'No numbers yet',
+      numbersEmptyBody: 'There are no unexpired numbers. Go to "Get a Number" to get one.',
+      subSuccess: 'Subscribed — monthly auto-renewal enabled',
+      unsubSuccess: 'Unsubscribed — auto-renewal stopped',
+      subConfirmRent: 'Subscribing {number} enables monthly auto-renewal at {rent}. Continue?',
+      subConfirmNoRent: 'Subscribing {number} enables monthly auto-renewal. Continue?',
+      confirmUnsub: 'Cancel the subscription for {number}? Auto-renewal stops and the number may stop receiving SMS after expiry.',
+      loading: 'Loading…',
+      retry: 'Retry',
+
+      drawerTitle: 'Number details',
+      dwApp: 'App / Site',
+      dwNextCharge: 'Next charge date',
+      dwExpire: 'Expiry date',
+      dwRent: 'Rate',
+      dwNote: 'Note',
+      dwNotePh: 'Enter a note…',
+      dwNoteHint: 'Notes are stored only in this browser; the API has no note field.',
+      dwNoValue: '—',
+      dwAutoRenew: 'Subscribed: the monthly rent is charged automatically on the "Next charge date" (monthly auto-renewal). The API has no separate renew endpoint — cancel the subscription to stop renewal.',
+      dwNotSub: 'Not subscribed yet: the number may be recycled on expiry. Subscribe to keep it with monthly auto-renewal; you can cancel anytime.',
+      dwUnsub: 'Cancel subscription',
+      dwSub: 'Subscribe (auto-renew)',
+
+      inboxDesc: "Incoming SMS are pushed by PingMe to this server and stored here. Only messages received by numbers you own are shown; auto-refreshes every 5 seconds.",
+      inboxCallback: 'SMS callback URL (POST)',
+      inboxCopyCb: 'Copy callback URL',
+      inboxFilter: 'Showing SMS to {number} only',
+      clearFilter: 'Clear filter',
+      inboxEmptyTitle: 'No codes yet',
+      inboxEmptyBody: 'When a number receives an SMS, PingMe posts it to the callback URL and it shows up here. If you just configured the callback, wait a few seconds and refresh.',
+      inboxFrom: 'From',
+      inboxTo: 'To',
+      inboxTime: 'Time',
+      copyCode: 'Copy code',
+      copyText: 'Copy full text',
+      noCode: 'No code detected',
+
+      appsDesc: 'Projects available for receiving codes (from getAppList). Click the button to use one right away.',
+      appsEmptyTitle: 'No project data',
+      appsEmptyBody: 'The API returned no projects. Retry later or type the app key manually under "Get a Number".',
+      btnUseApp: 'Use this app',
+      rawFallback: 'Show raw API response',
+      ncBody: 'Fill in PINGME_APP_KEY and PINGME_USER_ID in the .env file at the project root and restart the server to enable it (no code changes needed).',
+      callbackCopied: 'Callback URL copied',
+
+      walletDesc: 'Balance pays for numbers, subscriptions and SMS. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
+      walletBalance: 'Balance',
+      walletArrears: 'Suspended due to arrears. Please recharge.',
+      walletPrices: 'Current pricing',
+      walletPriceLock: 'Get a number',
+      walletPriceSub: 'Monthly subscription',
+      walletPriceSms: 'Per SMS',
+      walletUsage: 'Usage',
+      walletLockedToday: 'Numbers today',
+      walletActiveNumbers: 'Active numbers',
+      walletQuota: 'Quota',
+      walletRecharge: 'Recharge',
+      walletAmount: 'Amount (CNY)',
+      walletAmountHint: 'Minimum ¥1.00. Alipay payments are credited after official confirmation.',
+      walletOrderCreated: 'Order created. Please complete payment in Alipay.',
+      walletMethod: 'Payment method',
+      walletMethodAlipay: 'Alipay (official gateway)',
+      walletMethodManual: 'Manual (admin confirmation)',
+      walletMethodUnavailable: 'Alipay is not configured; manual recharge is available',
+      walletPayCreated: 'Alipay checkout opened. Click "Check payment" after paying.',
+      walletPayChecking: 'Checking order status with Alipay…',
+      walletPayPaid: 'Alipay confirmed payment. Balance updated.',
+      walletPayPending: 'Alipay has not confirmed payment yet. Please pay first.',
+      walletPayCheck: 'Check payment',
+      walletPayJump: 'Open checkout',
+      walletPayTip: 'Credit is based on Alipay async notification or active query, not the return page.',
+      walletTradeNo: 'Trade no.',
+      walletOrders: 'Recharge orders',
+      walletLedger: 'Transactions',
+      walletEmptyOrders: 'No recharge orders yet',
+      walletEmptyLedger: 'No transactions yet',
+      walletOrderStatus: { pending: 'Pending', paid: 'Paid', rejected: 'Rejected' },
+      walletType: { recharge: 'Recharge', lock: 'Number', sub: 'Subscription', sms: 'SMS', adjust: 'Admin adjustment' },
+      walletRefresh: 'Refresh billing',
+      walletKycHint: 'Identity verification is reviewed by an admin; some features may be limited until approved.',
+
+      kycDesc: 'You may need to submit identity information for compliance. ID numbers are stored only as a hash plus last 4 digits.',
+      kycStatus: 'Status',
+      kycNone: 'Not submitted',
+      kycPending: 'Under review',
+      kycApproved: 'Approved',
+      kycRejected: 'Rejected, please resubmit',
+      kycRealName: 'Real name',
+      kycPhRealName: 'As shown on your ID',
+      kycIdNumber: 'ID number',
+      kycPhIdNumber: 'Enter your ID number',
+      kycPhone: 'Phone number',
+      kycPhPhone: '11-digit mobile number',
+      kycSubmit: 'Submit for review',
+      kycSubmitted: 'Submitted for review',
+      kycNote: 'Review note'
+    }
+  };
+
+  /* 服务端错误码的英文文案（中文直接使用服务端返回的 message） */
+  const SERVER_ERR_EN = {
+    not_configured: 'API key is not configured yet. Fill in PINGME_APP_KEY and PINGME_USER_ID in .env and restart the server.',
+    unauthorized: 'Please log in first',
+    too_many_attempts: 'Too many attempts. Try again in 15 minutes.',
+    invalid_credentials: 'Incorrect email or password',
+    email_taken: 'This email is already registered. Please log in.',
+    invalid_email: 'Please enter a valid email address',
+    invalid_password: 'Password must be 6-128 characters',
+    invalid_app: 'Please enter a project/app key',
+    invalid_country: 'Only US or GB is supported for now',
+    invalid_number: 'Invalid number format',
+    missing_credentials: 'Please enter your email and password',
+    upstream_forbidden: 'API access denied (403): check that x-app-key is valid and API access is enabled',
+    upstream_unreachable: 'Cannot reach the verification API. Check the server network or PINGME_API_BASE.',
+    upstream_timeout: 'API request timed out, please try again',
+    upstream_bad_response: 'The API returned an unreadable response',
+    server_error: 'Server internal error',
+    retcode_100000: 'Internal API error, please try again later',
+    retcode_100004: 'Missing required parameters',
+    retcode_300002: 'Insufficient account balance',
+    retcode_500000: 'No numbers available right now',
+    retcode_500001: 'Too many locked numbers, release some first',
+    retcode_500002: 'Number does not exist or has expired',
+    captcha_required: 'Please enter the image captcha',
+    captcha_invalid: 'Incorrect image captcha',
+    email_code_required: 'Please get and enter the email verification code',
+    invalid_code: 'Incorrect or expired code',
+    email_unverified: 'Please verify your email first',
+    agreement_required: 'Please accept the Terms and Privacy Policy first',
+    insufficient_balance: 'Insufficient balance, please recharge first',
+    arrears: 'Account is suspended due to arrears, please recharge',
+    quota_exceeded: 'Usage quota exceeded',
+    kyc_required: 'Please complete identity verification first',
+    kyc_pending: 'Identity verification is under review',
+    kyc_approved: 'Identity verification already approved',
+    invalid_name: 'Please enter your real name',
+    invalid_id: 'Please enter a valid ID number',
+    invalid_phone: 'Please enter a valid phone number',
+    invalid_amount: 'Invalid amount',
+    too_many_registers: 'Too many registrations, try again in an hour',
+    too_many_codes: 'Too many codes requested, try again in an hour',
+    app_banned: 'This project is not allowed for receiving codes',
+    number_not_owned: 'This number is not on your account (it may have expired or been released)',
+    number_taken: 'This number is already in use by another user. Please get a new number.',
+    app_mismatch: 'The number does not match the selected project/app',
+    upstream_no_number: 'The API did not return a number. Please try again.'
+  };
+
+  const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+  const ICON_REFRESH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>';
+  const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+  /* ------------------------------------------------------------------ *
+   * 基础工具
+   * ------------------------------------------------------------------ */
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
+
+  let lang = (document.documentElement.lang || 'zh').slice(0, 2) === 'en' ? 'en' : 'zh';
+
+  function t(key, vars) {
+    const dict = STR[lang] || STR.zh;
+    let s = dict[key] !== undefined ? dict[key] : (STR.zh[key] !== undefined ? STR.zh[key] : key);
+    if (vars) {
+      Object.keys(vars).forEach((k) => { s = s.split('{' + k + '}').join(String(vars[k])); });
+    }
+    return s;
+  }
+
+  function sep() { return lang === 'zh' ? '：' : ': '; }
+
+  function esc(value) {
+    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function fmtTime(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return String(value);
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 状态
+   * ------------------------------------------------------------------ */
+  const state = {
+    user: null,
+    offline: false,
+    status: null,
+    statusError: null,
+    tab: 'get',
+    apps: null,
+    appsRaw: null,
+    appsLoading: false,
+    appsError: null,
+    numbers: null,
+    numbersLoading: false,
+    numbersError: null,
+    messages: null,
+    messagesLoading: false,
+    messagesError: null,
+    lockBusy: false,
+    lockError: null,
+    lockResult: null,
+    lastApp: '',
+    lastCountry: 'US',
+    lastReuse: '',
+    busyAction: null,
+    modalMode: 'login',
+    authBusy: false,
+    selectedKey: null,
+    inboxFilterNumber: '',
+    pollTimer: null,
+    toastTimer: null,
+    captcha: { login: null, register: null, reset: null },
+    billing: null,
+    billingLoading: false,
+    billingError: null,
+    ledger: null,
+    orders: null,
+    payMethods: null,
+    payCheckOrderId: '',
+    payChecks: 0,
+    payPollTimer: null,
+    kyc: null,
+    kycLoading: false,
+    kycBusy: false,
+    verifyBusy: false,
+    codeSending: ''
+  };
+
+  /* 备注仅保存在本机浏览器（接口没有备注字段） */
+  const NOTE_STORE_KEY = 'jm_number_notes_v1';
+  let numberNotes = {};
+  try { numberNotes = JSON.parse(localStorage.getItem(NOTE_STORE_KEY) || '{}') || {}; } catch (e) { numberNotes = {}; }
+  function saveNumberNote(phone, value) {
+    if (!phone) return;
+    numberNotes[phone] = value;
+    try { localStorage.setItem(NOTE_STORE_KEY, JSON.stringify(numberNotes)); } catch (e) { /* ignore quota errors */ }
+  }
+
+  function numberKey(n) {
+    return String((n && n.app) || '') + '|' + String((n && n.phone) || '');
+  }
+
+  function findNumber(key) {
+    const list = state.numbers || [];
+    for (let i = 0; i < list.length; i++) {
+      if (numberKey(list[i]) === key) return list[i];
+    }
+    return null;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * API 封装
+   * ------------------------------------------------------------------ */
+  async function api(path, opts) {
+    const o = opts || {};
+    const init = {
+      method: o.method || 'GET',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' }
+    };
+    if (o.body !== undefined) {
+      init.headers['content-type'] = 'application/json';
+      init.body = JSON.stringify(o.body);
+    }
+    let resp;
+    try {
+      resp = await fetch(path, init);
+    } catch (e) {
+      const err = new Error(t('errNetwork'));
+      err.code = 'network';
+      throw err;
+    }
+    let data = null;
+    try { data = await resp.json(); } catch (e) { data = null; }
+    if (!resp.ok || !data || data.ok === false) {
+      const code = (data && data.code) || ('http_' + resp.status);
+      let message = (data && data.message) || '';
+      if (lang === 'en' && SERVER_ERR_EN[code]) message = SERVER_ERR_EN[code];
+      if (!message) message = t('errServer');
+      const err = new Error(message);
+      err.code = code;
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function isConfigured() {
+    return !!(state.status && state.status.configured);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 顶部栏渲染
+   * ------------------------------------------------------------------ */
+  function renderHeader() {
+    const authBtn = $('#authBtn');
+    const userMenu = $('#userMenu');
+    if (!authBtn || !userMenu) return;
+    if (state.user) {
+      authBtn.hidden = true;
+      userMenu.hidden = false;
+      const name = state.user.nickname || String(state.user.email || 'JM').split('@')[0];
+      $('#userName').textContent = name;
+      $('#userAvatar').textContent = (name.charAt(0) || 'J').toUpperCase();
+      $('#userEmail').textContent = state.user.email || '';
+    } else {
+      authBtn.hidden = false;
+      userMenu.hidden = true;
+      const dd = $('#userDropdown');
+      if (dd) dd.hidden = true;
+      const chip = $('#userChip');
+      if (chip) chip.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function closeUserMenu() {
+    const dd = $('#userDropdown');
+    const chip = $('#userChip');
+    if (dd) dd.hidden = true;
+    if (chip) chip.setAttribute('aria-expanded', 'false');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 静态文案填充
+   * ------------------------------------------------------------------ */
+  function applyStatic() {
+    $$('[data-h]').forEach((el) => { el.textContent = t(el.dataset.h); });
+    $$('[data-hp]').forEach((el) => { el.placeholder = t(el.dataset.hp); });
+    $$('[data-ha]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.ha)); });
+    const closeBtn = $('#authClose');
+    if (closeBtn) closeBtn.setAttribute('aria-label', t('close'));
+    // 状态标签文字由状态决定，这里不要用静态文案覆盖
+    if (state.statusError) {
+      const st = $('#helperStatusText');
+      if (st) st.textContent = t('statusError');
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Toast / 复制
+   * ------------------------------------------------------------------ */
+  function toast(msg, isError) {
+    const el = $('#hToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-error', !!isError);
+    el.classList.add('show');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  async function copyText(text) {
+    const value = String(text || '');
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch (e) { /* 继续尝试降级方案 */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 登录 / 注册弹窗
+   * ------------------------------------------------------------------ */
+  let lastFocusEl = null;
+
+  function clearAuthErrors() {
+    ['#loginError', '#registerError', '#resetError'].forEach((sel) => {
+      const el = $(sel);
+      if (el) { el.textContent = ''; el.classList.remove('show'); }
+    });
+  }
+
+  function showAuthError(which, msg) {
+    const box = which === 'login' ? $('#loginError') : which === 'reset' ? $('#resetError') : $('#registerError');
+    if (!box) return;
+    box.textContent = msg;
+    box.classList.add('show');
+  }
+
+  function captchaFieldFor(mode) {
+    return mode === 'login' ? $('#loginCaptchaField') : mode === 'reset' ? $('#resetCaptchaField') : $('#regCaptchaField');
+  }
+
+  function setCaptcha(mode, data) {
+    state.captcha[mode] = data || null;
+    const field = captchaFieldFor(mode);
+    if (!field) return;
+    const img = field.querySelector('.captcha-img');
+    if (img && data) img.src = data.svg.startsWith('data:') ? data.svg : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
+  }
+
+  async function refreshCaptcha(mode) {
+    try {
+      const d = await api('/api/auth/captcha');
+      setCaptcha(mode, d);
+      return d;
+    } catch (e) { return null; }
+  }
+
+  function captchaValue(mode) {
+    const field = captchaFieldFor(mode);
+    const input = field && field.querySelector('.captcha-input');
+    return {
+      captchaId: (state.captcha[mode] || {}).id || '',
+      captchaText: input ? input.value.trim() : ''
+    };
+  }
+
+  function clearCaptchaInput(mode) {
+    const field = captchaFieldFor(mode);
+    const input = field && field.querySelector('.captcha-input');
+    if (input) input.value = '';
+  }
+
+  function updateModalMode() {
+    const mode = state.modalMode;
+    const isLogin = mode === 'login';
+    const isReset = mode === 'reset';
+    $$('.modal-tab').forEach((b) => {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const loginForm = $('#loginForm');
+    const regForm = $('#registerForm');
+    const resetForm = $('#resetForm');
+    if (loginForm) loginForm.hidden = !isLogin;
+    if (regForm) regForm.hidden = mode !== 'register';
+    if (resetForm) resetForm.hidden = !isReset;
+    const title = $('#authModalTitle');
+    if (title) title.textContent = t(isLogin ? 'authTitleLogin' : isReset ? 'authTitleReset' : 'authTitleRegister');
+    const footText = $('#authFootText');
+    if (footText) footText.textContent = t(isLogin ? 'footLogin' : 'footRegister');
+    const sw = $('#authSwitch');
+    if (sw) {
+      sw.textContent = t(isLogin ? 'footLinkLogin' : 'footLinkRegister');
+      sw.dataset.switch = isLogin ? 'register' : 'login';
+    }
+    const offline = $('#authOffline');
+    if (offline) {
+      if (state.offline) {
+        offline.textContent = t('errOffline');
+        offline.classList.add('show');
+      } else {
+        offline.classList.remove('show');
+        offline.textContent = '';
+      }
+    }
+    if (mode === 'register' && !state.captcha.register) refreshCaptcha('register');
+    if (mode === 'reset' && !state.captcha.reset) refreshCaptcha('reset');
+  }
+
+  function openAuthModal(mode) {
+    state.modalMode = mode === 'register' ? 'register' : mode === 'reset' ? 'reset' : 'login';
+    clearAuthErrors();
+    updateModalMode();
+    const overlay = $('#authModal');
+    if (!overlay) return;
+    lastFocusEl = document.activeElement;
+    overlay.hidden = false;
+    // 强制一次重排，保证过渡动画生效
+    void overlay.offsetWidth;
+    overlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => {
+      const input = state.modalMode === 'login' ? $('#loginEmail') : state.modalMode === 'reset' ? $('#resetEmail') : $('#regEmail');
+      if (input) input.focus();
+    }, 120);
+    refreshCaptcha(state.modalMode);
+  }
+
+  function closeAuthModal() {
+    const overlay = $('#authModal');
+    if (!overlay || overlay.hidden) return;
+    overlay.classList.remove('open');
+    document.body.style.overflow = '';
+    setTimeout(() => {
+      if (!overlay.classList.contains('open')) overlay.hidden = true;
+    }, 210);
+    if (lastFocusEl && typeof lastFocusEl.focus === 'function') {
+      try { lastFocusEl.focus(); } catch (e) { /* ignore */ }
+    }
+    lastFocusEl = null;
+  }
+
+  function setAuthBusy(busy) {
+    state.authBusy = busy;
+    const loginBtn = $('#loginSubmit');
+    const regBtn = $('#registerSubmit');
+    if (loginBtn) {
+      loginBtn.disabled = busy;
+      loginBtn.textContent = busy ? t('btnLoading') : t('btnLogin');
+    }
+    if (regBtn) {
+      regBtn.disabled = busy;
+      regBtn.textContent = busy ? t('btnLoading') : t('btnRegister');
+    }
+    const resetBtn = $('#resetSubmit');
+    if (resetBtn) {
+      resetBtn.disabled = busy;
+      resetBtn.textContent = busy ? t('btnLoading') : t('btnReset');
+    }
+  }
+
+  async function submitLogin(e) {
+    e.preventDefault();
+    if (state.authBusy) return;
+    clearAuthErrors();
+    const email = ($('#loginEmail').value || '').trim();
+    const password = $('#loginPassword').value || '';
+    if (!email || !password) { showAuthError('login', t('errEmailRequired')); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('login', t('errEmail')); return; }
+    const capVisible = $('#loginCaptchaField') && !$('#loginCaptchaField').hidden;
+    const cap = capVisible ? captchaValue('login') : {};
+    setAuthBusy(true);
+    try {
+      const d = await api('/api/auth/login', { method: 'POST', body: Object.assign({ email, password }, cap) });
+      onLoggedIn(d.user);
+    } catch (err) {
+      if (err.code === 'captcha_required' || err.code === 'captcha_invalid') {
+        const field = $('#loginCaptchaField');
+        if (field) field.hidden = false;
+        refreshCaptcha('login');
+        clearCaptchaInput('login');
+      }
+      if (err.code === 'network') {
+        state.offline = true;
+        updateModalMode();
+      }
+      showAuthError('login', err.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function submitRegister(e) {
+    e.preventDefault();
+    if (state.authBusy) return;
+    clearAuthErrors();
+    const email = ($('#regEmail').value || '').trim();
+    const nickname = ($('#regNickname').value || '').trim();
+    const password = $('#regPassword').value || '';
+    const password2 = $('#regPassword2').value || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('register', t('errEmail')); return; }
+    if (password.length < 6 || password.length > 128) { showAuthError('register', t('errPassword')); return; }
+    if (password !== password2) { showAuthError('register', t('errPasswordMismatch')); return; }
+    const emailCode = ($('#regEmailCode') || {}).value ? $('#regEmailCode').value.trim() : '';
+    if (!emailCode) { showAuthError('register', t('errEmailCode')); return; }
+    const agreement = $('#regAgreement');
+    if (!agreement || !agreement.checked) { showAuthError('register', t('errAgreement')); return; }
+    const cap = captchaValue('register');
+    if (!cap.captchaText) { showAuthError('register', t('errCaptcha')); return; }
+    setAuthBusy(true);
+    try {
+      const d = await api('/api/auth/register', {
+        method: 'POST',
+        body: Object.assign({ email, nickname, password, emailCode, acceptAgreement: true, agreementVersion: '2026-12-20' }, cap)
+      });
+      onLoggedIn(d.user);
+    } catch (err) {
+      if (err.code === 'captcha_invalid' || err.code === 'captcha_required') { refreshCaptcha('register'); clearCaptchaInput('register'); }
+      if (err.code === 'network') {
+        state.offline = true;
+        updateModalMode();
+      }
+      showAuthError('register', err.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function sendCode(mode, button) {
+    if (state.codeSending) return;
+    const emailEl = mode === 'register' ? $('#regEmail') : $('#resetEmail');
+    const email = ((emailEl || {}).value || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showAuthError(mode === 'register' ? 'register' : 'reset', t('errEmail'));
+      return;
+    }
+    const cap = captchaValue(mode === 'register' ? 'register' : 'reset');
+    if (!cap.captchaText) {
+      showAuthError(mode === 'register' ? 'register' : 'reset', t('errCaptcha'));
+      return;
+    }
+    state.codeSending = mode;
+    const old = button.textContent;
+    button.disabled = true;
+    let left = 60;
+    const timer = setInterval(() => {
+      button.textContent = left + 's';
+      left -= 1;
+      if (left < 0) {
+        clearInterval(timer);
+        button.disabled = false;
+        button.textContent = old;
+      }
+    }, 1000);
+    try {
+      await api('/api/auth/send-code', { method: 'POST', body: Object.assign({ email, purpose: mode === 'register' ? 'register' : 'reset' }, cap) });
+      toast(t('codeSent'));
+    } catch (err) {
+      showAuthError(mode === 'register' ? 'register' : 'reset', err.message);
+      refreshCaptcha(mode === 'register' ? 'register' : 'reset');
+      clearCaptchaInput(mode === 'register' ? 'register' : 'reset');
+    } finally {
+      state.codeSending = '';
+    }
+  }
+
+  async function submitReset(e) {
+    e.preventDefault();
+    if (state.authBusy) return;
+    clearAuthErrors();
+    const email = ($('#resetEmail').value || '').trim();
+    const code = ($('#resetCode').value || '').trim();
+    const password = $('#resetPassword').value || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('reset', t('errEmail')); return; }
+    if (!code) { showAuthError('reset', t('errEmailCode')); return; }
+    if (password.length < 6 || password.length > 128) { showAuthError('reset', t('errPassword')); return; }
+    const cap = captchaValue('reset');
+    if (!cap.captchaText) { showAuthError('reset', t('errCaptcha')); return; }
+    setAuthBusy(true);
+    try {
+      await api('/api/auth/reset-password', { method: 'POST', body: Object.assign({ email, code, password }, cap) });
+      toast(t('resetSuccess'));
+      openAuthModal('login');
+    } catch (err) {
+      if (err.code === 'captcha_invalid' || err.code === 'captcha_required') { refreshCaptcha('reset'); clearCaptchaInput('reset'); }
+      showAuthError('reset', err.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function onLoggedIn(user) {
+    state.user = user;
+    state.offline = false;
+    state.status = null;
+    state.statusError = null;
+    state.apps = null;
+    state.appsRaw = null;
+    state.appsError = null;
+    state.numbers = null;
+    state.numbersError = null;
+    state.messages = null;
+    state.messagesError = null;
+    state.lockResult = null;
+    state.lockError = null;
+    state.lastReuse = '';
+    state.tab = 'get';
+    state.selectedKey = null;
+    state.inboxFilterNumber = '';
+    const loginForm = $('#loginForm');
+    const regForm = $('#registerForm');
+    if (loginForm) loginForm.reset();
+    if (regForm) regForm.reset();
+    renderHeader();
+    closeAuthModal();
+    syncTabUI();
+    toast(t('welcome', { name: user.nickname || String(user.email || 'JM').split('@')[0] }));
+    enterHelper(true);
+  }
+
+  async function doLogout() {
+    try {
+      await api('/api/auth/logout', { method: 'POST', body: {} });
+    } catch (e) { /* 即使网络失败也在前端退出 */ }
+    state.user = null;
+    state.status = null;
+    state.statusError = null;
+    state.apps = null;
+    state.appsRaw = null;
+    state.appsError = null;
+    state.numbers = null;
+    state.numbersError = null;
+    state.messages = null;
+    state.messagesError = null;
+    state.lockResult = null;
+    state.lockError = null;
+    state.busyAction = null;
+    state.inboxFilterNumber = '';
+    closeDrawer(true);
+    stopPolling();
+    const sec = $('#helperSection');
+    if (sec) sec.hidden = true;
+    closeUserMenu();
+    renderHeader();
+    toast(t('loggedOut'));
+  }
+
+  function onSessionExpired() {
+    state.user = null;
+    state.numbersLoading = false;
+    state.messagesLoading = false;
+    state.appsLoading = false;
+    state.busyAction = null;
+    state.inboxFilterNumber = '';
+    closeDrawer(true);
+    stopPolling();
+    const sec = $('#helperSection');
+    if (sec) sec.hidden = true;
+    renderHeader();
+    toast(t('sessionExpired'), true);
+    openAuthModal('login');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 验证码助手：状态与提示
+   * ------------------------------------------------------------------ */
+  async function loadStatus() {
+    state.statusError = null;
+    try {
+      const d = await api('/api/pingme/status');
+      state.status = {
+        configured: !!d.configured,
+        apiBase: d.apiBase || '',
+        callbackPath: d.callbackPath || '/api/pingme/callback',
+        callbackUrl: d.callbackUrl || '',
+        hasCallbackToken: !!d.hasCallbackToken,
+        requireEmailVerify: !!d.requireEmailVerify,
+        captchaRequired: !!d.captchaRequired,
+        kycRequired: !!d.kycRequired,
+        mailDriver: d.mailDriver || 'console',
+        prices: d.prices || {}
+      };
+    } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.status = null;
+      state.statusError = err.message;
+    }
+    renderStatus();
+  }
+
+  function callbackUrl() {
+    const cfg = state.status || {};
+    return (cfg.callbackUrl || location.origin + (cfg.callbackPath || '/api/pingme/callback')) + (cfg.hasCallbackToken && !(cfg.callbackUrl || '').includes('token=') ? '?token=***' : '');
+  }
+
+  function renderVerifyBanner() {
+    const box = $('#verifyBanner');
+    if (!box) return;
+    if (!state.user || state.user.emailVerified) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML =
+      '<strong>' + esc(t('verifyTitle')) + '</strong><div>' + esc(t('verifyBody')) + '</div>' +
+      '<div class="h-field">' +
+        '<input id="verifyCode" type="text" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="' + esc(t('phEmailCode')) + '">' +
+        '<div class="captcha-row" style="margin-top:8px">' +
+          '<button class="h-btn h-btn-sm" data-action="verify-email"' + (state.verifyBusy ? ' disabled' : '') + '>' + esc(t('verifyTitle')) + '</button>' +
+          '<button class="h-btn-ghost h-btn-sm" data-action="send-verify-code">' + esc(t('btnSendCode')) + '</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderStatus() {
+    const box = $('#helperStatus');
+    const text = $('#helperStatusText');
+    const notice = $('#helperNotice');
+    renderVerifyBanner();
+    if (!box || !text || !notice) return;
+
+    if (state.statusError) {
+      box.dataset.state = 'error';
+      text.textContent = t('statusError');
+    } else if (!state.status) {
+      box.dataset.state = 'unknown';
+      text.textContent = t('statusChecking');
+    } else if (state.status.configured) {
+      box.dataset.state = 'ok';
+      text.textContent = t('statusOk');
+    } else {
+      box.dataset.state = 'off';
+      text.textContent = t('statusOff');
+    }
+
+    if (state.status && !state.status.configured) {
+      notice.hidden = false;
+      const foot = esc(t('noticeOffFoot'))
+        .replace('{base}', esc(state.status.apiBase || 'https://api.pingmeapp.net'))
+        .replace('{cb}', esc(location.origin + state.status.callbackPath + (state.status.hasCallbackToken ? '?token=***' : '')));
+      notice.innerHTML =
+        '<strong>' + esc(t('noticeOffTitle')) + '</strong>' +
+        '<p>' + t('noticeOffBody') + '</p>' +
+        '<pre>PINGME_APP_KEY=你的 x-app-key\nPINGME_USER_ID=开通时确定的 userId\nPINGME_API_BASE=' + esc(state.status.apiBase || 'https://api.pingmeapp.net') + '</pre>' +
+        '<p>' + foot + '</p>';
+    } else {
+      notice.hidden = true;
+      notice.innerHTML = '';
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 验证码助手：数据加载
+   * ------------------------------------------------------------------ */
+  async function loadApps(force) {
+    if (state.appsLoading) return;
+    if (!force && state.apps !== null && !state.appsError) return;
+    if (!isConfigured()) { renderPanel(); return; }
+    state.appsLoading = true;
+    state.appsError = null;
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/apps', { method: 'POST', body: {} });
+      state.apps = Array.isArray(d.apps) ? d.apps : [];
+      state.appsRaw = d.raw || null;
+    } catch (err) {
+      state.appsLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.apps = null;
+      state.appsError = err.message;
+      renderPanel();
+      return;
+    }
+    state.appsLoading = false;
+    renderPanel();
+  }
+
+  async function loadNumbers(force) {
+    if (state.numbersLoading) return;
+    if (!force && state.numbers !== null && !state.numbersError) return;
+    if (!isConfigured()) { renderPanel(); return; }
+    state.numbersLoading = true;
+    state.numbersError = null;
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/numbers');
+      state.numbers = Array.isArray(d.numbers) ? d.numbers : [];
+    } catch (err) {
+      state.numbersLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.numbers = null;
+      state.numbersError = err.message;
+      renderPanel();
+      return;
+    }
+    state.numbersLoading = false;
+    renderPanel();
+  }
+
+  async function loadMessages(silent) {
+    if (state.messagesLoading) return;
+    if (!isConfigured()) { if (!silent) renderPanel(); return; }
+    if (!silent) {
+      state.messagesLoading = true;
+      state.messagesError = null;
+      renderPanel();
+    }
+    try {
+      const query = new URLSearchParams({ limit: '50' });
+      if (state.inboxFilterNumber) query.set('to', state.inboxFilterNumber);
+      const d = await api('/api/pingme/messages?' + query.toString());
+      const fresh = Array.isArray(d.messages) ? d.messages : [];
+      const before = (state.messages || []).map((m) => m.id).join(',');
+      const after = fresh.map((m) => m.id).join(',');
+      state.messages = fresh;
+      state.messagesError = null;
+      state.messagesLoading = false;
+      if (!silent || (before !== after && state.tab === 'inbox')) renderPanel();
+    } catch (err) {
+      state.messagesLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      if (!silent) {
+        state.messages = null;
+        state.messagesError = err.message;
+        renderPanel();
+      }
+    }
+  }
+
+  async function loadBilling(force) {
+    if (state.billingLoading) return;
+    if (!force && state.billing) return;
+    state.billingLoading = true;
+    state.billingError = null;
+    renderPanel();
+    try {
+      const [summary, ledger, orders, pay] = await Promise.all([
+        api('/api/billing/summary'),
+        api('/api/billing/ledger?limit=50'),
+        api('/api/billing/orders'),
+        api('/api/billing/pay-methods')
+      ]);
+      state.billing = summary;
+      state.user = Object.assign({}, state.user, { balanceFen: summary.balanceFen, arrears: summary.arrears });
+      state.ledger = Array.isArray(ledger.ledger) ? ledger.ledger : [];
+      state.orders = Array.isArray(orders.orders) ? orders.orders : [];
+      state.payMethods = Array.isArray(pay.methods) ? pay.methods : [];
+      if (state.billing.kycStatus && state.billing.kycStatus !== (state.kyc || {}).status) {
+        state.kyc = { status: state.billing.kycStatus };
+      }
+    } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.billingError = err.message;
+    } finally {
+      state.billingLoading = false;
+      renderHeader();
+      renderPanel();
+    }
+  }
+
+  async function loadKyc(force) {
+    if (state.kycLoading) return;
+    if (!force && state.kyc) return;
+    state.kycLoading = true;
+    renderPanel();
+    try {
+      const d = await api('/api/kyc/me');
+      state.kyc = d.kyc || { status: 'none' };
+    } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.kyc = { status: 'none', error: err.message };
+    } finally {
+      state.kycLoading = false;
+      renderPanel();
+    }
+  }
+
+  function loadTabData(tab, force) {
+    const useForce = force !== false;
+    if (tab === 'numbers') {
+      if (isConfigured()) loadNumbers(useForce); else renderPanel();
+      return;
+    }
+    if (tab === 'inbox') {
+      if (isConfigured()) loadMessages(false); else renderPanel();
+      return;
+    }
+    if (tab === 'wallet') { loadBilling(useForce); return; }
+    if (tab === 'kyc') { loadKyc(useForce); return; }
+    if (tab === 'apps' || tab === 'get') {
+      if (isConfigured()) loadApps(useForce); else renderPanel();
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    state.pollTimer = setInterval(() => {
+      if (!state.user || state.tab !== 'inbox') return;
+      if (!isConfigured()) return;
+      if (document.hidden) return;
+      loadMessages(true);
+    }, 5000);
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 验证码助手：面板渲染
+   * ------------------------------------------------------------------ */
+  function loadingBlock() {
+    return '<div class="h-state"><span class="h-loading"><span class="h-spinner"></span>' + esc(t('loading')) + '</span></div>';
+  }
+
+  function errorBlock(msg, action) {
+    return '<div class="h-state is-error"><strong>' + esc(msg) + '</strong>' +
+      '<button class="h-btn-ghost h-btn-sm" type="button" data-action="' + action + '">' + esc(t('retry')) + '</button></div>';
+  }
+
+  function emptyBlock(titleKey, bodyKey, action) {
+    return '<div class="h-state"><strong>' + esc(t(titleKey)) + '</strong>' + esc(t(bodyKey)) +
+      '<div><button class="h-btn-ghost h-btn-sm" type="button" data-action="' + action + '">' + esc(t('btnRefresh')) + '</button></div></div>';
+  }
+
+  function notConfiguredBlock() {
+    return '<div class="h-state"><strong>' + esc(t('statusOff')) + '</strong>' + esc(t('ncBody')) + '</div>';
+  }
+
+  function syncLockInputs() {
+    const form = $('#lockForm');
+    if (!form) return;
+    const appEl = $('#lockApp');
+    const countryEl = $('#lockCountry');
+    const numberEl = $('#lockNumber');
+    if (appEl) state.lastApp = appEl.value.trim();
+    if (countryEl) state.lastCountry = countryEl.value || 'US';
+    if (numberEl) state.lastReuse = numberEl.value.trim();
+  }
+
+  function renderPanel() {
+    const panel = $('#helperPanel');
+    if (!panel) return;
+    if (!state.user) { panel.innerHTML = ''; renderDrawer(); return; }
+    syncLockInputs();
+    if (state.tab === 'get') panel.innerHTML = viewGet();
+    else if (state.tab === 'numbers') panel.innerHTML = viewNumbers();
+    else if (state.tab === 'inbox') panel.innerHTML = viewInbox();
+    else if (state.tab === 'apps') panel.innerHTML = viewApps();
+    else if (state.tab === 'wallet') panel.innerHTML = viewWallet();
+    else panel.innerHTML = viewKyc();
+    renderDrawer();
+  }
+
+  function viewGet() {
+    const options = (state.apps || []).map((a) =>
+      '<option value="' + esc(a.app) + '" label="' + esc(a.name) + '"></option>'
+    ).join('');
+
+    let resultHtml = '';
+    if (state.lockError) {
+      resultHtml += '<div class="h-error show" style="margin-top:16px" role="alert">' + esc(state.lockError) + '</div>';
+    }
+    if (state.lockResult) {
+      const r = state.lockResult;
+      let meta = '<span>' + esc(t('lockAppLabel')) + sep() + '<strong>' + esc(r.app) + '</strong></span>';
+      if (r.price !== null && r.price !== undefined && r.price !== '') {
+        meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>$' + esc(r.price) + '</strong></span>';
+      }
+      resultHtml +=
+        '<div class="lock-result">' +
+          '<div class="lock-result-main">' +
+            '<div class="lock-number"><span>' + esc(r.number) + '</span>' +
+              '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(r.number) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+            '</div>' +
+            '<div class="lock-meta">' + meta + '</div>' +
+          '</div>' +
+          '<div class="lock-result-actions">' +
+            '<button class="h-btn h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
+          '</div>' +
+          '<p class="lock-tip">' + esc(t('lockTip')) + '</p>' +
+        '</div>';
+    }
+
+    return '' +
+      '<p class="h-panel-desc">' + esc(t('getDesc')) + '</p>' +
+      '<form class="lock-form" id="lockForm" novalidate>' +
+        '<div class="h-field">' +
+          '<label for="lockApp">' + esc(t('labelApp')) + '</label>' +
+          '<input id="lockApp" name="app" type="text" list="appOptions" maxlength="64" autocomplete="off" placeholder="' + esc(t('phApp')) + '" value="' + esc(state.lastApp) + '" required>' +
+          '<datalist id="appOptions">' + options + '</datalist>' +
+          '<span class="h-hint">' + esc(t('appHint')) + '</span>' +
+        '</div>' +
+        '<div class="h-field">' +
+          '<label for="lockCountry">' + esc(t('labelCountry')) + '</label>' +
+          '<select id="lockCountry" name="countryCode">' +
+            '<option value="US"' + (state.lastCountry === 'US' ? ' selected' : '') + '>' + esc(t('countryUS')) + '</option>' +
+            '<option value="GB"' + (state.lastCountry === 'GB' ? ' selected' : '') + '>' + esc(t('countryGB')) + '</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="h-field">' +
+          '<label for="lockNumber">' + esc(t('labelReuse')) + '</label>' +
+          '<input id="lockNumber" name="number" type="text" inputmode="numeric" maxlength="32" autocomplete="off" placeholder="' + esc(t('phReuse')) + '" value="' + esc(state.lastReuse) + '">' +
+          '<span class="h-hint">' + esc(t('reuseHint')) + '</span>' +
+        '</div>' +
+        '<button class="h-btn h-submit" id="lockSubmit" type="submit"' + (state.lockBusy ? ' disabled' : '') + '>' + esc(state.lockBusy ? t('btnLocking') : t('btnLock')) + '</button>' +
+      '</form>' +
+      resultHtml;
+  }
+
+  function viewNumbers() {
+    if (state.status && !state.status.configured) return notConfiguredBlock();
+    const toolbar =
+      '<div class="h-toolbar">' +
+        '<p class="h-panel-desc">' + esc(t('numbersDesc')) + '</p>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-numbers">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
+      '</div>';
+    let body;
+    if (state.numbersLoading && state.numbers === null) body = loadingBlock();
+    else if (state.numbersError) body = errorBlock(state.numbersError, 'refresh-numbers');
+    else if (!state.numbers || !state.numbers.length) body = emptyBlock('numbersEmptyTitle', 'numbersEmptyBody', 'refresh-numbers');
+    else body = '<div class="h-list">' + state.numbers.map(viewNumberItem).join('') + '</div>';
+    return toolbar + body;
+  }
+
+  function viewNumberItem(n) {
+    const phone = String(n.phone || '');
+    const app = String(n.app || '');
+    const name = String(n.name || app || '');
+    const subscribed = Number(n.subStatus) === 1;
+    const key = numberKey(n);
+
+    const meta = [];
+    meta.push('<span class="h-badge is-app">' + esc(name) + (app && app !== name ? ' · ' + esc(app) : '') + '</span>');
+    meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
+    if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
+    const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
+    if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
+    if (n.codeRate) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(n.codeRate) + '</span>');
+
+    return '' +
+      '<div class="h-item" role="button" tabindex="0" data-action="open-number" data-key="' + esc(key) + '">' +
+        '<div class="h-item-main">' +
+          '<div class="h-item-phone"><span>' + esc(phone) + '</span>' +
+            '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+          '</div>' +
+          '<div class="h-item-meta">' + meta.join('') + '</div>' +
+        '</div>' +
+        '<div class="h-item-actions">' +
+          '<button class="h-btn h-btn-sm" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ---------- 号码详情侧边抽屉（点击号码弹出：详情 / 接收验证码 / 取消订阅） ---------- */
+  function renderDrawer() {
+    const overlay = $('#numberDrawer');
+    if (!overlay) return;
+    if (!state.user || !state.selectedKey) {
+      if (!overlay.hidden) closeDrawer(true);
+      return;
+    }
+    const n = findNumber(state.selectedKey);
+    if (!n) {
+      if (overlay.classList.contains('open') || !overlay.hidden) closeDrawer(true);
+      return;
+    }
+    const phone = String(n.phone || '');
+    const app = String(n.app || '');
+    const name = String(n.name || app || '');
+    const subscribed = Number(n.subStatus) === 1;
+    const busy = state.busyAction === numberKey(n);
+    const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
+    const expireText = n.expireDate || n.expiredDate || n.expireAt || '';
+    const note = numberNotes[phone] || '';
+    const appText = name + (app && app !== name ? ' (' + app + ')' : '');
+
+    overlay.innerHTML =
+      '<aside class="drawer" role="dialog" aria-modal="true" aria-label="' + esc(t('drawerTitle')) + '">' +
+        '<div class="drawer-head">' +
+          '<div class="drawer-avatar" aria-hidden="true">' + esc((name || 'J').charAt(0).toUpperCase()) + '</div>' +
+          '<div class="drawer-head-main">' +
+            '<div class="drawer-phone"><span>' + esc(phone) + '</span>' +
+              '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+            '</div>' +
+            '<div class="drawer-sub">' + esc(appText) + '</div>' +
+          '</div>' +
+          '<button class="drawer-close" type="button" data-action="close-drawer" aria-label="' + esc(t('close')) + '" title="' + esc(t('close')) + '">' + ICON_CLOSE + '</button>' +
+        '</div>' +
+        '<div class="drawer-body">' +
+          '<div class="drawer-field"><label>' + esc(t('dwApp')) + '</label><div class="val">' + esc(appText) + '</div></div>' +
+          '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(n.nextPaymentDate || t('dwNoValue')) + '</div></div>' +
+          '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
+          '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>' +
+          '<div class="drawer-field"><label for="drawerNote">' + esc(t('dwNote')) + '</label>' +
+            '<input id="drawerNote" data-phone="' + esc(phone) + '" type="text" maxlength="120" autocomplete="off" placeholder="' + esc(t('dwNotePh')) + '" value="' + esc(note) + '">' +
+          '</div>' +
+          '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : t('dwNotSub')) + '</p>' +
+          '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>' +
+        '</div>' +
+        '<div class="drawer-foot">' +
+          '<button class="h-btn" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
+          (subscribed
+            ? '<button class="drawer-btn-danger" type="button" data-action="unsub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwUnsub')) + '</button>'
+            : '<button class="h-btn-ghost" type="button" data-action="sub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwSub')) + '</button>') +
+        '</div>' +
+      '</aside>';
+  }
+
+  function openDrawer(key) {
+    const n = findNumber(key);
+    const overlay = $('#numberDrawer');
+    if (!n || !overlay) return;
+    state.selectedKey = key;
+    overlay.hidden = false;
+    renderDrawer();
+    void overlay.offsetWidth;
+    overlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    const closeBtn = overlay.querySelector('.drawer-close');
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function closeDrawer(immediate) {
+    const overlay = $('#numberDrawer');
+    state.selectedKey = null;
+    if (!overlay || overlay.hidden) return;
+    overlay.classList.remove('open');
+    if (document.body.style.overflow === 'hidden') document.body.style.overflow = '';
+    if (immediate) {
+      overlay.hidden = true;
+      overlay.innerHTML = '';
+      return;
+    }
+    setTimeout(() => {
+      if (!overlay.classList.contains('open')) {
+        overlay.hidden = true;
+        overlay.innerHTML = '';
+      }
+    }, 300);
+  }
+
+  function openInboxFor(number) {
+    state.inboxFilterNumber = number || '';
+    state.messages = null;
+    state.messagesError = null;
+    closeDrawer(true);
+    switchTab('inbox');
+  }
+
+  function viewInbox() {
+    if (state.status && !state.status.configured) return notConfiguredBlock();
+    const cb = callbackUrl();
+    const toolbar =
+      '<div class="h-toolbar">' +
+        '<p class="h-panel-desc">' + esc(t('inboxDesc')) + '</p>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-inbox">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
+      '</div>' +
+      '<div class="h-kv">' +
+        '<span>' + esc(t('inboxCallback')) + sep() + '<code>' + esc(cb) + '</code></span>' +
+        '<button class="h-link-btn" type="button" data-action="copy-callback">' + esc(t('inboxCopyCb')) + '</button>' +
+      '</div>';
+    const filterChip = state.inboxFilterNumber
+      ? '<div class="h-filter"><span>' + esc(t('inboxFilter', { number: state.inboxFilterNumber })) + '</span>' +
+        '<button type="button" data-action="clear-inbox-filter">' + esc(t('clearFilter')) + '</button></div>'
+      : '';
+    let body;
+    if (state.messagesError) body = errorBlock(state.messagesError, 'refresh-inbox');
+    else if (state.messagesLoading && state.messages === null) body = loadingBlock();
+    else if (!state.messages || !state.messages.length) body = emptyBlock('inboxEmptyTitle', 'inboxEmptyBody', 'refresh-inbox');
+    else body = '<div class="h-list">' + state.messages.map(viewMessageItem).join('') + '</div>';
+    return toolbar + filterChip + body;
+  }
+
+  function viewMessageItem(m) {
+    const code = m.code || '';
+    const metaBits = [];
+    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(m.app) + '</span>');
+    if (m.from) metaBits.push('<span>' + esc(t('inboxFrom')) + sep() + esc(m.from) + '</span>');
+    if (m.to) metaBits.push('<span>' + esc(t('inboxTo')) + sep() + esc(m.to) + '</span>');
+    const timeText = fmtTime(m.time) || fmtTime(m.receivedAt);
+    if (timeText) metaBits.push('<span>' + esc(t('inboxTime')) + sep() + esc(timeText) + '</span>');
+
+    const head = code
+      ? '<div class="h-item-phone"><span class="msg-code">' + esc(code) + '</span>' +
+          '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(code) + '" aria-label="' + esc(t('copyCode')) + '" title="' + esc(t('copyCode')) + '">' + ICON_COPY + '</button>' +
+        '</div>'
+      : '<div class="h-item-phone"><span class="h-badge">' + esc(t('noCode')) + '</span></div>';
+
+    return '' +
+      '<div class="h-item">' +
+        '<div class="h-item-main">' +
+          head +
+          '<p class="msg-text">' + esc(m.text) + '</p>' +
+          '<div class="h-item-meta">' + metaBits.join('') + '</div>' +
+        '</div>' +
+        '<div class="h-item-actions">' +
+          (code ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="copy" data-copy="' + esc(code) + '">' + esc(t('copyCode')) + '</button>' : '') +
+          '<button class="h-btn-ghost h-btn-sm" type="button" data-action="copy" data-copy="' + esc(m.text) + '">' + esc(t('copyText')) + '</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function viewApps() {
+    if (state.status && !state.status.configured) return notConfiguredBlock();
+    const toolbar =
+      '<div class="h-toolbar">' +
+        '<p class="h-panel-desc">' + esc(t('appsDesc')) + '</p>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-apps">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
+      '</div>';
+    let body;
+    if (state.appsError) body = errorBlock(state.appsError, 'refresh-apps');
+    else if (state.appsLoading && state.apps === null) body = loadingBlock();
+    else if (!state.apps || !state.apps.length) {
+      body = emptyBlock('appsEmptyTitle', 'appsEmptyBody', 'refresh-apps');
+      if (state.appsRaw) {
+        body += '<details class="h-details"><summary>' + esc(t('rawFallback')) + '</summary><pre>' + esc(JSON.stringify(state.appsRaw, null, 2)) + '</pre></details>';
+      }
+    } else {
+      body = '<div class="apps-grid">' + state.apps.map((a) =>
+        '<div class="app-card">' +
+          '<div>' +
+            '<div class="app-name">' + esc(a.name) + '</div>' +
+            '<div class="app-key">' + esc(a.app) + '</div>' +
+          '</div>' +
+          '<button class="h-btn h-btn-sm" type="button" data-action="use-app" data-app="' + esc(a.app) + '">' + esc(t('btnUseApp')) + '</button>' +
+        '</div>'
+      ).join('') + '</div>';
+    }
+    return toolbar + body;
+  }
+
+  function viewWallet() {
+    if (state.billingError) return errorBlock(state.billingError, 'refresh-billing');
+    if (state.billingLoading && !state.billing) return loadingBlock();
+    const b = state.billing || {};
+    const prices = b.prices || {};
+    const usage = b.usage || {};
+    const quota = b.quota || {};
+    const card =
+      '<div class="wallet-card">' +
+        '<div class="wallet-balance">' + esc(b.balanceText || '¥0.00') + '</div>' +
+        '<div class="wallet-sub">' + esc(t('walletBalance')) +
+          (b.arrears ? ' · <strong style="color:#ffb4a6">' + esc(t('walletArrears')) + '</strong>' : '') + '</div>' +
+        '<div class="wallet-grid">' +
+          '<div class="wallet-metric"><strong>' + esc(prices.lockText || '—') + '</strong><span>' + esc(t('walletPriceLock')) + '</span></div>' +
+          '<div class="wallet-metric"><strong>' + esc(prices.subText || '—') + '</strong><span>' + esc(t('walletPriceSub')) + '</span></div>' +
+          '<div class="wallet-metric"><strong>' + esc(prices.smsText || '—') + '</strong><span>' + esc(t('walletPriceSms')) + '</span></div>' +
+          '<div class="wallet-metric"><strong>' + esc(usage.lockedToday || 0) + '/' + esc(quota.dailyLock || '∞') + '</strong><span>' + esc(t('walletLockedToday')) + '</span></div>' +
+          '<div class="wallet-metric"><strong>' + esc(usage.activeNumbers || 0) + '/' + esc(quota.maxNumbers || '∞') + '</strong><span>' + esc(t('walletActiveNumbers')) + '</span></div>' +
+        '</div>' +
+      '</div>';
+    const methods = state.payMethods || [];
+    const alipayReady = methods.some((m) => m.id === 'alipay' && m.available);
+    const methodRows = methods.map((m) => {
+      const checked = (m.id === 'alipay' && alipayReady) || (m.id === 'manual' && !alipayReady);
+      return '<label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line,rgba(224,170,90,.25));border-radius:8px;margin-bottom:6px">' +
+        '<input type="radio" name="payMethod" value="' + esc(m.id) + '"' + (m.available ? '' : ' disabled') + (checked ? ' checked' : '') + '>' +
+        '<span>' + esc(m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : m.name)) + '</span>' +
+        (m.available ? '' : '<span class="h-hint" style="margin-left:auto">' + esc(m.note || t('walletMethodUnavailable')) + '</span>') +
+      '</label>';
+    }).join('');
+    const recharge =
+      '<form class="inline-form" id="rechargeForm">' +
+        (methods.length ? '<div class="h-field"><label>' + esc(t('walletMethod')) + '</label>' + methodRows + '</div>' : '') +
+        '<div class="h-field"><label for="rechargeAmount">' + esc(t('walletAmount')) + '</label>' +
+          '<input id="rechargeAmount" type="number" min="1" step="0.01" max="100000" placeholder="10.00" required>' +
+          '<span class="h-hint">' + esc(t('walletAmountHint')) + '</span></div>' +
+        '<button class="h-btn" type="submit">' + esc(t('walletRecharge')) + '</button>' +
+      '</form>' +
+      '<p class="drawer-hint" style="margin-top:10px">' + esc(t('walletPayTip')) + '</p>';
+    const orders = (state.orders || []).map((o) => {
+      const statusText = (t('walletOrderStatus')[o.status]) || o.status;
+      const canCheck = o.method === 'alipay' && o.status === 'pending';
+      const extra = canCheck
+        ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="order-check" data-id="' + esc(o.id) + '">' + esc(t('walletPayCheck')) + '</button>' +
+          (o.payUrl ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t('walletPayJump')) + '</button>' : '')
+        : (o.tradeNo ? ' <span class="h-hint">' + esc(t('walletTradeNo')) + ': ' + esc(o.tradeNo) + '</span>' : '');
+      return '<div class="ledger-row"><span>' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(o.method || 'manual') + '</span>' +
+        '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span><span>' + esc(statusText) + ' ' + extra + '</span></div>';
+    }).join('');
+    const ledger = (state.ledger || []).map((l) => {
+      const typeText = (t('walletType')[l.type]) || l.type;
+      return '<div class="ledger-row"><span>' + esc(fmtTime(l.createdAt)) + ' · ' + esc(typeText) + (l.note ? ' · ' + esc(l.note) : '') + '</span>' +
+        '<span class="amount ' + (l.direction === 'in' ? 'is-in' : 'is-out') + '">' + (l.direction === 'in' ? '+' : '−') + esc(l.amountText) + '</span></div>';
+    }).join('');
+    return '' +
+      '<div class="h-toolbar"><p class="h-panel-desc">' + esc(t('walletDesc')) + '</p>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-billing">' + ICON_REFRESH + '<span>' + esc(t('walletRefresh')) + '</span></button></div>' +
+      card + recharge +
+      '<h3 style="font-size:14px;margin:20px 0 8px">' + esc(t('walletOrders')) + '</h3>' +
+      (orders || '<div class="h-state">' + esc(t('walletEmptyOrders')) + '</div>') +
+      '<h3 style="font-size:14px;margin:22px 0 8px">' + esc(t('walletLedger')) + '</h3>' +
+      (ledger || '<div class="h-state">' + esc(t('walletEmptyLedger')) + '</div>') +
+      (b.kycRequired && b.kycStatus !== 'approved' ? '<p class="drawer-hint" style="margin-top:16px">' + esc(t('walletKycHint')) + '</p>' : '');
+  }
+
+  function viewKyc() {
+    if (state.kycLoading && !state.kyc) return loadingBlock();
+    const k = state.kyc || { status: 'none' };
+    const statusKey = { none: 'kycNone', pending: 'kycPending', approved: 'kycApproved', rejected: 'kycRejected' }[k.status] || 'kycNone';
+    const statusBox = '<div class="kyc-status" data-status="' + esc(k.status || 'none') + '">' +
+      esc(t('kycStatus')) + sep() + '<strong>' + esc(t(statusKey)) + '</strong>' +
+      (k.note ? '<div>' + esc(t('kycNote')) + sep() + esc(k.note) + '</div>' : '') + '</div>';
+    if (k.status === 'approved' || k.status === 'pending') {
+      return '<p class="h-panel-desc">' + esc(t('kycDesc')) + '</p>' + statusBox +
+        '<div class="ledger-row"><span>' + esc(k.realName || '') + '</span><span>' + esc(k.masked || '') + '</span><span>' + esc(k.phone || '') + '</span></div>';
+    }
+    const form =
+      '<form class="lock-form" id="kycForm" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">' +
+        '<div class="h-field"><label for="kycRealName">' + esc(t('kycRealName')) + '</label>' +
+          '<input id="kycRealName" maxlength="40" placeholder="' + esc(t('kycPhRealName')) + '" required></div>' +
+        '<div class="h-field"><label for="kycIdNumber">' + esc(t('kycIdNumber')) + '</label>' +
+          '<input id="kycIdNumber" maxlength="40" placeholder="' + esc(t('kycPhIdNumber')) + '" required></div>' +
+        '<div class="h-field"><label for="kycPhone">' + esc(t('kycPhone')) + '</label>' +
+          '<input id="kycPhone" inputmode="numeric" maxlength="20" placeholder="' + esc(t('kycPhPhone')) + '" required></div>' +
+        '<button class="h-btn" type="submit"' + (state.kycBusy ? ' disabled' : '') + '>' + esc(state.kycBusy ? t('btnLoading') : t('kycSubmit')) + '</button>' +
+      '</form>';
+    return '<p class="h-panel-desc">' + esc(t('kycDesc')) + '</p>' + statusBox + form;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 验证码助手：交互
+   * ------------------------------------------------------------------ */
+  function syncTabUI() {
+    $$('.helper-tab').forEach((b) => {
+      const on = b.dataset.tab === state.tab;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  function switchTab(tab) {
+    state.tab = tab;
+    syncTabUI();
+    renderPanel();
+    loadTabData(tab, true);
+  }
+
+  function enterHelper(scroll) {
+    const sec = $('#helperSection');
+    if (!sec) return;
+    if (!state.user) {
+      sec.hidden = true;
+      stopPolling();
+      return;
+    }
+    sec.hidden = false;
+    syncTabUI();
+    if (!state.status) {
+      renderStatus();
+      loadStatus().then(() => {
+        if (!state.user) return;
+        renderPanel();
+        loadTabData(state.tab, true);
+      });
+    } else {
+      renderStatus();
+      renderPanel();
+      loadTabData(state.tab, true);
+    }
+    startPolling();
+    if (scroll) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function refreshSession() {
+    if (location.protocol === 'file:') {
+      state.offline = true;
+      renderHeader();
+      return;
+    }
+    try {
+      const d = await api('/api/auth/me');
+      state.user = d.user;
+      state.offline = false;
+    } catch (err) {
+      state.user = null;
+      if (err.code === 'network') state.offline = true;
+    }
+    renderHeader();
+    if (state.user) enterHelper(false);
+  }
+
+  async function handleSubAction(action, app, number) {
+    if (state.busyAction) return;
+    const key = app + '|' + number;
+    if (action === 'unsub') {
+      if (!window.confirm(t('confirmUnsub', { number: number }))) return;
+    } else {
+      const n = findNumber(key);
+      const rent = n ? (n.monthRent || n.subRent || '') : '';
+      const msg = rent
+        ? t('subConfirmRent', { number: number, rent: rent })
+        : t('subConfirmNoRent', { number: number });
+      if (!window.confirm(msg)) return;
+    }
+    state.busyAction = key;
+    renderPanel();
+    try {
+      await api(action === 'sub' ? '/api/pingme/sub' : '/api/pingme/unsub', { method: 'POST', body: { app: app, number: number } });
+      state.busyAction = null;
+      toast(t(action === 'sub' ? 'subSuccess' : 'unsubSuccess'));
+      await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
+    } catch (err) {
+      state.busyAction = null;
+      if (err.status === 401) { onSessionExpired(); return; }
+      renderPanel();
+      toast(err.message, true);
+    }
+  }
+
+  async function submitLock(e) {
+    e.preventDefault();
+    if (state.lockBusy) return;
+    syncLockInputs();
+    const app = (state.lastApp || '').trim();
+    if (!app) {
+      state.lockError = t('errAppRequired');
+      state.lockResult = null;
+      renderPanel();
+      return;
+    }
+    state.lockBusy = true;
+    state.lockError = null;
+    state.lockResult = null;
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/lock', {
+        method: 'POST',
+        body: { app: app, countryCode: state.lastCountry || 'US', number: state.lastReuse || '' }
+      });
+      state.lockResult = { number: d.number || '', price: d.price, app: app };
+      state.numbers = null; // 下次进入「我的号码」重新拉取
+    } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.lockError = err.message;
+    }
+    state.lockBusy = false;
+    renderPanel();
+  }
+
+  function selectedPayMethod() {
+    const el = document.querySelector('input[name="payMethod"]:checked');
+    return el ? el.value : 'manual';
+  }
+
+  function openPayWindow(url) {
+    if (!url) return false;
+    const win = window.open('', '_blank');
+    if (!win) return false;
+    win.location.href = url;
+    return true;
+  }
+
+  async function checkAlipayOrder(orderId, silent) {
+    if (!orderId) return false;
+    try {
+      const d = await api('/api/billing/order/query', { method: 'POST', body: { orderId: orderId } });
+      if (d.paid) {
+        state.payCheckOrderId = '';
+        state.payChecks = 0;
+        if (!silent) toast(t('walletPayPaid'));
+        await loadBilling(true);
+        return true;
+      }
+      if (!silent) toast(t('walletPayPending'), true);
+      return false;
+    } catch (err) {
+      if (!silent) toast(err.message, true);
+      return false;
+    }
+  }
+
+  function startPayPolling(orderId) {
+    clearInterval(state.payPollTimer);
+    state.payCheckOrderId = orderId;
+    state.payChecks = 0;
+    state.payPollTimer = setInterval(async () => {
+      state.payChecks += 1;
+      if (state.payChecks > 40 || state.payCheckOrderId !== orderId) {
+        clearInterval(state.payPollTimer);
+        return;
+      }
+      const ok = await checkAlipayOrder(orderId, true);
+      if (ok) clearInterval(state.payPollTimer);
+    }, 3000);
+  }
+
+  async function submitRecharge(e) {
+    e.preventDefault();
+    const input = $('#rechargeAmount');
+    const yuan = Number((input || {}).value);
+    if (!Number.isFinite(yuan) || yuan < 1) { toast(t('invalid_amount'), true); return; }
+    const method = selectedPayMethod();
+    try {
+      const d = await api('/api/billing/orders', {
+        method: 'POST',
+        body: { amountFen: Math.round(yuan * 100), method: method }
+      });
+      if (method === 'alipay' && d.payUrl) {
+        toast(t('walletPayCreated'));
+        if (!openPayWindow(d.payUrl)) toast(t('walletPayJump'), true);
+        startPayPolling(d.order && d.order.id);
+      } else {
+        toast(t('walletOrderCreated'));
+      }
+      loadBilling(true);
+    } catch (err) { toast(err.message, true); }
+  }
+
+  async function submitKyc(e) {
+    e.preventDefault();
+    if (state.kycBusy) return;
+    const realName = ($('#kycRealName') || {}).value ? $('#kycRealName').value.trim() : '';
+    const idNumber = ($('#kycIdNumber') || {}).value ? $('#kycIdNumber').value.trim() : '';
+    const phone = ($('#kycPhone') || {}).value ? $('#kycPhone').value.trim() : '';
+    state.kycBusy = true;
+    try {
+      const d = await api('/api/kyc/submit', { method: 'POST', body: { realName, idNumber, phone } });
+      state.kyc = d.kyc;
+      toast(t('kycSubmitted'));
+    } catch (err) { toast(err.message, true); }
+    finally { state.kycBusy = false; renderPanel(); }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 事件绑定
+   * ------------------------------------------------------------------ */
+  function bindEvents() {
+    const authBtn = $('#authBtn');
+    if (authBtn) authBtn.addEventListener('click', () => openAuthModal('login'));
+
+    const userChip = $('#userChip');
+    const userDropdown = $('#userDropdown');
+    if (userChip && userDropdown) {
+      userChip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = userDropdown.hidden;
+        userDropdown.hidden = !willOpen;
+        userChip.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      });
+      userDropdown.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        closeUserMenu();
+        if (btn.dataset.action === 'logout') doLogout();
+        else if (btn.dataset.action === 'open-helper') enterHelper(true);
+        else if (btn.dataset.action === 'open-wallet') { enterHelper(false); switchTab('wallet'); }
+        else if (btn.dataset.action === 'open-kyc') { enterHelper(false); switchTab('kyc'); }
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.auth-area')) closeUserMenu();
+      });
+    }
+
+    const modal = $('#authModal');
+    if (modal) {
+      modal.addEventListener('click', (e) => { if (e.target === modal) closeAuthModal(); });
+    }
+    const authClose = $('#authClose');
+    if (authClose) authClose.addEventListener('click', closeAuthModal);
+    $$('.modal-tab').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.modalMode = ['register', 'reset'].includes(b.dataset.mode) ? b.dataset.mode : 'login';
+        clearAuthErrors();
+        updateModalMode();
+        const input = state.modalMode === 'login' ? $('#loginEmail') : state.modalMode === 'reset' ? $('#resetEmail') : $('#regEmail');
+        if (input) input.focus();
+      });
+    });
+    const switchReset = $('[data-action="switch-reset"]');
+    if (switchReset) switchReset.addEventListener('click', () => openAuthModal('reset'));
+    $('#sendRegCode') && $('#sendRegCode').addEventListener('click', (e) => sendCode('register', e.currentTarget));
+    $('#sendResetCode') && $('#sendResetCode').addEventListener('click', (e) => sendCode('reset', e.currentTarget));
+    $$('.captcha-row .cap-refresh').forEach((b) => {
+      b.addEventListener('click', () => {
+        const field = b.closest('.h-field');
+        const mode = field && field.id === 'loginCaptchaField' ? 'login' : field && field.id === 'resetCaptchaField' ? 'reset' : 'register';
+        refreshCaptcha(mode);
+        clearCaptchaInput(mode);
+      });
+    });
+    $$('.captcha-row .captcha-img').forEach((img) => {
+      img.addEventListener('click', () => {
+        const field = img.closest('.h-field');
+        const mode = field && field.id === 'loginCaptchaField' ? 'login' : field && field.id === 'resetCaptchaField' ? 'reset' : 'register';
+        refreshCaptcha(mode);
+        clearCaptchaInput(mode);
+      });
+    });
+    const authSwitch = $('#authSwitch');
+    if (authSwitch) {
+      authSwitch.addEventListener('click', () => {
+        state.modalMode = authSwitch.dataset.switch === 'register' ? 'register' : 'login';
+        clearAuthErrors();
+        updateModalMode();
+        const input = state.modalMode === 'login' ? $('#loginEmail') : $('#regEmail');
+        if (input) input.focus();
+      });
+    }
+    const loginForm = $('#loginForm');
+    if (loginForm) loginForm.addEventListener('submit', submitLogin);
+    const regForm = $('#registerForm');
+    if (regForm) regForm.addEventListener('submit', submitRegister);
+    const resetForm = $('#resetForm');
+    if (resetForm) resetForm.addEventListener('submit', submitReset);
+
+    $$('.helper-tab').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (state.tab === b.dataset.tab) return;
+        if (b.dataset.tab === 'inbox') state.inboxFilterNumber = '';
+        switchTab(b.dataset.tab);
+      });
+    });
+
+    const banner = $('#verifyBanner');
+    if (banner) {
+      banner.addEventListener('click', async (e) => {
+        const sendBtn = e.target.closest('[data-action="send-verify-code"]');
+        if (sendBtn) {
+          try {
+            await api('/api/auth/send-code', { method: 'POST', body: { email: state.user.email, purpose: 'verify' } });
+            toast(t('codeSent'));
+          } catch (err) { toast(err.message, true); }
+          return;
+        }
+        const btn = e.target.closest('[data-action="verify-email"]');
+        if (!btn || state.verifyBusy) return;
+        const code = ($('#verifyCode') || {}).value ? $('#verifyCode').value.trim() : '';
+        if (!code) { toast(t('errEmailCode'), true); return; }
+        state.verifyBusy = true;
+        renderVerifyBanner();
+        try {
+          const d = await api('/api/auth/verify-email', { method: 'POST', body: { code } });
+          state.user = d.user;
+          toast(t('verified'));
+          renderHeader();
+          renderVerifyBanner();
+        } catch (err) {
+          toast(err.message, true);
+          state.verifyBusy = false;
+          renderVerifyBanner();
+        } finally {
+          state.verifyBusy = false;
+        }
+      });
+    }
+
+    const panel = $('#helperPanel');
+    if (panel) {
+      panel.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'copy') {
+          const ok = await copyText(btn.dataset.copy || '');
+          toast(ok ? t('copied') : t('copyFail'), !ok);
+          return;
+        }
+        if (action === 'copy-callback') {
+          const ok = await copyText(callbackUrl());
+          toast(ok ? t('callbackCopied') : t('copyFail'), !ok);
+          return;
+        }
+        if (action === 'goto-numbers') { switchTab('numbers'); return; }
+        if (action === 'open-number') { openDrawer(btn.dataset.key || ''); return; }
+        if (action === 'receive') { openInboxFor(btn.dataset.number || ''); return; }
+        if (action === 'clear-inbox-filter') { state.inboxFilterNumber = ''; state.messages = null; loadMessages(false); return; }
+        if (action === 'refresh-numbers') { loadNumbers(true); return; }
+        if (action === 'refresh-inbox') { loadMessages(false); return; }
+        if (action === 'refresh-apps') { loadApps(true); return; }
+        if (action === 'refresh-billing') { loadBilling(true); return; }
+        if (action === 'order-check') { checkAlipayOrder(btn.dataset.id || '', false); return; }
+        if (action === 'reopen-pay') {
+          const order = (state.orders || []).find((o) => o.id === btn.dataset.id);
+          if (!openPayWindow(order && order.payUrl)) toast(t('walletPayJump'), true);
+          if (order && order.id) startPayPolling(order.id);
+          return;
+        }
+        if (action === 'use-app') {
+          state.lastApp = btn.dataset.app || '';
+          switchTab('get');
+          const input = $('#lockApp');
+          if (input) { input.focus(); }
+          return;
+        }
+        if (action === 'sub' || action === 'unsub') {
+          handleSubAction(action, btn.dataset.app || '', btn.dataset.number || '');
+        }
+      });
+      panel.addEventListener('submit', (e) => {
+        if (e.target && e.target.id === 'lockForm') submitLock(e);
+        else if (e.target && e.target.id === 'rechargeForm') submitRecharge(e);
+        else if (e.target && e.target.id === 'kycForm') submitKyc(e);
+      });
+      panel.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const tgt = e.target;
+        if (tgt && tgt.classList && tgt.classList.contains('h-item') && tgt.dataset.action === 'open-number') {
+          e.preventDefault();
+          openDrawer(tgt.dataset.key || '');
+        }
+      });
+    }
+
+    const drawer = $('#numberDrawer');
+    if (drawer) {
+      drawer.addEventListener('click', async (e) => {
+        if (e.target === drawer) { closeDrawer(); return; }
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'close-drawer') { closeDrawer(); return; }
+        if (action === 'copy') {
+          const ok = await copyText(btn.dataset.copy || '');
+          toast(ok ? t('copied') : t('copyFail'), !ok);
+          return;
+        }
+        if (action === 'receive') { openInboxFor(btn.dataset.number || ''); return; }
+        if (action === 'sub' || action === 'unsub') {
+          handleSubAction(action, btn.dataset.app || '', btn.dataset.number || '');
+        }
+      });
+      drawer.addEventListener('input', (e) => {
+        if (e.target && e.target.id === 'drawerNote') {
+          saveNumberNote(e.target.dataset.phone || '', e.target.value);
+        }
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const drawer = $('#numberDrawer');
+      if (drawer && !drawer.hidden) { closeDrawer(); return; }
+      const overlay = $('#authModal');
+      if (overlay && !overlay.hidden) { closeAuthModal(); return; }
+      closeUserMenu();
+    });
+
+    document.addEventListener('jm:langchange', (e) => {
+      lang = e.detail && e.detail.lang === 'en' ? 'en' : 'zh';
+      applyStatic();
+      updateModalMode();
+      if (state.user) {
+        renderStatus();
+        renderPanel();
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 启动
+   * ------------------------------------------------------------------ */
+  function init() {
+    applyStatic();
+    updateModalMode();
+    renderHeader();
+    bindEvents();
+    refreshSession();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

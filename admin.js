@@ -1,0 +1,439 @@
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const state = {
+    token: sessionStorage.getItem('jm_admin_token') || '',
+    section: 'overview',
+    modalAction: null,
+    pollTimer: null
+  };
+  const TITLES = {
+    overview: ['总览', '运营数据与系统状态'],
+    users: ['用户管理', '创建账号、启停、调整余额、重置密码'],
+    orders: ['充值订单', '人工订单确认与支付宝官方查单'],
+    kyc: ['实名审核', '审核用户提交的实名资料'],
+    ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
+    audit: ['审计日志', '关键操作记录'],
+    settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
+    channels: ['邮件与支付', '验证码邮件通道与支付宝官方网关配置状态']
+  };
+
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString('zh-CN', { hour12: false });
+  }
+  function yuan(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
+  function toast(msg, kind) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (kind === 'bad' ? ' bad' : kind === 'good' ? ' good' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.className = 'toast'; }, 2600);
+  }
+  function tag(text, kind) { return `<span class="tag ${kind || ''}">${esc(text)}</span>`; }
+  function statusTag(s) {
+    if (s === 'paid' || s === 'approved' || s === 'active') return tag(s === 'paid' ? '已到账' : s === 'approved' ? '已通过' : '正常', 'ok');
+    if (s === 'pending') return tag('待处理', 'warn');
+    if (s === 'rejected' || s === 'suspended' || s === 'arrears') return tag(s === 'rejected' ? '已拒绝' : s === 'suspended' ? '已停用' : '欠费', 'bad');
+    return tag(s || '—');
+  }
+  function empty(text) { return `<div class="empty">${esc(text)}</div>`; }
+
+  async function api(path, opts) {
+    const o = opts || {};
+    const headers = { 'x-admin-token': state.token };
+    if (o.body !== undefined) headers['content-type'] = 'application/json';
+    let resp;
+    try {
+      resp = await fetch(path, {
+        method: o.method || 'GET', headers,
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined
+      });
+    } catch (err) { throw new Error('网络异常：' + err.message); }
+    const data = await resp.json().catch(() => ({ ok: false, message: '服务端返回格式异常' }));
+    if (!resp.ok || !data.ok) {
+      if (resp.status === 401 || data.code === 'unauthorized') {
+        sessionStorage.removeItem('jm_admin_token');
+        state.token = '';
+        showLogin();
+      }
+      throw new Error(data.message || ('HTTP ' + resp.status));
+    }
+    return data;
+  }
+
+  function showLogin() {
+    $('#loginOverlay').classList.add('show');
+    if (!state.token) setTimeout(() => $('#adminToken').focus(), 60);
+  }
+  function hideLogin() { $('#loginOverlay').classList.remove('show'); }
+
+  async function doLogin() {
+    const token = $('#adminToken').value.trim();
+    if (!token) { $('#loginErr').textContent = '请输入管理口令'; return; }
+    $('#loginErr').textContent = '';
+    $('#loginBtn').disabled = true;
+    try {
+      state.token = token;
+      const d = await api('/api/admin/overview');
+      sessionStorage.setItem('jm_admin_token', token);
+      hideLogin();
+      $('#storeKind').textContent = '存储：' + (d.store === 'sqlite' ? 'SQLite' : 'JSON');
+      toast('登录成功', 'good');
+      render();
+    } catch (err) {
+      $('#loginErr').textContent = '登录失败：' + err.message;
+      state.token = '';
+    } finally { $('#loginBtn').disabled = false; }
+  }
+
+  /* ---------------- 弹窗 ---------------- */
+  function openModal(title, desc, bodyHtml, onOk) {
+    $('#modalTitle').textContent = title;
+    $('#modalDesc').textContent = desc || '';
+    $('#modalBody').innerHTML = bodyHtml || '';
+    $('#modalErr').textContent = '';
+    state.modalAction = onOk;
+    $('#modalOverlay').classList.add('show');
+    const first = $('#modalBody input, #modalBody select, #modalBody textarea');
+    if (first) setTimeout(() => first.focus(), 60);
+  }
+  function closeModal() {
+    $('#modalOverlay').classList.remove('show');
+    state.modalAction = null;
+  }
+  async function confirmModal() {
+    if (!state.modalAction) return closeModal();
+    const btn = $('#modalOk');
+    btn.disabled = true;
+    try { await state.modalAction(); }
+    catch (err) { $('#modalErr').textContent = err.message; }
+    finally { btn.disabled = false; }
+  }
+
+  /* ---------------- 抽屉 ---------------- */
+  function openDrawer(html) {
+    $('#drawerBody').innerHTML = html;
+    $('#drawer').classList.add('show');
+  }
+  function closeDrawer() { $('#drawer').classList.remove('show'); }
+
+  /* ---------------- 各页面 ---------------- */
+  async function renderOverview() {
+    const [o, c] = await Promise.all([api('/api/admin/overview'), api('/api/admin/config')]);
+    $('#storeKind').textContent = '存储：' + (o.store === 'sqlite' ? 'SQLite' : 'JSON');
+    const ready = (ok) => ok ? tag('已配置', 'ok') : tag('未配置', 'bad');
+    $('#content').innerHTML = `
+      <div class="cards">
+        <div class="card"><div class="k">注册用户</div><div class="v">${o.users}</div></div>
+        <div class="card"><div class="k">在用号码</div><div class="v">${o.numbers}</div></div>
+        <div class="card"><div class="k">累计充值</div><div class="v">${esc(o.totalRechargedText)}</div></div>
+        <div class="card"><div class="k">累计消费</div><div class="v">${esc(o.consumedText)}</div></div>
+        <div class="card"><div class="k">用户余额合计</div><div class="v">${esc(o.totalBalanceText)}</div></div>
+        <div class="card"><div class="k">待处理</div><div class="v small">订单 ${o.pendingOrders} · 实名 ${o.pendingKyc}</div></div>
+        <div class="card"><div class="k">欠费用户</div><div class="v">${o.arrearsUsers}</div></div>
+        <div class="card"><div class="k">短信记录</div><div class="v">${o.messages}</div></div>
+      </div>
+      <div class="panel">
+        <h2>系统接入状态 <button class="btn sm" data-action="goto-channels">前往配置</button></h2>
+        <div class="status-grid">
+          <div class="status-item"><b>验证码邮件 ${ready(c.mail.ready)}</b><span>通道：${esc(c.mail.driver)}${c.mail.driver === 'console' ? '（验证码打印在控制台，生产请改 SMTP/Webhook）' : ''}<br>发件人：${esc(c.mail.from)}</span></div>
+          <div class="status-item"><b>支付宝官方网关 ${ready(c.pay.configured)}</b><span>模式：${c.pay.sandbox ? '沙箱' : '生产'}<br>回调：${esc(c.pay.notifyUrl || '未设置')}</span></div>
+          <div class="status-item"><b>PingMe 验证码接口 ${ready(c.pingme.configured)}</b><span>接口地址：${esc(c.pingme.base)}<br>回调 Token：${c.pingme.hasCallbackToken ? '已设置' : '未设置'}</span></div>
+        </div>
+        <p class="hint">生产上线检查项：ADMIN_TOKEN 改成强口令 · MAIL_DRIVER 改为 smtp/webhook · 支付宝回调设为公网 HTTPS 地址 · PUBLIC_BASE_URL 与 HOST 正确配置 · 用户协议与隐私政策可访问。</p>
+      </div>`;
+  }
+
+  async function renderUsers() {
+    const d = await api('/api/admin/users?limit=300');
+    const rows = d.users.map((u) => `<tr>
+      <td class="mono">${esc(u.id)}</td><td>${esc(u.email)}</td><td>${esc(u.nickname)}</td>
+      <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}${u.emailVerified ? '' : ' ' + tag('未验证邮箱', 'warn')}</td>
+      <td>${u.activeNumbers}</td><td>${fmtTime(u.createdAt)}</td>
+      <td><button class="btn sm" data-action="user-detail" data-id="${esc(u.id)}">详情</button>
+        <button class="btn sm" data-action="user-adjust" data-id="${esc(u.id)}" data-email="${esc(u.email)}">调额</button>
+        ${u.status === 'active'
+          ? `<button class="btn sm danger" data-action="user-suspend" data-id="${esc(u.id)}">停用</button>`
+          : `<button class="btn sm" data-action="user-activate" data-id="${esc(u.id)}">启用</button>`}
+        <button class="btn sm" data-action="user-reset" data-id="${esc(u.id)}" data-email="${esc(u.email)}">重置密码</button>
+      </td></tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>用户列表 <button class="btn primary sm" data-action="create-user">＋ 创建用户</button></h2>
+        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。</p>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额</th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
+  async function renderOrders() {
+    const [o, u] = await Promise.all([api('/api/admin/orders?limit=300'), api('/api/admin/users?limit=500')]);
+    const emails = {};
+    u.users.forEach((x) => { emails[x.id] = x.email; });
+    const rows = o.orders.map((x) => `<tr>
+      <td class="mono">${esc(x.id)}</td><td>${esc(emails[x.userId] || x.userId)}</td>
+      <td>${yuan(x.amountFen)}</td><td>${esc(x.method)}</td><td>${statusTag(x.status)}</td>
+      <td class="mono">${esc(x.tradeNo || '—')}</td><td>${fmtTime(x.createdAt)}</td>
+      <td>${x.method === 'alipay'
+        ? `<button class="btn sm" data-action="order-query" data-id="${esc(x.id)}">支付宝查单</button>`
+        : (x.status === 'pending'
+          ? `<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button><button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`
+          : '—')}
+      </td></tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账</span></h2>
+        <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
+  async function renderKyc() {
+    const [d, u] = await Promise.all([api('/api/admin/kyc?limit=300'), api('/api/admin/users?limit=500')]);
+    const emails = {};
+    u.users.forEach((x) => { emails[x.id] = x.email; });
+    const rows = d.kyc.map((k) => `<tr>
+      <td class="mono">${esc(k.id)}</td><td>${esc(emails[k.userId] || k.userId)}</td>
+      <td>${esc(k.realName)}</td><td>${esc(k.masked)}</td><td>${esc(k.phone)}</td>
+      <td>${statusTag(k.status)}</td><td>${fmtTime(k.createdAt)}</td>
+      <td>${k.status === 'pending'
+        ? `<button class="btn sm" data-action="kyc-approve" data-id="${esc(k.id)}">通过</button><button class="btn sm danger" data-action="kyc-reject" data-id="${esc(k.id)}">拒绝</button>`
+        : esc(k.note || '—')}</td></tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>实名审核</h2>
+        <div class="table-wrap"><table><thead><tr><th>记录</th><th>用户</th><th>姓名</th><th>证件</th><th>手机号</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8">${empty('暂无实名资料')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
+  async function renderLedger() {
+    const d = await api('/api/admin/ledger?limit=400');
+    const rows = d.ledger.map((l) => `<tr><td class="mono">${esc(l.id)}</td><td class="mono">${esc(l.userId)}</td>
+      <td>${esc(l.type)}</td><td style="color:${l.amountFen >= 0 ? 'var(--ok)' : 'var(--danger)'}">${yuan(l.amountFen)}</td>
+      <td>${yuan(l.balanceAfterFen)}</td><td>${esc(l.note || l.ref || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>流水明细 <button class="btn sm" data-action="export-csv">导出对账 CSV</button></h2>
+        <div class="table-wrap"><table><thead><tr><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="7">${empty('暂无流水')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
+  async function renderAudit() {
+    const d = await api('/api/admin/audit?limit=400');
+    const rows = d.audit.map((a) => `<tr><td>${fmtTime(a.createdAt)}</td><td class="mono">${esc(a.userId || 'system')}</td>
+      <td>${esc(a.action)}</td><td>${esc(a.detail)}</td><td>${esc(a.ip)}</td></tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>审计日志</h2>
+        <div class="table-wrap"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5">${empty('暂无日志')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
+  async function renderSettings() {
+    const c = await api('/api/admin/config');
+    const s = c.settings;
+    const f = (key, label, hint) => `<div class="field"><label>${label}</label><input type="number" min="0" step="1" id="set_${key}" value="${Number(s[key] || 0)}"><div class="hint">${hint}</div></div>`;
+    $('#content').innerHTML = `
+      <div class="panel"><h2>资费与额度</h2>
+        <div class="grid2">
+          ${f('priceLock', '获取号码（分）', '例如 50 = ¥0.50/次')}
+          ${f('priceSub', '订阅月租（分）', '例如 100 = ¥1.00/月')}
+          ${f('priceSms', '每条短信（分）', '例如 10 = ¥0.10/条')}
+          ${f('quotaDailyLock', '每日获取号码上限', '0 表示不限制')}
+          ${f('quotaMaxNumbers', '同时持有号码上限', '0 表示不限制')}
+          ${f('arrearsLimit', '欠费阈值（分）', '余额低于该值视为欠费停用')}
+        </div>
+        <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
+        <p class="hint">所有扣费都在服务端完成；前台无法修改价格。修改后即时生效。</p>
+      </div>`;
+  }
+
+  async function renderChannels() {
+    const c = await api('/api/admin/config');
+    const ready = (ok) => ok ? tag('可用', 'ok') : tag('不可用', 'bad');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
+        <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：${esc(c.mail.from)}<br>
+        ${c.mail.driver === 'console'
+          ? '开发模式：验证码打印在服务终端，不会真的发到邮箱。生产请按下方配置。'
+          : (c.mail.driver === 'smtp' ? `SMTP：${esc(c.mail.smtpHost)}:${c.mail.smtpPort}${c.mail.smtpSecure ? ' (SSL)' : ' (STARTTLS)'}，账号密码已${c.mail.smtpConfigured ? '配置' : '缺失'}` : `Webhook：${c.mail.webhookConfigured ? '已配置' : '未配置'}`)}
+        </p>
+        <h3>发送测试邮件</h3>
+        <div class="toolbar"><input id="testMailTo" type="email" placeholder="收件邮箱" style="width:220px"><button class="btn primary sm" data-action="mail-test">发送</button></div>
+        <h3>生产配置（写在 .env，重启服务生效）</h3>
+        <span class="code">MAIL_DRIVER=smtp
+MAIL_FROM=JM &lt;no-reply@你的域名&gt;
+SMTP_HOST=smtp.qq.com
+SMTP_PORT=587
+SMTP_SECURE=0
+SMTP_USER=你的邮箱
+SMTP_PASS=邮箱授权码（不是登录密码）</span>
+        <p class="hint">QQ 邮箱用 smtp.qq.com:587（STARTTLS）；163 用 smtp.163.com:465 且 SMTP_SECURE=1；企业邮箱按服务商提供的地址填写。Webhook 方式设置 MAIL_DRIVER=webhook、MAIL_WEBHOOK_URL 与可选 MAIL_WEBHOOK_TOKEN。</p>
+      </div>
+      <div class="panel"><h2>支付宝官方支付 ${ready(c.pay.configured)}</h2>
+        <p class="hint">签名算法：RSA2（SHA256withRSA）　网关：${esc(c.pay.gateway || '未配置')}<br>
+        应用 ID：${esc(c.pay.appId || '未配置')}　异步通知：${esc(c.pay.notifyUrl || '未配置')}<br>
+        同步返回：${esc(c.pay.returnUrl || '未配置')}</p>
+        <span class="code">ALIPAY_APP_ID=你的应用ID
+ALIPAY_PRIVATE_KEY=应用私钥（PEM 或裸 base64）
+ALIPAY_PUBLIC_KEY=支付宝公钥（不是应用公钥）
+ALIPAY_SANDBOX=0
+PUBLIC_BASE_URL=https://你的域名
+ALIPAY_NOTIFY_URL=https://你的域名/api/alipay/notify
+ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
+        <p class="hint">开通流程：在支付宝开放平台创建应用 → 生成 RSA2 密钥对 → 上传应用公钥并获取支付宝公钥 → 签约「电脑网站支付/当面付」→ 配置回调地址 → 填入 .env 重启。用户充值走官方收银台，服务端验证异步通知签名并二次查单后才入账。</p>
+      </div>`;
+  }
+
+  async function render() {
+    const [title, sub] = TITLES[state.section] || TITLES.overview;
+    $('#sectionTitle').textContent = title;
+    $('#sectionSub').textContent = sub;
+    document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.section === state.section));
+    try {
+      if (state.section === 'overview') await renderOverview();
+      else if (state.section === 'users') await renderUsers();
+      else if (state.section === 'orders') await renderOrders();
+      else if (state.section === 'kyc') await renderKyc();
+      else if (state.section === 'ledger') await renderLedger();
+      else if (state.section === 'audit') await renderAudit();
+      else if (state.section === 'settings') await renderSettings();
+      else if (state.section === 'channels') await renderChannels();
+    } catch (err) {
+      $('#content').innerHTML = `<div class="panel"><div class="err">加载失败：${esc(err.message)}</div></div>`;
+    }
+  }
+
+  /* ---------------- 操作 ---------------- */
+  async function userDetail(id) {
+    try {
+      const d = await api('/api/admin/user/detail?userId=' + encodeURIComponent(id));
+      const u = d.user;
+      const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
+      openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
+        <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)}　注册：${fmtTime(u.createdAt)}</p>
+        ${block('实名认证', d.kyc ? `<tr><td>${esc(d.kyc.realName)}</td><td>${esc(d.kyc.masked)}</td><td>${statusTag(d.kyc.status)}</td></tr>` : '', ['姓名', '证件', '状态'])}
+        ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${n.to === null ? '持有中' : '已释放'}</td></tr>`).join(''), ['平台', '号码', '状态'])}
+        ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
+        ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);
+    } catch (err) { toast(err.message, 'bad'); }
+  }
+
+  async function onAction(action, el) {
+    const id = el.dataset.id || '';
+    try {
+      if (action === 'create-user') {
+        openModal('创建用户', '可直接开通账号并设置初始余额；开通邮件会包含初始密码。', `
+          <div class="field"><label>邮箱</label><input id="cuEmail" type="email" style="width:100%" required></div>
+          <div class="field"><label>昵称（可选）</label><input id="cuNick" style="width:100%"></div>
+          <div class="field"><label>初始密码（留空则随机生成）</label><input id="cuPass" style="width:100%"></div>
+          <div class="field"><label>初始余额（元，可选）</label><input id="cuBalance" type="number" min="0" step="0.01" value="0"></div>
+          <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="cuMail" checked> 发送开通邮件</label>`, async () => {
+          const d = await api('/api/admin/user/create', { method: 'POST', body: {
+            email: $('#cuEmail').value.trim(), nickname: $('#cuNick').value.trim(),
+            password: $('#cuPass').value.trim() || undefined,
+            balanceFen: Math.round(Number($('#cuBalance').value || 0) * 100),
+            sendWelcome: $('#cuMail').checked
+          } });
+          closeModal(); toast('用户已创建，初始密码：' + d.initialPassword, 'good'); render();
+        });
+      } else if (action === 'user-detail') { return userDetail(id); }
+      else if (action === 'user-suspend' || action === 'user-activate') {
+        await api('/api/admin/user/' + (action === 'user-suspend' ? 'suspend' : 'activate'), { method: 'POST', body: { userId: id } });
+        toast('操作成功', 'good'); render();
+      } else if (action === 'user-adjust') {
+        openModal('调整余额', '收件人：' + (el.dataset.email || ''), `
+          <div class="field"><label>增减金额（元，负数扣减）</label><input id="adAmount" type="number" step="0.01" style="width:100%" required></div>
+          <div class="field"><label>备注</label><input id="adNote" style="width:100%" placeholder="如：客服补偿"></div>`, async () => {
+          const v = Number($('#adAmount').value);
+          if (!v) throw new Error('请输入非零金额');
+          await api('/api/admin/user/adjust', { method: 'POST', body: { userId: id, amountFen: Math.round(v * 100), note: $('#adNote').value.trim() } });
+          closeModal(); toast('余额已调整', 'good'); render();
+        });
+      } else if (action === 'user-reset') {
+        openModal('重置密码', '收件人：' + (el.dataset.email || ''), `
+          <div class="field"><label>新密码（留空随机生成）</label><input id="rpPass" style="width:100%"></div>
+          <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rpMail" checked> 邮件通知用户</label>`, async () => {
+          const d = await api('/api/admin/user/reset-password', { method: 'POST', body: {
+            userId: id, password: $('#rpPass').value.trim() || undefined, notify: $('#rpMail').checked
+          } });
+          closeModal(); toast('新密码：' + d.password, 'good'); render();
+        });
+      } else if (action === 'order-confirm' || action === 'order-reject') {
+        await api('/api/admin/order/' + (action === 'order-confirm' ? 'confirm' : 'reject'), { method: 'POST', body: { orderId: id } });
+        toast('订单已处理', 'good'); render();
+      } else if (action === 'order-query') {
+        const d = await api('/api/admin/order/query', { method: 'POST', body: { orderId: id } });
+        toast(d.paid ? '官方确认已到账，余额已入账' : '未到账（' + (d.tradeStatus || '未知') + '）', d.paid ? 'good' : 'bad');
+        render();
+      } else if (action === 'kyc-approve' || action === 'kyc-reject') {
+        openModal(action === 'kyc-approve' ? '通过实名认证' : '拒绝实名认证', '填写审核备注（可选）', `
+          <div class="field"><label>备注</label><input id="kycNote" style="width:100%"></div>`, async () => {
+          await api('/api/admin/kyc/review', { method: 'POST', body: { kycId: id, action: action === 'kyc-approve' ? 'approve' : 'reject', note: $('#kycNote').value.trim() } });
+          closeModal(); toast('审核完成', 'good'); render();
+        });
+      } else if (action === 'export-csv') {
+        const resp = await fetch('/api/admin/reconcile?format=csv', { headers: { 'x-admin-token': state.token } });
+        if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'jm-reconcile.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast('已导出', 'good');
+      } else if (action === 'save-settings') {
+        const body = {};
+        ['priceLock', 'priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'].forEach((k) => {
+          body[k] = Math.max(0, Math.round(Number($('#set_' + k).value || 0)));
+        });
+        await api('/api/admin/settings', { method: 'POST', body });
+        toast('设置已保存', 'good'); render();
+      } else if (action === 'mail-test') {
+        const to = $('#testMailTo').value.trim();
+        if (!to) throw new Error('请输入收件邮箱');
+        const d = await api('/api/admin/mail/test', { method: 'POST', body: { email: to } });
+        toast(d.dev ? '开发模式：验证码/邮件内容打印在服务终端' : '测试邮件已发送', 'good');
+      } else if (action === 'goto-channels') {
+        state.section = 'channels'; render();
+      } else if (action === 'close-drawer') { closeDrawer(); }
+    } catch (err) { toast(err.message, 'bad'); }
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  document.addEventListener('click', (e) => {
+    const nav = e.target.closest('#nav button');
+    if (nav) { state.section = nav.dataset.section; render(); return; }
+    const btn = e.target.closest('[data-action]');
+    if (btn) { onAction(btn.dataset.action, btn); return; }
+  });
+  $('#refreshBtn').addEventListener('click', () => render());
+  $('#logoutBtn').addEventListener('click', () => {
+    sessionStorage.removeItem('jm_admin_token');
+    state.token = '';
+    $('#content').innerHTML = empty('已退出');
+    showLogin();
+  });
+  $('#loginBtn').addEventListener('click', doLogin);
+  $('#adminToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  $('#modalCancel').addEventListener('click', closeModal);
+  $('#modalOk').addEventListener('click', confirmModal);
+  $('#modalOverlay').addEventListener('click', (e) => { if (e.target === $('#modalOverlay')) closeModal(); });
+  $('#drawer').addEventListener('click', (e) => {
+    if (e.target === $('#drawer')) closeDrawer();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeDrawer(); } });
+
+  if (state.token) {
+    api('/api/admin/overview').then((d) => {
+      $('#storeKind').textContent = '存储：' + (d.store === 'sqlite' ? 'SQLite' : 'JSON');
+      hideLogin(); render();
+    }).catch(() => showLogin());
+  } else showLogin();
+})();

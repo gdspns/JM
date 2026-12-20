@@ -1,0 +1,1582 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * JM 网站后端（零第三方依赖，Node.js 18+）
+ *
+ * 能力：
+ *  1. 静态托管 index.html / helper.js / assets/* / 协议页
+ *  2. 用户注册、登录、退出、会话查询、邮箱验证、找回密码、实名认证、审计日志
+ *  3. 计费体系：余额、订单、扣费流水、额度、欠费停用、对账
+ *  4. 支付宝官方网关：RSA2 签名、电脑/手机网站支付、扫码、异步通知验签、主动查单
+ *  5. PingMe 验证码小助手 API 代理（x-app-key / userId 只从环境变量读取，绝不下发到浏览器）
+ *  6. 短信回调接收与验证码记录存储（含内容合规过滤）
+ *  7. 管理端接口（ADMIN_TOKEN）：用户/订单/流水/实名/对账/配置/邮件/支付
+ *
+ * 存储：node:sqlite（Node 22.5+）优先，旧版 Node 回退到原子写入的 JSON 文件。
+ * 启动：node server.js
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = __dirname;
+const DATA_DIR = process.env.JM_DATA_DIR ? path.resolve(process.env.JM_DATA_DIR) : path.join(ROOT, 'data');
+const Store = require('./lib/store').Store;
+const sha = require('./lib/store').sha;
+const rand = require('./lib/store').token;
+const captcha = require('./lib/captcha');
+const mailer = require('./lib/mailer');
+const alipay = require('./lib/alipay');
+
+/* ------------------------------------------------------------------ *
+ * 配置：优先读取进程环境变量，其次读取项目根目录的 .env 文件
+ * ------------------------------------------------------------------ */
+function loadEnvFile(file) {
+  if (!fs.existsSync(file)) return;
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (!m) continue;
+    let value = m[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[m[1]] === undefined) process.env[m[1]] = value;
+  }
+}
+loadEnvFile(path.join(ROOT, '.env'));
+
+const CONFIG = {
+  port: parseInt(process.env.PORT || '3000', 10) || 3000,
+  host: process.env.HOST || '127.0.0.1',
+  publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
+  adminToken: (process.env.ADMIN_TOKEN || '').trim(),
+  trustProxy: /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || ''),
+  pingme: {
+    base: (process.env.PINGME_API_BASE || 'https://api.pingmeapp.net').trim().replace(/\/+$/, ''),
+    appKey: (process.env.PINGME_APP_KEY || '').trim(),
+    userId: (process.env.PINGME_USER_ID || '').trim(),
+    callbackToken: (process.env.PINGME_CALLBACK_TOKEN || '').trim(),
+    timeoutMs: parseInt(process.env.PINGME_TIMEOUT_MS || '15000', 10) || 15000
+  },
+  compliance: {
+    requireEmailVerify: /^(1|true|yes)$/i.test(process.env.REQUIRE_EMAIL_VERIFY || '1'),
+    captchaRequired: /^(1|true|yes)$/i.test(process.env.CAPTCHA_REQUIRED || '1'),
+    kycRequired: /^(1|true|yes)$/i.test(process.env.KYC_REQUIRED || '0'),
+    bannedApps: String(process.env.BANNED_APPS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    bannedWords: String(process.env.COMPLIANCE_KEYWORDS || '博彩,赌博,色情,诈骗,洗钱,贷款,刷单').split(',').map((s) => s.trim()).filter(Boolean),
+    agreementVersion: (process.env.AGREEMENT_VERSION || '2026-12-20').trim()
+  }
+};
+
+const SESSION_COOKIE = 'jm_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_BODY = 64 * 1024;
+const MAX_CALLBACK_BODY = 256 * 1024;
+const MAX_MESSAGES_PER_OWNER = 200;
+const MAX_MESSAGES_TOTAL = 20000;
+const CODE_TTL_MS = 5 * 60 * 1000;
+
+/* ------------------------------------------------------------------ *
+ * 工具
+ * ------------------------------------------------------------------ */
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function sendJson(res, status, payload, extraHeaders) {
+  if (res.writableEnded) return;
+  const headers = Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'SAMEORIGIN'
+  }, extraHeaders || {});
+  if (isHttps(reqRef)) headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  res.writeHead(status, headers);
+  res.end(JSON.stringify(payload));
+}
+
+function sendText(res, status, text, contentType) {
+  if (res.writableEnded) return;
+  res.writeHead(status, { 'Content-Type': contentType || 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+  res.end(text);
+}
+
+let reqRef = null; // 当前请求（用于 sendJson 判断 HTTPS；每次请求开始时赋值）
+
+function isHttps(req) {
+  if (!req) return false;
+  if (CONFIG.trustProxy) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    if (proto === 'https') return true;
+  }
+  return false;
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let finished = false;
+    req.on('data', (chunk) => {
+      if (finished) return;
+      total += chunk.length;
+      if (total > limit) {
+        finished = true;
+        reject(new ApiError(413, 'payload_too_large', '请求内容过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => { if (!finished) resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('error', (err) => { if (!finished) { finished = true; reject(err); } });
+  });
+}
+
+async function readJsonBody(req, limit) {
+  const raw = await readBody(req, limit || MAX_BODY);
+  if (!raw) return {};
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw new ApiError(400, 'invalid_json', '请求格式错误'); }
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+}
+
+function parseCookies(req) {
+  const out = {};
+  const header = req.headers.cookie;
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (!k) continue;
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+  }
+  return out;
+}
+
+function sessionCookie(token, req, maxAgeSec) {
+  const parts = [
+    `${SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSec}`
+  ];
+  if (isHttps(req) || CONFIG.publicBaseUrl.startsWith('https://')) parts.push('Secure');
+  return parts.join('; ');
+}
+
+/* ------------------------------------------------------------------ *
+ * 存储层
+ * ------------------------------------------------------------------ */
+const store = new Store(DATA_DIR).init();
+let db = store.load();
+
+function mutate(fn) {
+  const out = store.mutate(fn);
+  db = out.state;
+  return out.result;
+}
+function saveDb() { store.save(db); }
+function reloadDb() { db = store.load(); }
+
+function emptyDb() { return store.load(); }
+
+/* ------------------------------------------------------------------ *
+ * 审计
+ * ------------------------------------------------------------------ */
+function audit(userId, action, detail, req) {
+  mutate((s) => {
+    s.audit.push({
+      id: 'a_' + rand(6), userId: userId || '', action,
+      detail: String(detail || '').slice(0, 300),
+      ip: req ? clientIp(req) : '', createdAt: Date.now()
+    });
+    if (s.audit.length > 5000) s.audit = s.audit.slice(-5000);
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * 认证：scrypt 密码哈希 + 服务端会话 + 邮箱验证 + 找回密码
+ * ------------------------------------------------------------------ */
+const SCRYPT_OPTS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, 64, SCRYPT_OPTS).toString('hex');
+}
+function verifyPassword(password, salt, expectedHex) {
+  try {
+    const actual = Buffer.from(hashPassword(password, salt), 'hex');
+    const expected = Buffer.from(String(expectedHex || ''), 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch { return false; }
+}
+function normalizeEmail(value) { return String(value || '').trim().toLowerCase(); }
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+
+function sanitizeNickname(value, fallback) {
+  const cleaned = String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (cleaned) return cleaned.slice(0, 30);
+  return String(fallback || 'JM 用户').slice(0, 30);
+}
+
+function publicUser(user) {
+  return {
+    id: user.id, email: user.email, nickname: user.nickname, createdAt: user.createdAt,
+    emailVerified: !!user.emailVerified,
+    balanceFen: Number(user.balanceFen || 0),
+    arrears: !!user.arrears,
+    status: user.status || 'active'
+  };
+}
+
+function createSession(userId) {
+  const token = rand(32);
+  mutate((s) => {
+    s.sessions[sha(token)] = { userId, expiresAt: Date.now() + SESSION_TTL_MS };
+    pruneSessionsIn(s);
+  });
+  return token;
+}
+function pruneSessionsIn(s) {
+  const now = Date.now();
+  for (const [key, session] of Object.entries(s.sessions)) {
+    if (!session || typeof session.expiresAt !== 'number' || session.expiresAt <= now) delete s.sessions[key];
+  }
+}
+function getSession(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const key = sha(token);
+  const session = db.sessions[key];
+  if (!session) return null;
+  if (typeof session.expiresAt !== 'number' || session.expiresAt <= Date.now()) {
+    mutate((s) => { delete s.sessions[key]; });
+    return null;
+  }
+  const user = db.users.find((u) => u.id === session.userId);
+  if (!user) {
+    mutate((s) => { delete s.sessions[key]; });
+    return null;
+  }
+  return { token, key, session, user };
+}
+function requireUser(req) {
+  const ctx = getSession(req);
+  if (!ctx) throw new ApiError(401, 'unauthorized', '请先登录');
+  if (ctx.user.status === 'suspended') throw new ApiError(403, 'account_suspended', '账号已被停用，请联系客服');
+  return ctx.user;
+}
+function destroySession(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return;
+  const key = sha(token);
+  if (db.sessions[key]) mutate((s) => { delete s.sessions[key]; });
+}
+
+/* 登录失败限流 + 注册限流 */
+const loginFailures = new Map();
+const registerCounts = new Map();
+const codeCounts = new Map();
+const MAX_FAILURES = 8;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+function clientIp(req) {
+  if (CONFIG.trustProxy) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (forwarded) return forwarded;
+  }
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+function failureKey(req, email) { return `${clientIp(req)}|${email}`; }
+function checkLoginBlocked(key) {
+  const rec = loginFailures.get(key);
+  if (!rec) return false;
+  if (rec.resetAt <= Date.now()) { loginFailures.delete(key); return false; }
+  return rec.count >= MAX_FAILURES;
+}
+function recordLoginFailure(key) {
+  const now = Date.now();
+  const rec = loginFailures.get(key);
+  if (!rec || rec.resetAt <= now) loginFailures.set(key, { count: 1, resetAt: now + FAILURE_WINDOW_MS });
+  else rec.count += 1;
+  if (loginFailures.size > 5000) for (const [k, v] of loginFailures) if (v.resetAt <= now) loginFailures.delete(k);
+}
+function checkRate(map, key, max, windowMs) {
+  const now = Date.now();
+  const rec = map.get(key);
+  if (!rec || rec.resetAt <= now) { map.set(key, { count: 1, resetAt: now + windowMs }); return true; }
+  if (rec.count >= max) return false;
+  rec.count += 1;
+  return true;
+}
+
+/* 验证码（邮箱） */
+function makeCode() { return String(crypto.randomInt(0, 1000000)).padStart(6, '0'); }
+function issueCode(email, purpose, req) {
+  if (!checkRate(codeCounts, `${email}|${purpose}`, 6, 60 * 60 * 1000)) {
+    throw new ApiError(429, 'too_many_codes', '验证码发送过于频繁，请 1 小时后再试');
+  }
+  const code = makeCode();
+  const rec = {
+    id: 'c_' + rand(6), email, purpose, hash: sha(code + '|' + email),
+    expiresAt: Date.now() + CODE_TTL_MS, attempts: 0, consumed: false,
+    createdAt: Date.now(), ip: req ? clientIp(req) : ''
+  };
+  mutate((s) => {
+    s.codeLog.push(rec);
+    if (s.codeLog.length > 1000) s.codeLog = s.codeLog.slice(-1000);
+  });
+  const subject = purpose === 'reset' ? 'JM 重置密码验证码' : 'JM 邮箱验证验证码';
+  const mail = mailer.buildMail({ to: email, subject, code });
+  return mailer.send(mail).then(() => true).catch((err) => {
+    console.error('[mail] 发送失败：', err.message);
+    throw new ApiError(502, 'mail_failed', '验证码发送失败，请稍后再试或联系管理员');
+  });
+}
+function consumeCode(email, code, purpose) {
+  const key = sha(String(code || '') + '|' + email);
+  let matched = null;
+  for (let i = db.codeLog.length - 1; i >= 0; i--) {
+    const rec = db.codeLog[i];
+    if (rec.email === email && rec.purpose === purpose && !rec.consumed && rec.hash === key) { matched = rec; break; }
+  }
+  if (!matched) throw new ApiError(400, 'invalid_code', '验证码不正确或已过期');
+  if (matched.expiresAt <= Date.now()) throw new ApiError(400, 'invalid_code', '验证码已过期，请重新获取');
+  if (matched.attempts >= 5) throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请重新获取验证码');
+  mutate((s) => {
+    const rec = s.codeLog.find((r) => r.id === matched.id);
+    if (rec) { rec.consumed = true; rec.attempts += 1; }
+  });
+  return true;
+}
+
+async function requireCaptcha(body, req) {
+  if (!CONFIG.compliance.captchaRequired) return;
+  if (!body.captchaId || !body.captchaText) throw new ApiError(400, 'captcha_required', '请输入图形验证码');
+  const ok = captcha.verify(body.captchaId, body.captchaText);
+  if (!ok) throw new ApiError(400, 'captcha_invalid', '图形验证码不正确');
+}
+
+async function handleCaptcha(req, res) {
+  const { id, svg } = captcha.create();
+  sendJson(res, 200, { ok: true, id, svg });
+}
+
+async function handleRegister(req, res) {
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!EMAIL_RE.test(email) || email.length > 254) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
+  if (password.length < 6 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 6-128 位');
+  if (db.users.some((u) => u.email === email)) throw new ApiError(409, 'email_taken', '该邮箱已注册，请直接登录');
+  if (!checkRate(registerCounts, clientIp(req), 10, 60 * 60 * 1000)) throw new ApiError(429, 'too_many_registers', '注册过于频繁，请 1 小时后再试');
+  await requireCaptcha(body, req);
+  if (CONFIG.compliance.requireEmailVerify) {
+    if (!body.emailCode) throw new ApiError(400, 'email_code_required', '请先获取并填写邮箱验证码');
+    consumeCode(email, body.emailCode, 'register');
+  }
+  if (body.agreementVersion !== CONFIG.compliance.agreementVersion || body.acceptAgreement !== true) {
+    throw new ApiError(400, 'agreement_required', '请先阅读并同意用户协议与隐私政策');
+  }
+
+  const salt = rand(16);
+  const user = {
+    id: 'u_' + rand(6), email,
+    nickname: sanitizeNickname(body.nickname, email.split('@')[0]),
+    passSalt: salt, passHash: hashPassword(password, salt),
+    createdAt: new Date().toISOString(),
+    emailVerified: !CONFIG.compliance.requireEmailVerify,
+    balanceFen: 0, arrears: false, status: 'active',
+    agreement: { version: CONFIG.compliance.agreementVersion, acceptedAt: Date.now() }
+  };
+  mutate((s) => { s.users.push(user); });
+  const token = createSession(user.id);
+  audit(user.id, 'register', `注册 ${email}`, req);
+  sendJson(res, 201, { ok: true, user: publicUser(user) }, { 'Set-Cookie': sessionCookie(token, req, Math.floor(SESSION_TTL_MS / 1000)) });
+}
+
+async function handleLogin(req, res) {
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!email || !password) throw new ApiError(400, 'missing_credentials', '请输入邮箱和密码');
+
+  const key = failureKey(req, email);
+  if (checkLoginBlocked(key)) throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请 15 分钟后再试');
+  const failures = loginFailures.get(key);
+  if (failures && failures.count >= 2) await requireCaptcha(body, req);
+
+  const user = db.users.find((u) => u.email === email);
+  const ok = user ? verifyPassword(password, user.passSalt, user.passHash) : false;
+  if (!ok) {
+    recordLoginFailure(key);
+    throw new ApiError(401, 'invalid_credentials', '邮箱或密码不正确');
+  }
+  if (CONFIG.compliance.requireEmailVerify && !user.emailVerified) {
+    throw new ApiError(403, 'email_unverified', '邮箱尚未验证，请先完成邮箱验证');
+  }
+  loginFailures.delete(key);
+  const token = createSession(user.id);
+  audit(user.id, 'login', `登录 ${email}`, req);
+  sendJson(res, 200, { ok: true, user: publicUser(user) }, { 'Set-Cookie': sessionCookie(token, req, Math.floor(SESSION_TTL_MS / 1000)) });
+}
+
+function handleLogout(req, res) {
+  const ctx = getSession(req);
+  if (ctx) audit(ctx.user.id, 'logout', '退出登录', req);
+  destroySession(req);
+  sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', req, 0) });
+}
+
+function handleMe(req, res) {
+  const ctx = getSession(req);
+  if (!ctx) throw new ApiError(401, 'unauthorized', '未登录');
+  sendJson(res, 200, { ok: true, user: publicUser(ctx.user) });
+}
+
+async function handleSendCode(req, res) {
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const purpose = body.purpose === 'register' ? 'register' : body.purpose === 'verify' ? 'verify' : 'reset';
+  if (purpose === 'verify') {
+    const ctx = getSession(req);
+    if (!ctx) throw new ApiError(401, 'unauthorized', '请先登录');
+    if (ctx.user.email !== email) throw new ApiError(400, 'invalid_email', '邮箱与当前账号不一致');
+    await issueCode(email, 'verify', req);
+    return sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+  }
+  await requireCaptcha(body, req);
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
+  if (purpose === 'register' && db.users.some((u) => u.email === email)) {
+    throw new ApiError(409, 'email_taken', '该邮箱已注册，请直接登录');
+  }
+  if (purpose === 'reset' && !db.users.some((u) => u.email === email)) {
+    return sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' }); // 不泄露邮箱是否存在
+  }
+  await issueCode(email, purpose, req);
+  sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+}
+
+async function handleVerifyEmail(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  if (!body.code) throw new ApiError(400, 'invalid_code', '请输入验证码');
+  consumeCode(user.email, body.code, 'verify');
+  mutate((s) => {
+    const u = s.users.find((x) => x.id === user.id);
+    if (u) u.emailVerified = true;
+  });
+  audit(user.id, 'verify_email', '邮箱验证通过', req);
+  sendJson(res, 200, { ok: true, user: publicUser(db.users.find((u) => u.id === user.id)) });
+}
+
+async function handleResetPassword(req, res) {
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
+  if (password.length < 6 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 6-128 位');
+  await requireCaptcha(body, req);
+  consumeCode(email, body.code, 'reset');
+  const salt = rand(16);
+  let userId = '';
+  mutate((s) => {
+    const u = s.users.find((x) => x.email === email);
+    if (!u) throw new ApiError(404, 'user_not_found', '账号不存在');
+    u.passSalt = salt;
+    u.passHash = hashPassword(password, salt);
+    userId = u.id;
+    for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
+  });
+  audit(userId, 'reset_password', '通过邮箱重置密码', req);
+  sendJson(res, 200, { ok: true });
+}
+
+/* ------------------------------------------------------------------ *
+ * 实名认证（KYC）
+ * ------------------------------------------------------------------ */
+function maskId(idNumber) {
+  const s = String(idNumber || '').replace(/\s/g, '');
+  return s.length > 8 ? s.slice(0, 4) + '**********' + s.slice(-4) : '****';
+}
+async function handleKycSubmit(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const realName = String(body.realName || '').trim().slice(0, 40);
+  const idNumber = String(body.idNumber || '').replace(/\s/g, '').slice(0, 40);
+  const phone = String(body.phone || '').replace(/\D/g, '').slice(0, 20);
+  if (realName.length < 2) throw new ApiError(400, 'invalid_name', '请输入真实姓名');
+  if (idNumber.length < 8) throw new ApiError(400, 'invalid_id', '请输入有效证件号码');
+  if (!/^1\d{10}$/.test(phone)) throw new ApiError(400, 'invalid_phone', '请输入有效的手机号');
+  const existing = db.kyc.find((k) => k.userId === user.id);
+  if (existing && existing.status === 'pending') throw new ApiError(409, 'kyc_pending', '实名资料正在审核中');
+  if (existing && existing.status === 'approved') throw new ApiError(409, 'kyc_approved', '实名认证已通过');
+  const rec = {
+    id: 'k_' + rand(6), userId: user.id, realName,
+    idLast4: idNumber.slice(-4), idHash: sha(idNumber), masked: maskId(idNumber), phone,
+    status: 'pending', note: '', createdAt: Date.now(), reviewedAt: 0
+  };
+  mutate((s) => { s.kyc.push(rec); });
+  audit(user.id, 'kyc_submit', '提交实名认证', req);
+  sendJson(res, 200, { ok: true, kyc: publicKyc(rec) });
+}
+function publicKyc(k) {
+  return k ? { id: k.id, realName: k.realName, masked: k.masked, phone: k.phone, status: k.status, note: k.note, createdAt: k.createdAt, reviewedAt: k.reviewedAt } : null;
+}
+function handleKycMe(req, res) {
+  const user = requireUser(req);
+  sendJson(res, 200, { ok: true, kyc: publicKyc(db.kyc.find((k) => k.userId === user.id)) });
+}
+
+/* ------------------------------------------------------------------ *
+ * 计费体系：余额 / 订单 / 流水 / 额度 / 欠费停用 / 对账
+ * ------------------------------------------------------------------ */
+function walletOf(userId) {
+  const u = db.users.find((x) => x.id === userId);
+  return u || null;
+}
+function assertBillingActive(user, costFen) {
+  if (user.status !== 'active') throw new ApiError(403, 'account_suspended', '账号已被停用');
+  if (user.arrears) throw new ApiError(402, 'arrears', '账号欠费已停用，请先充值');
+  if (CONFIG.compliance.kycRequired) {
+    const kyc = db.kyc.find((k) => k.userId === user.id && k.status === 'approved');
+    if (!kyc) throw new ApiError(403, 'kyc_required', '请先完成实名认证');
+  }
+  if (costFen > 0 && Number(user.balanceFen || 0) < costFen) {
+    throw new ApiError(402, 'insufficient_balance', '余额不足，请先充值');
+  }
+}
+function charge(userId, type, amountFen, ref, note) {
+  if (!amountFen) return;
+  let balanceAfter = 0;
+  mutate((s) => {
+    const u = s.users.find((x) => x.id === userId);
+    if (!u) throw new ApiError(404, 'user_not_found', '用户不存在');
+    const next = Number(u.balanceFen || 0) - amountFen;
+    u.balanceFen = next;
+    if (next < 0) u.arrears = true;
+    balanceAfter = next;
+    s.ledger.push({
+      id: 'l_' + rand(6), userId, type,
+      amountFen: -amountFen, balanceAfterFen: next,
+      ref: String(ref || ''), note: String(note || '').slice(0, 120), createdAt: Date.now()
+    });
+    if (s.ledger.length > 20000) s.ledger = s.ledger.slice(-20000);
+  });
+}
+function credit(userId, amountFen, type, ref, note) {
+  let balanceAfter = 0;
+  mutate((s) => {
+    const u = s.users.find((x) => x.id === userId);
+    if (!u) throw new ApiError(404, 'user_not_found', '用户不存在');
+    const next = Number(u.balanceFen || 0) + amountFen;
+    u.balanceFen = next;
+    if (next >= 0 && Number(s.settings.arrearsLimit || 0) >= 0) u.arrears = next < Number(s.settings.arrearsLimit || 0);
+    balanceAfter = next;
+    s.ledger.push({
+      id: 'l_' + rand(6), userId, type,
+      amountFen, balanceAfterFen: next,
+      ref: String(ref || ''), note: String(note || '').slice(0, 120), createdAt: Date.now()
+    });
+  });
+  return balanceAfter;
+}
+function activeOwnerCount(userId) {
+  return db.numbers.filter((n) => n.ownerId === userId && n.to === null).length;
+}
+function lockCountToday(userId) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  return db.ledger.filter((l) => l.userId === userId && l.type === 'lock' && l.createdAt >= start.getTime()).length;
+}
+function checkQuota(user) {
+  const max = Number(db.settings.quotaMaxNumbers || 0);
+  if (max > 0 && activeOwnerCount(user.id) >= max) {
+    throw new ApiError(429, 'quota_exceeded', `当前最多持有 ${max} 个号码，请先释放/过期后再获取`);
+  }
+  const daily = Number(db.settings.quotaDailyLock || 0);
+  if (daily > 0 && lockCountToday(user.id) >= daily) {
+    throw new ApiError(429, 'quota_exceeded', `今日获取号码额度已用完（${daily} 个/天）`);
+  }
+}
+function fenYuan(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
+
+function handleBillingSummary(req, res) {
+  const user = requireUser(req);
+  const s = db.settings;
+  sendJson(res, 200, {
+    ok: true,
+    balanceFen: Number(user.balanceFen || 0),
+    balanceText: fenYuan(user.balanceFen),
+    arrears: !!user.arrears,
+    prices: {
+      lockFen: Number(s.priceLock || 0), lockText: fenYuan(s.priceLock),
+      subFen: Number(s.priceSub || 0), subText: fenYuan(s.priceSub),
+      smsFen: Number(s.priceSms || 0), smsText: fenYuan(s.priceSms)
+    },
+    quota: { dailyLock: Number(s.quotaDailyLock || 0), maxNumbers: Number(s.quotaMaxNumbers || 0) },
+    usage: { lockedToday: lockCountToday(user.id), activeNumbers: activeOwnerCount(user.id) },
+    kycRequired: CONFIG.compliance.kycRequired,
+    kycStatus: (db.kyc.find((k) => k.userId === user.id) || {}).status || 'none'
+  });
+}
+function handleLedger(req, res, url) {
+  const user = requireUser(req);
+  const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
+  const list = db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, limit).map((l) => ({
+    id: l.id, type: l.type, amountFen: l.amountFen, amountText: fenYuan(Math.abs(l.amountFen)),
+    direction: l.amountFen >= 0 ? 'in' : 'out', balanceAfterFen: l.balanceAfterFen,
+    ref: l.ref, note: l.note, createdAt: l.createdAt
+  }));
+  sendJson(res, 200, { ok: true, ledger: list });
+}
+function handleOrders(req, res) {
+  const user = requireUser(req);
+  const list = db.orders.filter((o) => o.userId === user.id).slice().reverse();
+  sendJson(res, 200, { ok: true, orders: list });
+}
+async function handleCreateOrder(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const amountFen = Math.round(Number(body.amountFen));
+  if (!Number.isFinite(amountFen) || amountFen < 100 || amountFen > 10000000) {
+    throw new ApiError(400, 'invalid_amount', '充值金额需在 ¥1.00 - ¥100,000.00 之间');
+  }
+  const method = body.method === 'alipay' ? 'alipay' : 'manual';
+  const orderId = 'o_' + rand(8);
+  const subject = `JM 余额充值 ${orderId}`;
+  let payUrl = '';
+  let qrCode = '';
+  if (method === 'alipay') {
+    if (!alipay.configured()) {
+      throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置：请在 .env 填写 ALIPAY_APP_ID / ALIPAY_PRIVATE_KEY / ALIPAY_PUBLIC_KEY 后重启服务');
+    }
+    try {
+      if (body.channel === 'qr') {
+        const result = await alipay.precreate({ outTradeNo: orderId, amountFen, subject });
+        qrCode = String(result.qr_code || '');
+        if (!qrCode) throw new Error('网关未返回二维码');
+      } else {
+        payUrl = alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+      }
+    } catch (err) {
+      console.error('[alipay] 下单失败：', err.message);
+      throw new ApiError(502, 'alipay_order_failed', `支付宝下单失败：${err.message}`);
+    }
+  }
+  const order = {
+    id: orderId, userId: user.id, amountFen,
+    status: 'pending', method,
+    remark: String(body.remark || '').slice(0, 120),
+    createdAt: Date.now(), paidAt: 0, handledBy: '', tradeNo: '',
+    qrCode: String(qrCode || '').slice(0, 512),
+    payUrl: String(payUrl || '').slice(0, 4096)
+  };
+  mutate((s) => { s.orders.push(order); });
+  audit(user.id, 'recharge_order', `创建充值订单 ${order.id} ${fenYuan(amountFen)}（${method}）`, req);
+  sendJson(res, 201, { ok: true, order, payUrl, qrCode, payChannel: body.channel === 'qr' ? 'qr' : (method === 'alipay' ? 'page' : 'manual') });
+}
+
+function handlePayMethods(req, res) {
+  requireUser(req);
+  sendJson(res, 200, {
+    ok: true,
+    methods: [
+      { id: 'alipay', name: '支付宝', available: alipay.configured(), note: alipay.configured() ? '' : '尚未配置支付宝商户凭证' },
+      { id: 'manual', name: '人工充值', available: true, note: '创建订单后由管理员确认到账' }
+    ],
+    alipay: alipay.configStatus()
+  });
+}
+
+/** 支付宝入账：订单状态与余额在同一把锁内完成，天然幂等 */
+function settleAlipayOrder(order, tradeNo) {
+  let done = false;
+  mutate((s) => {
+    const o = s.orders.find((x) => x.id === order.id);
+    if (!o || o.status !== 'pending') return;
+    const u = s.users.find((x) => x.id === o.userId);
+    if (!u) return;
+    const next = Number(u.balanceFen || 0) + Number(o.amountFen);
+    u.balanceFen = next;
+    u.arrears = next >= Number(s.settings.arrearsLimit || 0);
+    o.status = 'paid';
+    o.paidAt = Date.now();
+    o.handledBy = 'alipay';
+    o.tradeNo = String(tradeNo || '').slice(0, 64);
+    s.ledger.push({
+      id: 'l_' + rand(6), userId: u.id, type: 'recharge',
+      amountFen: Number(o.amountFen), balanceAfterFen: next,
+      ref: o.id, note: `支付宝充值${o.tradeNo ? ' ' + o.tradeNo : ''}`, createdAt: Date.now()
+    });
+    done = true;
+  });
+  if (done) audit(order.userId, 'alipay_paid', `订单 ${order.id} 支付宝到账 ${fenYuan(order.amountFen)}`);
+  return done;
+}
+
+async function handleOrderQuery(req, res, body) {
+  const user = requireUser(req);
+  const order = db.orders.find((o) => o.id === body.orderId && o.userId === user.id);
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.method !== 'alipay') throw new ApiError(400, 'not_alipay_order', '该订单不是支付宝订单');
+  if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
+  let result;
+  try { result = await alipay.query(order.id); }
+  catch (err) { throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`); }
+  const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
+  const paid = alipay.isPaid(result) && amountOk;
+  if (paid) settleAlipayOrder(order, String(result.trade_no || ''));
+  const fresh = db.orders.find((o) => o.id === order.id);
+  sendJson(res, 200, { ok: true, paid, tradeStatus: result.trade_status || '', order: fresh });
+}
+
+/** 支付宝异步通知：必须用原始 body 验签，校验金额并二次查单后入账 */
+async function handleAlipayNotify(req, res) {
+  const raw = await readBody(req, MAX_CALLBACK_BODY);
+  const parsed = alipay.parseNotify(raw);
+  if (!parsed.ok) {
+    console.error('[alipay] 通知验签失败：', parsed.error);
+    return sendText(res, 200, 'failure');
+  }
+  const p = parsed.params;
+  const order = db.orders.find((o) => o.id === p.out_trade_no);
+  if (!order || order.method !== 'alipay') return sendText(res, 200, 'failure');
+  if (order.status === 'paid') return sendText(res, 200, 'success');
+  if (!alipay.isPaid(p)) return sendText(res, 200, 'success');
+  if (Math.abs(Number(p.total_amount || 0) * 100 - Number(order.amountFen)) >= 1) {
+    console.error('[alipay] 通知金额不匹配：', order.id, p.total_amount);
+    return sendText(res, 200, 'failure');
+  }
+  try {
+    const result = await alipay.query(order.id);
+    const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
+    if (!alipay.isPaid(result) || !amountOk) return sendText(res, 200, 'failure');
+    settleAlipayOrder(order, String(p.trade_no || result.trade_no || ''));
+  } catch (err) {
+    console.error('[alipay] 回调查单失败：', err.message);
+    return sendText(res, 200, 'failure');
+  }
+  sendText(res, 200, 'success');
+}
+
+/** 同步返回页：仅展示结果，真正到账只认异步通知 / 主动查单 */
+function handleAlipayReturn(req, res, url) {
+  const params = Object.fromEntries(url.searchParams);
+  const verified = alipay.configured() && params.sign ? alipay.verifySign(params, params.sign) : false;
+  const order = verified ? db.orders.find((o) => o.id === params.out_trade_no) : null;
+  const status = order ? order.status : 'unknown';
+  const home = CONFIG.publicBaseUrl || '/';
+  const html = [
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<title>支付宝充值返回 - JM</title><style>',
+    'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#130c05;color:#f7e8cf;font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}',
+    '.box{max-width:480px;padding:36px;border:1px solid rgba(224,170,90,.32);border-radius:18px;background:#1c1209;text-align:center}',
+    'h1{font-size:20px;margin:0 0 12px}p{color:#c6ad8c;line-height:1.8;font-size:14px}',
+    'a{display:inline-block;margin-top:18px;padding:10px 22px;border-radius:10px;background:#e0aa5a;color:#241506;text-decoration:none;font-weight:700}',
+    '</style></head><body><div class="box"><h1>支付宝支付已提交</h1>',
+    `<p>订单号：${escapeHtmlText(params.out_trade_no || '-')}<br>签名校验：${verified ? '通过' : '未通过（请以站内订单状态为准）'}<br>当前状态：${status === 'paid' ? '已到账' : '待确认'}</p>`,
+    '<p>到账以支付宝异步通知或主动查单结果为准，刷新站内钱包页即可查看余额。</p>',
+    `<a href="${escapeHtmlText(home)}">返回 JM 首页</a></div></body></html>`
+  ].join('');
+  sendText(res, 200, html, 'text/html; charset=utf-8');
+}
+function escapeHtmlText(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* ------------------------------------------------------------------ *
+ * 管理员接口（ADMIN_TOKEN）
+ * ------------------------------------------------------------------ */
+function requireAdmin(req) {
+  if (!CONFIG.adminToken) throw new ApiError(503, 'admin_disabled', '管理接口未启用：请配置 ADMIN_TOKEN');
+  const given = String(req.headers['x-admin-token'] || '');
+  if (given !== CONFIG.adminToken) throw new ApiError(401, 'unauthorized', '管理员口令不正确');
+  return true;
+}
+function handleAdminOverview(req, res) {
+  requireAdmin(req);
+  const totalBalance = db.users.reduce((n, u) => n + Number(u.balanceFen || 0), 0);
+  const paidOrders = db.orders.filter((o) => o.status === 'paid');
+  const totalRecharged = paidOrders.reduce((n, o) => n + o.amountFen, 0);
+  const consumed = db.ledger.filter((l) => l.amountFen < 0).reduce((n, l) => n + Math.abs(l.amountFen), 0);
+  sendJson(res, 200, {
+    ok: true,
+    users: db.users.length,
+    numbers: db.numbers.filter((n) => n.to === null).length,
+    messages: db.messages.length,
+    totalBalanceFen: totalBalance, totalBalanceText: fenYuan(totalBalance),
+    totalRechargedFen: totalRecharged, totalRechargedText: fenYuan(totalRecharged),
+    consumedFen: consumed, consumedText: fenYuan(consumed),
+    pendingOrders: db.orders.filter((o) => o.status === 'pending').length,
+    pendingKyc: db.kyc.filter((k) => k.status === 'pending').length,
+    arrearsUsers: db.users.filter((u) => u.arrears).length,
+    store: store.kind
+  });
+}
+function handleAdminList(req, res, url, kind) {
+  requireAdmin(req);
+  let list = [];
+  if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) }));
+  else if (kind === 'orders') list = db.orders.slice().reverse();
+  else if (kind === 'ledger') list = db.ledger.slice().reverse();
+  else if (kind === 'kyc') list = db.kyc.slice().reverse().map(publicKyc);
+  else if (kind === 'audit') list = db.audit.slice().reverse();
+  const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+  sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });
+}
+function handleAdminOrder(req, res, body, action) {
+  requireAdmin(req);
+  const order = db.orders.find((o) => o.id === body.orderId);
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.status !== 'pending') throw new ApiError(409, 'order_closed', '订单已处理');
+  if (order.method === 'alipay') {
+    throw new ApiError(409, 'alipay_order', '支付宝订单不能人工确认，请使用「支付宝查单」由官方网关确认到账');
+  }
+  if (action === 'confirm') {
+    credit(order.userId, order.amountFen, 'recharge', order.id, '管理员确认充值');
+    mutate((s) => {
+      const o = s.orders.find((x) => x.id === order.id);
+      o.status = 'paid'; o.paidAt = Date.now(); o.handledBy = 'admin';
+    });
+  } else {
+    mutate((s) => {
+      const o = s.orders.find((x) => x.id === order.id);
+      o.status = 'rejected'; o.paidAt = Date.now(); o.handledBy = 'admin';
+    });
+  }
+  audit(order.userId, 'order_' + action, `订单 ${order.id} ${action}`, req);
+  sendJson(res, 200, { ok: true });
+}
+function handleAdminKyc(req, res, body, action) {
+  requireAdmin(req);
+  const kyc = db.kyc.find((k) => k.id === body.kycId);
+  if (!kyc || kyc.status !== 'pending') throw new ApiError(404, 'kyc_not_pending', '待审核资料不存在');
+  mutate((s) => {
+    const k = s.kyc.find((x) => x.id === kyc.id);
+    k.status = action === 'approve' ? 'approved' : 'rejected';
+    k.note = String(body.note || '').slice(0, 200);
+    k.reviewedAt = Date.now();
+  });
+  audit(kyc.userId, 'kyc_' + action, `实名审核 ${action}`, req);
+  sendJson(res, 200, { ok: true });
+}
+function handleAdminUser(req, res, body, action) {
+  requireAdmin(req);
+  const user = db.users.find((u) => u.id === body.userId);
+  if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
+  if (action === 'suspend' || action === 'activate') {
+    mutate((s) => {
+      const u = s.users.find((x) => x.id === user.id);
+      u.status = action === 'suspend' ? 'suspended' : 'active';
+    });
+  } else if (action === 'adjust') {
+    const delta = Math.round(Number(body.amountFen));
+    if (!Number.isFinite(delta) || delta === 0) throw new ApiError(400, 'invalid_amount', '调整金额不能为 0');
+    if (delta > 0) credit(user.id, delta, 'adjust', body.ref || 'admin', body.note || '管理员调整');
+    else charge(user.id, 'adjust', -delta, body.ref || 'admin', body.note || '管理员调整');
+  } else throw new ApiError(404, 'not_found', '操作不存在');
+  audit(user.id, 'admin_' + action, String(body.note || ''), req);
+  sendJson(res, 200, { ok: true });
+}
+function handleAdminSettings(req, res, body) {
+  requireAdmin(req);
+  const allowed = ['priceLock', 'priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'];
+  const patch = {};
+  for (const k of allowed) {
+    if (body[k] !== undefined) {
+      const v = Math.round(Number(body[k]));
+      if (!Number.isFinite(v) || v < 0 || v > 100000000) throw new ApiError(400, 'invalid_value', `${k} 数值不合法`);
+      patch[k] = v;
+    }
+  }
+  mutate((s) => { s.settings = Object.assign(s.settings, patch); });
+  sendJson(res, 200, { ok: true, settings: db.settings });
+}
+/* -------- 管理端：账号 / 邮件 / 支付配置 / 支付宝查单 -------- */
+function mailConfigStatus() {
+  const c = mailer.CONFIG;
+  const ready = c.driver === 'console' ||
+    (c.driver === 'webhook' && Boolean(c.webhookUrl)) ||
+    (c.driver === 'smtp' && Boolean(c.smtpHost && c.smtpUser && c.smtpPass));
+  return {
+    driver: c.driver, from: c.from, ready,
+    webhookConfigured: Boolean(c.webhookUrl),
+    smtpConfigured: Boolean(c.smtpHost && c.smtpUser && c.smtpPass),
+    smtpHost: c.smtpHost, smtpPort: c.smtpPort, smtpSecure: c.smtpSecure
+  };
+}
+function handleAdminConfig(req, res) {
+  requireAdmin(req);
+  sendJson(res, 200, {
+    ok: true,
+    mail: mailConfigStatus(),
+    pay: alipay.configStatus(),
+    pingme: {
+      configured: pingmeConfigured(),
+      base: CONFIG.pingme.base,
+      hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
+    },
+    compliance: CONFIG.compliance,
+    settings: db.settings,
+    store: store.kind
+  });
+}
+async function handleAdminMailTest(req, res, body) {
+  requireAdmin(req);
+  const email = normalizeEmail(body.email);
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的收件邮箱');
+  const subject = String(body.subject || 'JM 邮件发送测试').slice(0, 120);
+  const text = String(body.text || '这是一封来自 JM 管理后台的测试邮件，收到即表示邮件通道可用。').slice(0, 1000);
+  try {
+    await mailer.send(mailer.buildMail({
+      to: email, subject, text,
+      html: `<div style="font-family:sans-serif;line-height:1.8"><h2>JM 邮件测试</h2><p>${escapeHtmlText(text)}</p></div>`
+    }));
+  } catch (err) {
+    throw new ApiError(502, 'mail_failed', `发送失败：${err.message}`);
+  }
+  audit('', 'mail_test', `测试邮件发送至 ${email}`, req);
+  sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+}
+async function handleAdminUserCreate(req, res, body) {
+  requireAdmin(req);
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || rand(9));
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
+  if (password.length < 6 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 6-128 位');
+  if (db.users.some((u) => u.email === email)) throw new ApiError(409, 'email_taken', '该邮箱已注册');
+  const user = {
+    id: 'u_' + rand(6), email,
+    nickname: sanitizeNickname(body.nickname, email.split('@')[0]),
+    passSalt: rand(16), passHash: '', // 下方计算哈希后填入
+    createdAt: new Date().toISOString(),
+    emailVerified: true, balanceFen: Math.max(0, Math.round(Number(body.balanceFen) || 0)),
+    arrears: false, status: 'active',
+    agreement: { version: CONFIG.compliance.agreementVersion, acceptedAt: Date.now(), byAdmin: true }
+  };
+  user.passHash = hashPassword(password, user.passSalt);
+  mutate((s) => { s.users.push(user); });
+  audit(user.id, 'admin_create_user', `管理员创建账号 ${email}`, req);
+  let mailSent = false;
+  if (body.sendWelcome !== false) {
+    try {
+      const html = `<div style="font-family:sans-serif;line-height:1.8"><h2>JM 账号已开通</h2>` +
+        `<p>邮箱：<b>${escapeHtmlText(email)}</b><br>初始密码：<b style="font-size:20px">${escapeHtmlText(password)}</b></p>` +
+        `<p>请尽快登录并修改密码。此邮件由管理员创建账号时发出。</p></div>`;
+      await mailer.send(mailer.buildMail({
+        to: email, subject: 'JM 账号已开通',
+        text: `你的 JM 账号已开通，邮箱 ${email}，初始密码 ${password}。请尽快登录并修改密码。`,
+        html
+      }));
+      mailSent = true;
+    } catch (err) { console.error('[mail] 欢迎邮件发送失败：', err.message); }
+  }
+  sendJson(res, 201, { ok: true, user: publicUser(user), initialPassword: password, mailSent, dev: mailer.CONFIG.driver === 'console' });
+}
+function handleAdminUserDetail(req, res, url) {
+  requireAdmin(req);
+  const user = db.users.find((u) => u.id === url.searchParams.get('userId'));
+  if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
+  sendJson(res, 200, {
+    ok: true,
+    user: publicUser(user),
+    kyc: publicKyc(db.kyc.find((k) => k.userId === user.id)),
+    numbers: db.numbers.filter((n) => n.ownerId === user.id).slice(-30).reverse(),
+    orders: db.orders.filter((o) => o.userId === user.id).slice().reverse().slice(0, 30),
+    ledger: db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, 30),
+    messages: db.messages.filter((m) => m.ownerId === user.id).slice().reverse().slice(0, 30)
+  });
+}
+async function handleAdminUserResetPassword(req, res, body) {
+  requireAdmin(req);
+  const user = db.users.find((u) => u.id === body.userId);
+  if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
+  const password = String(body.password || rand(9));
+  if (password.length < 6 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 6-128 位');
+  const salt = rand(16);
+  const hash = hashPassword(password, salt);
+  mutate((s) => {
+    const u = s.users.find((x) => x.id === user.id);
+    u.passSalt = salt; u.passHash = hash;
+    for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
+  });
+  audit(user.id, 'admin_reset_password', '管理员重置密码', req);
+  let mailSent = false;
+  if (body.notify !== false) {
+    try {
+      await mailer.send(mailer.buildMail({
+        to: user.email, subject: 'JM 密码已被重置',
+        text: `你的 JM 账号密码已被管理员重置为 ${password}，请尽快登录并修改。`,
+        html: `<div style="font-family:sans-serif;line-height:1.8"><p>你的 JM 账号密码已被管理员重置为 <b>${escapeHtmlText(password)}</b>，请尽快登录并修改。</p></div>`
+      }));
+      mailSent = true;
+    } catch (err) { console.error('[mail] 重置通知发送失败：', err.message); }
+  }
+  sendJson(res, 200, { ok: true, password, mailSent, dev: mailer.CONFIG.driver === 'console' });
+}
+async function handleAdminOrderQuery(req, res, body) {
+  requireAdmin(req);
+  const order = db.orders.find((o) => o.id === body.orderId);
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.method !== 'alipay') throw new ApiError(400, 'not_alipay_order', '该订单不是支付宝订单');
+  if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
+  let result;
+  try { result = await alipay.query(order.id); }
+  catch (err) { throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`); }
+  const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
+  const paid = alipay.isPaid(result) && amountOk;
+  if (paid) settleAlipayOrder(order, String(result.trade_no || ''));
+  audit(order.userId, 'admin_order_query', `查单 ${order.id} → ${result.trade_status || '-'}`, req);
+  sendJson(res, 200, { ok: true, paid, tradeStatus: result.trade_status || '', order: db.orders.find((o) => o.id === order.id) });
+}
+
+function handleAdminReconcile(req, res, url) {
+  requireAdmin(req);
+  const from = Date.parse(url.searchParams.get('from') || '') || 0;
+  const to = Date.parse(url.searchParams.get('to') || '') || Date.now() + 86400000;
+  const rows = db.ledger.filter((l) => l.createdAt >= from && l.createdAt <= to);
+  const byUser = {};
+  for (const u of db.users) byUser[u.id] = { email: u.email, rechargeFen: 0, spentFen: 0, balanceFen: Number(u.balanceFen || 0) };
+  for (const l of rows) {
+    const r = byUser[l.userId];
+    if (!r) continue;
+    if (l.amountFen > 0) r.rechargeFen += l.amountFen; else r.spentFen += Math.abs(l.amountFen);
+  }
+  const summary = {
+    from: new Date(from).toISOString(), to: new Date(to).toISOString(),
+    totalRechargeFen: rows.filter((l) => l.amountFen > 0).reduce((n, l) => n + l.amountFen, 0),
+    totalSpentFen: rows.filter((l) => l.amountFen < 0).reduce((n, l) => n + Math.abs(l.amountFen), 0),
+    users: db.users.length, ledgerRows: rows.length
+  };
+  if (url.searchParams.get('format') === 'csv') {
+    const esc = (v) => '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = ['用户ID,邮箱,充值(元),消费(元),余额(元)'];
+    for (const r of Object.values(byUser)) {
+      lines.push([r.email, (r.rechargeFen / 100).toFixed(2), (r.spentFen / 100).toFixed(2), (r.balanceFen / 100).toFixed(2)].map(esc).join(','));
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="jm-reconcile.csv"',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    return res.end('\ufeff' + lines.join('\r\n'));
+  }
+  sendJson(res, 200, { ok: true, summary, byUser });
+}
+
+/* ------------------------------------------------------------------ *
+ * PingMe 验证码小助手 API 客户端（服务端代理，Key 绝不下发）
+ * ------------------------------------------------------------------ */
+const RETCODE_MESSAGES = {
+  100000: '接口内部错误，请稍后重试', 100004: '缺少必要参数', 300002: '账户余额不足',
+  500000: '暂时没有可用号码', 500001: '锁定号码过多，请先释放部分号码', 500002: '号码不存在或已过期'
+};
+function pingmeConfigured() { return Boolean(CONFIG.pingme.appKey && CONFIG.pingme.userId); }
+async function pingmeRequest(endpoint, options) {
+  const opts = options || {};
+  const method = opts.method || 'POST';
+  const { base, appKey, timeoutMs } = CONFIG.pingme;
+  if (!pingmeConfigured()) throw new ApiError(503, 'not_configured', '接口 Key 尚未配置：请在 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 后重启服务');
+  let url = base + endpoint;
+  if (opts.query) url += '?' + new URLSearchParams(opts.query).toString();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let resp, raw;
+  try {
+    resp = await fetch(url, {
+      method,
+      headers: { accept: 'application/json', 'x-app-key': appKey, 'content-type': 'application/json' },
+      body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(opts.body || {}),
+      signal: controller.signal
+    });
+    raw = await resp.text();
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new ApiError(504, 'upstream_timeout', '接口请求超时，请稍后重试');
+    throw new ApiError(502, 'upstream_unreachable', '无法连接验证码服务接口，请检查服务器网络或 PINGME_API_BASE');
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = null; }
+  if (resp.status === 403) throw new ApiError(403, 'upstream_forbidden', '接口拒绝访问（403）：请确认 x-app-key 正确且已开通 API 权限');
+  if (!resp.ok) throw new ApiError(502, 'upstream_http_' + resp.status, `接口返回异常状态（HTTP ${resp.status}）`);
+  if (!data || typeof data !== 'object') throw new ApiError(502, 'upstream_bad_response', '接口返回了无法解析的内容');
+  if (data.retcode !== undefined && Number(data.retcode) !== 0) {
+    const code = Number(data.retcode);
+    const msg = RETCODE_MESSAGES[code] || (data.retmsg ? String(data.retmsg) : `接口错误（retcode ${data.retcode}）`);
+    throw new ApiError(400, Number.isFinite(code) ? 'retcode_' + code : 'retcode_unknown', msg);
+  }
+  return data.result !== undefined ? data.result : data;
+}
+async function pingmeGetAppList() {
+  const userId = CONFIG.pingme.userId;
+  try {
+    return await pingmeRequest('/thirdparty/getAppList', { method: 'POST', body: { userId } });
+  } catch (err) {
+    if (err instanceof ApiError && (err.code === 'upstream_http_405' || err.code === 'upstream_http_404')) {
+      return await pingmeRequest('/thirdparty/getAppList', { method: 'GET', query: { userId } });
+    }
+    throw err;
+  }
+}
+function normalizeAppList(result) {
+  let list = result;
+  if (list && !Array.isArray(list)) {
+    list = list.list ?? list.apps ?? list.appList ?? list.items ?? list.data ?? list.records ?? null;
+  }
+  if (!Array.isArray(list) && result && typeof result === 'object') {
+    const entries = Object.entries(result).filter(([, v]) => typeof v === 'string' || (v && typeof v === 'object'));
+    if (entries.length) list = entries.map(([k, v]) => ({ app: k, name: typeof v === 'string' ? v : (v.name || v.appName || k) }));
+  }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (typeof item === 'string') { const v = item.trim(); if (v) out.push({ app: v, name: v }); continue; }
+    if (!item || typeof item !== 'object') continue;
+    const app = String(item.app ?? item.appKey ?? item.appName ?? item.id ?? item.value ?? item.package ?? item.name ?? '').trim();
+    const name = String(item.name ?? item.appName ?? item.title ?? item.label ?? item.desc ?? app).trim();
+    if (app) out.push({ app, name: name || app });
+  }
+  return out;
+}
+function extractCode(text) {
+  const matches = String(text || '').match(/(?<!\d)\d{4,8}(?!\d)/g);
+  return matches && matches.length ? matches[matches.length - 1] : '';
+}
+
+/* ------------------------------------------------------------------ *
+ * 号码归属与短信归属（多用户隔离）
+ * ------------------------------------------------------------------ */
+function normPhone(value) { return String(value || '').replace(/\D/g, ''); }
+function activeOwnerRecord(phone) {
+  const p = normPhone(phone);
+  return p ? db.numbers.find((n) => n.phone === p && n.to === null) || null : null;
+}
+function closeOwnerRecord(rec, at) {
+  if (!rec || rec.to !== null) return false;
+  rec.to = typeof at === 'number' ? at : Date.now();
+  return true;
+}
+function bindNumber(phone, app, ownerId) {
+  const p = normPhone(phone);
+  if (!p) return null;
+  let out = null;
+  mutate((s) => {
+    const active = s.numbers.find((n) => n.phone === p && n.to === null);
+    if (active) {
+      if (active.ownerId === ownerId) {
+        if (app && active.app !== app) active.app = app;
+        out = active;
+        return;
+      }
+      active.to = Date.now();
+    }
+    const rec = { id: 'n_' + rand(6), phone: p, app: String(app || ''), ownerId, from: Date.now(), to: null };
+    s.numbers.push(rec);
+    out = rec;
+  });
+  return out;
+}
+function syncOwnedNumbers(upstreamNumbers, appFilter) {
+  const present = new Set();
+  for (const n of upstreamNumbers) {
+    const p = normPhone(n && n.phone !== undefined ? n.phone : n && n.number);
+    if (p) present.add(p);
+  }
+  const scope = String(appFilter || '').trim().toLowerCase();
+  mutate((s) => {
+    const now = Date.now();
+    for (const rec of s.numbers) {
+      if (rec.to !== null) continue;
+      if (scope && String(rec.app || '').toLowerCase() !== scope) continue;
+      if (!present.has(rec.phone)) rec.to = now;
+    }
+  });
+}
+function requireOwnedNumber(user, app, number) {
+  const rec = activeOwnerRecord(number);
+  if (!rec || rec.ownerId !== user.id) throw new ApiError(404, 'number_not_owned', '该号码不在你的名下，可能已过期或被释放');
+  if (rec.app && app && rec.app.toLowerCase() !== String(app).trim().toLowerCase()) throw new ApiError(400, 'app_mismatch', '号码与所选项目不匹配');
+  return rec;
+}
+function resolveMessageOwner(phone, time) {
+  const p = normPhone(phone);
+  if (!p) return null;
+  const recs = db.numbers.filter((n) => n.phone === p);
+  if (!recs.length) return null;
+  let ts = Date.parse(String(time || ''));
+  if (!Number.isFinite(ts)) ts = Number.isFinite(Number(time)) ? Number(time) : NaN;
+  if (Number.isFinite(ts)) {
+    const hit = recs.find((n) => ts >= n.from && (n.to === null || ts < n.to));
+    if (hit) return hit.ownerId;
+  }
+  const active = recs.find((n) => n.to === null);
+  return active ? active.ownerId : null;
+}
+function trimMessages() {
+  const counts = new Map();
+  const kept = [];
+  for (let i = db.messages.length - 1; i >= 0; i--) {
+    const m = db.messages[i];
+    const key = m.ownerId || '_unowned';
+    const count = counts.get(key) || 0;
+    if (count >= MAX_MESSAGES_PER_OWNER) continue;
+    counts.set(key, count + 1);
+    kept.push(m);
+    if (kept.length >= MAX_MESSAGES_TOTAL) break;
+  }
+  db.messages = kept.reverse();
+}
+
+/* ------------------------------------------------------------------ *
+ * 静态资源
+ * ------------------------------------------------------------------ */
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+  '.gif': 'image/gif', '.ico': 'image/x-icon'
+};
+const STATIC_ALLOW = /^\/(?:index\.html|admin\.html|helper\.js|admin\.js|terms\.html|privacy\.html|assets\/[A-Za-z0-9._-]+\.(?:png|svg|webp|jpg|jpeg|gif|css|js))$/;
+function serveStatic(req, res, rawPath) {
+  let pathname;
+  try { pathname = decodeURIComponent(rawPath); } catch { return sendText(res, 400, 'Bad Request'); }
+  if (pathname === '/') pathname = '/index.html';
+  if (pathname === '/favicon.ico') { res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' }); return res.end(); }
+  if (!STATIC_ALLOW.test(pathname)) return sendText(res, 404, 'Not Found');
+  const filePath = path.join(ROOT, pathname);
+  if (!filePath.startsWith(ROOT + path.sep)) return sendText(res, 404, 'Not Found');
+  fs.readFile(filePath, (err, content) => {
+    if (err) return sendText(res, 404, 'Not Found');
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': ext === '.png' || ext === '.webp' || ext === '.svg' || ext === '.jpg' ? 'public, max-age=3600' : 'no-cache'
+    });
+    if (req.method === 'HEAD') return res.end();
+    res.end(content);
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * PingMe 代理接口（均需登录）
+ * ------------------------------------------------------------------ */
+function handleStatus(req, res) {
+  requireUser(req);
+  const base = CONFIG.publicBaseUrl || (() => {
+    const host = CONFIG.host === '0.0.0.0' || CONFIG.host === '::' ? '127.0.0.1' : CONFIG.host;
+    return `http://${host}:${CONFIG.port}`;
+  })();
+  sendJson(res, 200, {
+    ok: true, configured: pingmeConfigured(), apiBase: CONFIG.pingme.base,
+    callbackPath: '/api/pingme/callback',
+    callbackUrl: base + '/api/pingme/callback' + (CONFIG.pingme.callbackToken ? '?token=***' : ''),
+    hasCallbackToken: Boolean(CONFIG.pingme.callbackToken),
+    requireEmailVerify: CONFIG.compliance.requireEmailVerify,
+    captchaRequired: CONFIG.compliance.captchaRequired,
+    kycRequired: CONFIG.compliance.kycRequired,
+    mailDriver: mailer.CONFIG.driver,
+    prices: {
+      lockText: fenYuan(db.settings.priceLock), subText: fenYuan(db.settings.priceSub), smsText: fenYuan(db.settings.priceSms)
+    }
+  });
+}
+async function handleApps(req, res) {
+  requireUser(req);
+  const result = await pingmeGetAppList();
+  const apps = normalizeAppList(result);
+  const payload = { ok: true, apps };
+  if (!apps.length) payload.raw = result;
+  sendJson(res, 200, payload);
+}
+async function handleLock(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const app = String(body.app || '').trim();
+  const number = String(body.number || '').trim();
+  const countryCode = String(body.countryCode || 'US').trim().toUpperCase();
+  if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
+  if (CONFIG.compliance.bannedApps.includes(app.toLowerCase())) throw new ApiError(403, 'app_banned', '该项目不在允许接码范围内');
+  if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
+  if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
+  const price = Number(db.settings.priceLock || 0);
+  assertBillingActive(user, price);
+  checkQuota(user);
+  if (number) {
+    const phone = normPhone(number);
+    const existing = activeOwnerRecord(phone);
+    if (existing && existing.ownerId !== user.id) throw new ApiError(409, 'number_taken', '该号码已被其他用户使用，请重新获取新号码');
+    if (!existing && !db.numbers.some((n) => n.phone === phone && n.ownerId === user.id)) {
+      throw new ApiError(404, 'number_not_owned', '只能复用你曾经获取过的号码，请留空获取新号码');
+    }
+  }
+  const result = await pingmeRequest('/thirdparty/lockNumber', {
+    method: 'POST', body: { userId: CONFIG.pingme.userId, app, number, countryCode }
+  });
+  const rawNumber = result && result.number !== undefined ? result.number : number;
+  const phone = normPhone(rawNumber);
+  if (!phone) throw new ApiError(502, 'upstream_no_number', '接口未返回号码，请稍后重试');
+  bindNumber(phone, app, user.id);
+  charge(user.id, 'lock', price, phone, `获取号码 ${app}`);
+  audit(user.id, 'lock', `获取号码 ${phone} / ${app}`, req);
+  sendJson(res, 200, {
+    ok: true, number: String(rawNumber),
+    price: result && result.price !== undefined ? result.price : (price ? fenYuan(price) : null),
+    chargedFen: price
+  });
+}
+async function handleNumbers(req, res, url) {
+  const user = requireUser(req);
+  const app = String(url.searchParams.get('app') || '').trim();
+  const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
+  let numbers = [];
+  if (Array.isArray(result)) numbers = result;
+  else if (result && Array.isArray(result.numbers)) numbers = result.numbers;
+  else if (result && Array.isArray(result.list)) numbers = result.list;
+  syncOwnedNumbers(numbers, app);
+  const owned = numbers.filter((n) => {
+    const rec = activeOwnerRecord(n && (n.phone !== undefined ? n.phone : n.number));
+    return !!rec && rec.ownerId === user.id;
+  });
+  sendJson(res, 200, { ok: true, numbers: owned });
+}
+function readSubParams(body) {
+  const app = String(body.app || '').trim();
+  const number = String(body.number || '').trim();
+  if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '项目/应用标识不能为空');
+  if (!number || number.length > 40) throw new ApiError(400, 'invalid_number', '号码不能为空');
+  return { app, number };
+}
+async function handleSub(req, res) {
+  const user = requireUser(req);
+  const { app, number } = readSubParams(await readJsonBody(req));
+  requireOwnedNumber(user, app, number);
+  const price = Number(db.settings.priceSub || 0);
+  assertBillingActive(user, price);
+  await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number } });
+  charge(user.id, 'sub', price, number, `订阅 ${app}`);
+  audit(user.id, 'sub', `订阅号码 ${number}`, req);
+  sendJson(res, 200, { ok: true, chargedFen: price });
+}
+async function handleUnsub(req, res) {
+  const user = requireUser(req);
+  const { app, number } = readSubParams(await readJsonBody(req));
+  requireOwnedNumber(user, app, number);
+  await pingmeRequest('/thirdparty/unSubNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number } });
+  audit(user.id, 'unsub', `取消订阅 ${number}`, req);
+  sendJson(res, 200, { ok: true });
+}
+function normalizeMessage(m) {
+  return {
+    id: m.id, app: m.app || '', from: m.from || '', to: m.to || '',
+    text: m.text || '', time: m.time || '', code: m.code || extractCode(m.text),
+    risk: !!m.risk, receivedAt: m.receivedAt || 0
+  };
+}
+function handleMessages(req, res, url) {
+  const user = requireUser(req);
+  const to = String(url.searchParams.get('to') || '').trim();
+  const app = String(url.searchParams.get('app') || '').trim();
+  const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
+  let list = db.messages.filter((m) => m.ownerId === user.id && !m.risk);
+  if (to) {
+    const digits = normPhone(to), tail = digits.slice(-6);
+    list = list.filter((m) => {
+      const mt = normPhone(m.to);
+      return mt === digits || (tail ? mt.endsWith(tail) || String(m.to || '').includes(to) : String(m.to || '').includes(to));
+    });
+  }
+  if (app) list = list.filter((m) => String(m.app || '') === app);
+  list.sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
+  sendJson(res, 200, { ok: true, messages: list.slice(0, limit).map(normalizeMessage) });
+}
+async function handleCallback(req, res, url) {
+  const token = CONFIG.pingme.callbackToken;
+  if (token && url.searchParams.get('token') !== token) return sendJson(res, 401, { retcode: 403, retmsg: 'invalid token' });
+  const body = await readJsonBody(req, MAX_CALLBACK_BODY);
+  const text = String(body.text || '').trim();
+  const app = String(body.app || '').trim();
+  const to = String(body.to || '').trim();
+  const from = String(body.from || '').trim();
+  const time = String(body.time || '').trim();
+  const userId = String(body.userId || '').trim();
+  if (CONFIG.pingme.userId && userId && userId !== CONFIG.pingme.userId) return sendJson(res, 200, { retcode: 0, retmsg: 'success' });
+  if (text || to) {
+    const sig = [app, from, to, text, time].join('|');
+    const id = crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
+    if (!db.messages.some((m) => m.id === id)) {
+      const ownerId = resolveMessageOwner(to, time);
+      const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
+      mutate((s) => {
+        s.messages.push({
+          id, app, from, to, text, time, userId, ownerId,
+          code: risk ? '' : extractCode(text),
+          risk, receivedAt: Date.now()
+        });
+        trimMessagesIn(s);
+      });
+      if (ownerId && !risk) {
+        const fee = Number(db.settings.priceSms || 0);
+        if (fee) charge(ownerId, 'sms', fee, id, `短信 ${app}`);
+      }
+    }
+  }
+  sendJson(res, 200, { retcode: 0, retmsg: 'success' });
+}
+function trimMessagesIn(s) {
+  const counts = new Map();
+  const kept = [];
+  for (let i = s.messages.length - 1; i >= 0; i--) {
+    const m = s.messages[i];
+    const key = m.ownerId || '_unowned';
+    const count = counts.get(key) || 0;
+    if (count >= MAX_MESSAGES_PER_OWNER) continue;
+    counts.set(key, count + 1);
+    kept.push(m);
+    if (kept.length >= MAX_MESSAGES_TOTAL) break;
+  }
+  s.messages = kept.reverse();
+}
+
+/* ------------------------------------------------------------------ *
+ * API 路由
+ * ------------------------------------------------------------------ */
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+  const method = req.method || 'GET';
+  const bodyFor = () => readJsonBody(req);
+  const routes = {
+    'GET /api/auth/captcha': () => handleCaptcha(req, res),
+    'POST /api/auth/send-code': () => handleSendCode(req, res),
+    'POST /api/auth/verify-email': () => handleVerifyEmail(req, res),
+    'POST /api/auth/reset-password': () => handleResetPassword(req, res),
+    'POST /api/auth/register': () => handleRegister(req, res),
+    'POST /api/auth/login': () => handleLogin(req, res),
+    'POST /api/auth/logout': () => handleLogout(req, res),
+    'GET /api/auth/me': () => handleMe(req, res),
+
+    'POST /api/kyc/submit': () => handleKycSubmit(req, res),
+    'GET /api/kyc/me': () => handleKycMe(req, res),
+
+    'GET /api/billing/summary': () => handleBillingSummary(req, res),
+    'GET /api/billing/ledger': () => handleLedger(req, res, url),
+    'GET /api/billing/orders': () => handleOrders(req, res),
+    'POST /api/billing/orders': () => handleCreateOrder(req, res),
+    'GET /api/billing/pay-methods': () => handlePayMethods(req, res),
+    'POST /api/billing/order/query': async () => handleOrderQuery(req, res, await bodyFor()),
+
+    'POST /api/alipay/notify': () => handleAlipayNotify(req, res),
+    'GET /api/alipay/return': () => handleAlipayReturn(req, res, url),
+
+    'GET /api/admin/overview': () => handleAdminOverview(req, res),
+    'GET /api/admin/config': () => handleAdminConfig(req, res),
+    'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
+    'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
+    'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
+    'GET /api/admin/kyc': () => handleAdminList(req, res, url, 'kyc'),
+    'GET /api/admin/audit': () => handleAdminList(req, res, url, 'audit'),
+    'GET /api/admin/reconcile': () => handleAdminReconcile(req, res, url),
+    'POST /api/admin/order/confirm': async () => handleAdminOrder(req, res, await bodyFor(), 'confirm'),
+    'POST /api/admin/order/reject': async () => handleAdminOrder(req, res, await bodyFor(), 'reject'),
+    'POST /api/admin/kyc/review': async () => {
+      const b = await bodyFor();
+      return handleAdminKyc(req, res, b, b.action === 'reject' ? 'reject' : 'approve');
+    },
+    'POST /api/admin/user/suspend': async () => handleAdminUser(req, res, await bodyFor(), 'suspend'),
+    'POST /api/admin/user/activate': async () => handleAdminUser(req, res, await bodyFor(), 'activate'),
+    'POST /api/admin/user/adjust': async () => handleAdminUser(req, res, await bodyFor(), 'adjust'),
+    'POST /api/admin/user/create': async () => handleAdminUserCreate(req, res, await bodyFor()),
+    'GET /api/admin/user/detail': () => handleAdminUserDetail(req, res, url),
+    'POST /api/admin/user/reset-password': async () => handleAdminUserResetPassword(req, res, await bodyFor()),
+    'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),
+    'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
+    'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
+
+    'GET /api/pingme/status': () => handleStatus(req, res),
+    'POST /api/pingme/apps': () => handleApps(req, res),
+    'POST /api/pingme/lock': () => handleLock(req, res),
+    'GET /api/pingme/numbers': () => handleNumbers(req, res, url),
+    'POST /api/pingme/sub': () => handleSub(req, res),
+    'POST /api/pingme/unsub': () => handleUnsub(req, res),
+    'GET /api/pingme/messages': () => handleMessages(req, res, url),
+    'POST /api/pingme/callback': () => handleCallback(req, res, url),
+    'GET /api/pingme/callback': () => sendJson(res, 200, { ok: true, message: 'callback endpoint ready (POST only)' }),
+    'GET /api/health': () => sendJson(res, 200, { ok: true, time: Date.now(), store: store.kind })
+  };
+  const handler = routes[`${method} ${p}`];
+  if (!handler) {
+    if (Object.keys(routes).some((k) => k.endsWith(' ' + p))) throw new ApiError(405, 'method_not_allowed', '请求方法不支持');
+    throw new ApiError(404, 'not_found', '接口不存在');
+  }
+  await handler();
+}
+
+/* ------------------------------------------------------------------ *
+ * 启动
+ * ------------------------------------------------------------------ */
+const server = http.createServer(async (req, res) => {
+  reqRef = req;
+  const url = (() => { try { return new URL(req.url || '/', 'http://localhost'); } catch { return null; } })();
+  if (!url) return sendText(res, 400, 'Bad Request');
+  try {
+    if (url.pathname.startsWith('/api/')) { await handleApi(req, res, url); return; }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method Not Allowed');
+    serveStatic(req, res, url.pathname);
+  } catch (err) {
+    if (res.headersSent || res.writableEnded) { try { res.end(); } catch { /* ignore */ } return; }
+    if (err instanceof ApiError) {
+      sendJson(res, err.status, { ok: false, code: err.code, message: err.message });
+      return;
+    }
+    console.error('[server error]', err);
+    sendJson(res, 500, { ok: false, code: 'server_error', message: '服务器内部错误' });
+  } finally {
+    reqRef = null;
+  }
+});
+
+function listenOn(port, attempt) {
+  const onError = (err) => {
+    if (err && err.code === 'EADDRINUSE' && attempt < 10) {
+      console.warn(`端口 ${port} 已被占用，尝试使用端口 ${port + 1}`);
+      setTimeout(() => listenOn(port + 1, attempt + 1), 30);
+      return;
+    }
+    console.error('服务启动失败：', err);
+    process.exit(1);
+  };
+  server.once('error', onError);
+  server.listen(port, CONFIG.host, () => {
+    server.removeListener('error', onError);
+    server.on('error', (err) => console.error('[server error]', err));
+    const shownHost = CONFIG.host === '0.0.0.0' || CONFIG.host === '::' ? '127.0.0.1' : CONFIG.host;
+    const base = CONFIG.publicBaseUrl || `http://${shownHost}:${port}`;
+    console.log('');
+    console.log('  JM 网站服务已启动');
+    console.log(`  页面地址:      ${base}/`);
+    console.log(`  管理后台:      ${base}/admin.html`);
+    console.log(`  存储引擎:      ${store.kind === 'sqlite' ? 'SQLite (WAL)' : 'JSON 文件（建议升级 SQLite）'}`);
+    console.log(`  验证码接口 Key: ${pingmeConfigured() ? '已配置（来自环境变量）' : '未配置（请在 .env 填写 PINGME_APP_KEY / PINGME_USER_ID）'}`);
+    console.log(`  管理接口:      ${CONFIG.adminToken ? '已启用 (ADMIN_TOKEN)' : '未启用（请配置 ADMIN_TOKEN）'}`);
+    console.log(`  邮件发送:      ${mailer.CONFIG.driver}${mailer.CONFIG.driver === 'console' ? '（验证码打印在控制台）' : ''}`);
+    console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + alipay.configStatus().gateway + '）' : '未配置（请在 .env 填写 ALIPAY_*）'}`);
+    console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
+    console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
+    console.log('');
+  });
+}
+listenOn(CONFIG.port, 0);
+
+process.on('SIGINT', () => { try { saveDb(); } catch { /* ignore */ } process.exit(0); });
+process.on('SIGTERM', () => { try { saveDb(); } catch { /* ignore */ } process.exit(0); });
