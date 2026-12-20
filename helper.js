@@ -1029,6 +1029,7 @@
     stopPolling();
     const sec = $('#helperSection');
     if (sec) sec.hidden = true;
+    placeHelperAtTop(false);
     closeUserMenu();
     renderHeader();
     toast(t('loggedOut'));
@@ -1045,6 +1046,7 @@
     stopPolling();
     const sec = $('#helperSection');
     if (sec) sec.hidden = true;
+    placeHelperAtTop(false);
     renderHeader();
     toast(t('sessionExpired'), true);
     openAuthModal('login');
@@ -1726,14 +1728,28 @@
     loadTabData(tab, true);
   }
 
+  // 登录后把「验证码助手」区块提到页面最顶部；退出后还原回首屏下方原位置
+  function placeHelperAtTop(on) {
+    const sec = $('#helperSection');
+    const hero = document.querySelector('header.hero');
+    if (!sec || !hero || !document.body) return;
+    if (on) {
+      if (document.body.firstElementChild !== sec) document.body.insertBefore(sec, document.body.firstElementChild);
+    } else if (hero.nextElementSibling !== sec) {
+      hero.parentNode.insertBefore(sec, hero.nextElementSibling);
+    }
+  }
+
   function enterHelper(scroll) {
     const sec = $('#helperSection');
     if (!sec) return;
     if (!state.user) {
       sec.hidden = true;
+      placeHelperAtTop(false);
       stopPolling();
       return;
     }
+    placeHelperAtTop(true);
     sec.hidden = false;
     syncTabUI();
     if (!state.status) {
