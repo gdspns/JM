@@ -288,7 +288,8 @@
               <option value="webhook" ${c.mail.driver === 'webhook' ? 'selected' : ''}>Webhook（Resend / SendGrid / 自建发信服务）</option>
             </select></div>
           <div class="field"><label for="mlFrom">发件人</label>
-            <input id="mlFrom" style="width:100%" value="${esc(c.mail.from || '')}" placeholder="JM &lt;no-reply@你的域名&gt;"></div>
+            <input id="mlFrom" style="width:100%" value="${esc(c.mail.from || '')}" placeholder="JM &lt;SMTP账号邮箱&gt;">
+            <div class="hint" style="margin-top:4px">QQ/163/企业邮要求发件人地址与 SMTP 账号一致，否则会被拒信；留空则自动使用 SMTP 账号。</div></div>
         </div>
         <h3>SMTP 设置（通道选择 SMTP 时生效）</h3>
         <div class="grid2">

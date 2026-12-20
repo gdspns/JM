@@ -1274,6 +1274,16 @@ function normalizeMailInput(input) {
   }
   if (input.webhookToken) next.webhookToken = String(input.webhookToken).trim().slice(0, 500);
   if (input.clearWebhookToken) delete next.webhookToken;
+  // QQ/163 等邮箱服务商要求信封发件人（MAIL FROM）与登录账号一致，保存前拦截并给出明确提示
+  const mailHost = String(next.smtpHost || '').toLowerCase();
+  const strictHosts = ['qq.com', 'foxmail.com', '163.com', '126.com', 'yeah.net', 'sina.com', 'sina.cn', 'sohu.com', 'aliyun.com', 'gmail.com'];
+  if (next.driver === 'smtp' && next.smtpUser && next.from && strictHosts.some((h) => mailHost === h || mailHost.endsWith('.' + h))) {
+    const fromAddr = String((String(next.from).match(/<([^>]+)>/) || [null, next.from])[1]).trim().toLowerCase();
+    const smtpUser = String(next.smtpUser).trim().toLowerCase();
+    if (fromAddr !== smtpUser) {
+      throw new ApiError(400, 'from_must_match_smtp_user', `发件人邮箱（${fromAddr}）与 SMTP 账号（${smtpUser}）不一致：${mailHost} 要求两者相同，否则会拒信。请把「发件人」改成 JM <${smtpUser}>，或留空自动使用 SMTP 账号`);
+    }
+  }
   return next;
 }
 
