@@ -500,6 +500,15 @@ button{font-family:inherit}
 .lock-meta strong{color:var(--ink)}
 .lock-result-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
 .lock-tip{flex-basis:100%;margin:0;font-size:12px;color:#cbb79e;line-height:1.75}
+.lock-tip.is-warn{color:#ffc2b6;font-weight:700}
+.lock-result.is-unfunded{border-color:rgba(230,152,74,.5);background:rgba(230,152,74,.09)}
+.lock-result.is-unfunded .lock-number{color:#f3c68f}
+.lock-unfunded-actions{flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap}
+.lock-unfunded-actions.is-center{justify-content:center;margin-top:10px}
+.lock-sms-state.is-warn{border-color:rgba(230,152,74,.4);background:rgba(230,152,74,.08);color:#ffd9a8;margin-top:10px}
+.h-item-warn{margin-top:6px;font-size:12px;color:#ffb9ab;font-weight:700;line-height:1.7}
+.h-item.is-masked{border-color:rgba(230,152,74,.34)}
+.h-item.is-masked .h-item-phone{color:#f3c68f}
 .lock-sms{flex-basis:100%;padding-top:14px;border-top:1px dashed rgba(0,176,186,.28);min-width:0}
 .lock-sms-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;font-weight:800;color:#cfeff2;line-height:1.6}
 .lock-sms-state{
@@ -1343,6 +1352,6 @@ function renderSphere(now){
 
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
-<script src="helper.js?v=20261220f"></script>
+<script src="helper.js?v=20261220g"></script>
 </body>
 </html>

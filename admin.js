@@ -257,15 +257,14 @@
     $('#content').innerHTML = `
       <div class="panel"><h2>资费与额度</h2>
         <div class="grid2">
-          ${f('priceLock', '获取号码（分）', '例如 500 = ¥5.00/次；不能为 0，否则用户无法获取号码')}
           ${f('priceSub', '订阅月租（分）', '例如 500 = ¥5.00/月；不能为 0，否则用户无法订阅')}
-          ${f('priceSms', '每条短信（分）', '例如 80 = ¥0.80/条；每条收到的短信按此扣费，0 表示不收')}
-          ${f('quotaDailyLock', '每日获取号码上限', '0 表示不限制')}
-          ${f('quotaMaxNumbers', '同时持有号码上限', '0 表示不限制')}
+          ${f('priceSms', '每条短信（分）', '例如 80 = ¥0.80/条；余额低于该值时号码打码显示且不返回短信')}
+          ${f('quotaDailyLock', '每日获取号码上限', '0 表示不限制；获取号码免费，此项用于防止刷号')}
+          ${f('quotaMaxNumbers', '同时持有号码上限', '0 表示不限制；同项目重新获取会替换旧号码')}
           ${f('arrearsLimit', '欠费阈值（分）', '余额低于该值视为欠费停用')}
         </div>
         <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
-        <p class="hint">所有扣费都在服务端完成；前台无法修改价格。获取号码、订阅的价格必须大于 0，否则对应功能会暂停；修改后即时生效。</p>
+        <p class="hint">获取号码固定免费（号码不好用可重新获取，同项目旧号码自动替换）。短信按条计费；余额低于一条短信费用时，服务端只返回打码号码（如 +1 442****2836），完整号码和短信内容不会下发到前端。所有扣费都在服务端完成；订阅价格必须大于 0。</p>
       </div>`;
   }
 
@@ -483,7 +482,7 @@
         toast('已导出', 'good');
       } else if (action === 'save-settings') {
         const body = {};
-        ['priceLock', 'priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'].forEach((k) => {
+        ['priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'].forEach((k) => {
           body[k] = Math.max(0, Math.round(Number($('#set_' + k).value || 0)));
         });
         await api('/api/admin/settings', { method: 'POST', body });

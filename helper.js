@@ -87,7 +87,7 @@
       menuWallet: '钱包 / 账单',
       menuKyc: '实名认证',
 
-      getDesc: '选择项目与国家/地区后获取号码；首次接码成功后建议到「我的号码」中订阅，以免号码到期被回收。',
+      getDesc: '选择项目与国家/地区后免费获取号码；接收短信按条计费（余额不足时号码会打码并提示充值，号码不好用可免费重新获取）。',
       labelApp: '项目 / 应用',
       phApp: '选择或输入项目标识（如 jd）',
       appHint: '项目标识来自「项目列表」接口；列表加载失败时可直接手动填写，例如 jd、amazon。',
@@ -96,12 +96,12 @@
       countryGB: '英国 (+44)',
       labelReuse: '复用旧号码（可选）',
       phReuse: '留空 = 获取新号码；填写旧号码 = 继续使用该号码',
-      reuseHint: '同一号码再次接码时填写，避免重复计费；留空则锁定一个新号码。',
+      reuseHint: '同一号码再次接码时填写完整号码；留空则获取新号码（同项目旧号码会被替换）。',
       btnLock: '获取号码',
       btnLocking: '获取中…',
       lockPrice: '本次费用',
       lockAppLabel: '项目',
-      lockTip: '号码已锁定；收到的短信验证码会直接显示在下方（每 5 秒自动刷新，需在 PingMe 后台配置短信回调地址）。',
+      lockTip: '号码已锁定；收到的短信验证码会直接显示在下方（每 5 秒自动刷新，每条短信按资费扣费）。',
       btnGoNumbers: '查看我的号码',
       btnSubKeep: '订阅保留（自动续费）',
       lockSubscribed: '已订阅（按月自动续费）',
@@ -112,10 +112,17 @@
       lockSmsError: '短信加载失败：{msg}',
       btnNewNumber: '换个新号试试',
       btnCopyText: '复制短信全文',
-      confirmNewNumber: '将重新获取一个新号码并再次扣除本次费用 {price}，确定继续吗？',
+      confirmNewNumber: '将重新获取一个新号码并扣除本次费用 {price}，确定继续吗？',
       confirmNewNumberNoPrice: '将重新获取一个新号码并再次计费，确定继续吗？',
+      confirmNewNumberFree: '将免费重新获取一个新号码（同项目旧号码会被替换；短信按条计费），确定继续吗？',
       newNumberDone: '已获取新号码，请重新发送验证码',
       smsRefresh: '刷新短信',
+      lockMaskedTip: '余额不足，无法接收短信：每条短信 {fee}，当前余额 {balance}。充值后点击「刷新状态」，即可查看完整号码并接收短信。',
+      btnRecharge: '去充值',
+      btnRefreshStatus: '刷新状态',
+      numberMaskedHint: '余额不足，无法接收短信；充值后刷新即可显示完整号码。',
+      lockUnlocked: '充值已到账，完整号码已显示',
+      smsLimitedTip: '余额不足，还有短信未能显示；请充值后刷新查看。',
 
       numbersDesc: '仅展示你名下未过期的号码（用户之间相互隔离，其他用户的号码不会出现在这里）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
       btnRefresh: '刷新',
@@ -179,7 +186,7 @@
       ncBody: '在项目根目录的 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 并重启服务后即可使用（无需改代码）。',
       callbackCopied: '回调地址已复制',
 
-      walletDesc: '余额用于获取号码、订阅与短信接收。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
+      walletDesc: '余额用于接收短信与订阅号码，获取号码免费。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
       walletBalance: '账户余额',
       walletArrears: '欠费停用中，请先充值恢复',
       walletPrices: '当前资费',
@@ -312,7 +319,7 @@
       menuWallet: 'Wallet / Billing',
       menuKyc: 'Identity Verification',
 
-      getDesc: 'Pick a project and country to get a number. After the first successful verification, subscribe it under "My Numbers" so it is not recycled.',
+      getDesc: 'Pick a project and country to get a number for free; SMS is billed per message (if your balance is below the SMS fee the number is masked with a recharge prompt, and you can get another number for free).',
       labelApp: 'Project / App',
       phApp: 'Choose or type an app key (e.g. jd)',
       appHint: 'App keys come from the Projects list API. If the list fails to load, type the key manually (e.g. jd, amazon).',
@@ -321,12 +328,12 @@
       countryGB: 'United Kingdom (+44)',
       labelReuse: 'Reuse an existing number (optional)',
       phReuse: 'Empty = get a new number; fill in = keep using that number',
-      reuseHint: 'Enter the same number when receiving another code to avoid a new charge; leave empty to lock a new number.',
+      reuseHint: 'Enter the full number when receiving another code on the same number; leave empty to get a new number (the old one for this project is replaced).',
       btnLock: 'Get Number',
       btnLocking: 'Getting…',
       lockPrice: 'Charge',
       lockAppLabel: 'Project',
-      lockTip: 'Number locked. Incoming SMS codes appear right below (auto-refresh every 5s; requires the callback URL configured in PingMe).',
+      lockTip: 'Number locked. Incoming SMS codes appear right below (auto-refresh every 5s; each SMS is billed at the current rate).',
       btnGoNumbers: 'View My Numbers',
       btnSubKeep: 'Keep it (subscribe, auto-renew)',
       lockSubscribed: 'Subscribed (monthly auto-renew)',
@@ -339,8 +346,15 @@
       btnCopyText: 'Copy full text',
       confirmNewNumber: 'A new number will be locked and {price} will be charged again. Continue?',
       confirmNewNumberNoPrice: 'A new number will be locked and charged again. Continue?',
+      confirmNewNumberFree: 'Get another new number for free (the old number for this project will be replaced; SMS is billed per message). Continue?',
       newNumberDone: 'New number locked. Please request the code again.',
       smsRefresh: 'Refresh SMS',
+      lockMaskedTip: 'Insufficient balance to receive SMS: {fee} per SMS, current balance {balance}. Recharge and tap "Refresh status" to reveal the full number and receive messages.',
+      btnRecharge: 'Recharge',
+      btnRefreshStatus: 'Refresh status',
+      numberMaskedHint: 'Insufficient balance for SMS. Recharge and refresh to reveal the full number.',
+      lockUnlocked: 'Recharge received — full number revealed',
+      smsLimitedTip: 'Insufficient balance: some messages are hidden. Recharge and refresh to view them.',
 
       numbersDesc: 'Only unexpired numbers owned by you are shown (users are isolated from each other). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
       btnRefresh: 'Refresh',
@@ -404,7 +418,7 @@
       ncBody: 'Fill in PINGME_APP_KEY and PINGME_USER_ID in the .env file at the project root and restart the server to enable it (no code changes needed).',
       callbackCopied: 'Callback URL copied',
 
-      walletDesc: 'Balance pays for numbers, subscriptions and SMS. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
+      walletDesc: 'Balance pays for SMS and subscriptions; getting a number is free. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
       walletBalance: 'Balance',
       walletArrears: 'Suspended due to arrears. Please recharge.',
       walletPrices: 'Current pricing',
@@ -489,6 +503,8 @@
     email_unverified: 'Please verify your email first',
     agreement_required: 'Please accept the Terms and Privacy Policy first',
     insufficient_balance: 'Insufficient balance, please recharge first',
+    insufficient_balance_for_sms: 'Insufficient balance to receive SMS. Please recharge first.',
+    number_expired: 'This number has expired. Please get a new one.',
     arrears: 'Account is suspended due to arrears, please recharge',
     quota_exceeded: 'Usage quota exceeded',
     kyc_required: 'Please complete identity verification first',
@@ -547,6 +563,12 @@
   // 号码展示：把国家码（+1 / +44）单独拆成前缀标签，不与号码连在一起；底层数据与复制值仍为纯数字
   function splitPhone(raw) {
     const s = String(raw === null || raw === undefined ? '' : raw).trim();
+    if (s.indexOf('*') !== -1) {
+      // 打码号码（如 "+1 442****2836"）：保留星号，只拆国家码标签
+      const m = s.match(/^\+(\d{1,3})\s*(.+)$/);
+      if (m) return { cc: '+' + m[1], local: m[2].replace(/\s+/g, '') };
+      return { cc: '', local: s.replace(/\s+/g, '') };
+    }
     const digits = s.replace(/\D/g, '');
     if (!digits) return { cc: '', local: s };
     if (digits.length === 11 && digits.charAt(0) === '1') return { cc: '+1', local: digits.slice(1) };
@@ -554,6 +576,7 @@
     return { cc: '', local: digits };
   }
   function groupLocal(cc, local) {
+    if (local.indexOf('*') !== -1) return local;
     if (cc === '+1' && local.length === 10) return local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6);
     if (cc === '+44' && local.length === 10) return local.slice(0, 4) + ' ' + local.slice(4);
     return local;
@@ -996,12 +1019,15 @@
     messages: null,
     messagesLoading: false,
     messagesError: null,
+    messagesLimited: false,
     lockBusy: false,
     lockError: null,
     lockResult: null,
     lockMessages: null,
     lockMessagesLoading: false,
     lockMessagesError: '',
+    lockMessagesLimited: false,
+    lockStatusLoading: false,
     lastApp: '',
     lastCountry: 'US',
     lastReuse: '',
@@ -1690,13 +1716,21 @@
       const after = fresh.map((m) => m.id).join(',');
       state.messages = fresh;
       state.messagesError = null;
+      state.messagesLimited = !!d.limited;
+      if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
       state.messagesLoading = false;
-      if (!silent || (before !== after && state.tab === 'inbox')) renderPanel();
+      if (!silent || (before !== after && state.tab === 'inbox') || !!d.limited) renderPanel();
     } catch (err) {
       state.messagesLoading = false;
       if (err.status === 401) { onSessionExpired(); return; }
       if (!silent) {
         state.messages = null;
+        state.messagesLimited = err.status === 402;
+        state.messagesError = err.message;
+        renderPanel();
+      } else if (err.status === 402 && state.tab === 'inbox') {
+        state.messages = [];
+        state.messagesLimited = true;
         state.messagesError = err.message;
         renderPanel();
       }
@@ -1706,20 +1740,68 @@
   // 获取号码结果下方：拉取该号码收到的短信（与「验证码记录」数据一致，仅当前号码）
   // 获取号码后后台同步一次订阅状态（复用旧号码时避免把已订阅显示成未订阅）
   async function syncLockNumberState(target) {
-    if (!target) return;
     try {
       const d = await api('/api/pingme/numbers');
       const list = Array.isArray(d.numbers) ? d.numbers : [];
       state.numbers = list;
-      if (!state.lockResult || normDigits(state.lockResult.number) !== normDigits(target)) return;
-      const nd = normDigits(target);
-      const hit = list.find((n) => normDigits(n.phone) === nd || (nd.length >= 6 && normDigits(n.phone).endsWith(nd.slice(-6))));
-      const nowSubscribed = !!(hit && Number(hit.subStatus) === 1);
-      if (state.lockResult.subscribed !== nowSubscribed) {
-        state.lockResult.subscribed = nowSubscribed;
+      const r = state.lockResult;
+      if (!r) return;
+      let hit = r.id ? list.find((n) => n.id === r.id) : null;
+      if (!hit && target && !r.masked) {
+        const nd = normDigits(target);
+        hit = list.find((n) => !n.masked && (normDigits(n.phone) === nd || (nd.length >= 6 && normDigits(n.phone).endsWith(nd.slice(-6)))));
+      }
+      if (!hit || hit.masked) return;
+      const nowSubscribed = Number(hit.subStatus) === 1;
+      if (r.subscribed !== nowSubscribed) {
+        r.subscribed = nowSubscribed;
         if (state.tab === 'get') renderPanel();
       }
     } catch (err) { /* 忽略：不影响获取号码与短信显示 */ }
+  }
+
+  // 余额不足时轮询号码状态：充值到账后服务端会返回完整号码，再加载短信
+  async function loadLockStatus(silent) {
+    const r = state.lockResult;
+    if (!r || !r.id) return;
+    if (state.lockStatusLoading) return;
+    state.lockStatusLoading = true;
+    try {
+      const d = await api('/api/pingme/lock-status?id=' + encodeURIComponent(r.id));
+      state.lockStatusLoading = false;
+      const cur = state.lockResult;
+      if (!cur || cur.id !== r.id) return;
+      const wasMasked = !!cur.masked || !cur.number;
+      const next = Object.assign({}, cur, {
+        number: d.masked ? '' : (d.number || cur.number || ''),
+        maskedNumber: d.maskedNumber || cur.maskedNumber || '',
+        masked: !!d.masked,
+        canReceive: d.canReceive !== false,
+        smsFeeFen: d.smsFeeFen, smsFeeText: d.smsFeeText, balanceFen: d.balanceFen
+      });
+      state.lockResult = next;
+      if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
+      const nowFunded = !next.masked && !!next.number;
+      if (wasMasked && nowFunded) {
+        toast(t('lockUnlocked'));
+        renderHeader();
+        renderPanel();
+        loadLockMessages(false);
+        syncLockNumberState(next.number);
+      } else if (!silent) {
+        renderHeader();
+        renderPanel();
+      }
+    } catch (err) {
+      state.lockStatusLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      if (err.status === 404) {
+        state.lockResult = null;
+        state.lockMessages = null;
+        state.lockMessagesError = '';
+        if (!silent) { toast(err.message, true); renderPanel(); }
+      }
+    }
   }
 
   async function loadLockMessages(silent) {
@@ -1742,15 +1824,22 @@
       const after = fresh.map((m) => m.id).join(',');
       state.lockMessages = fresh;
       state.lockMessagesError = '';
+      state.lockMessagesLimited = !!d.limited;
+      if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
       state.lockMessagesLoading = false;
-      if (!silent || before !== after) {
+      if (!silent || before !== after || !!d.limited) {
         if (state.tab === 'get' && state.lockResult && state.lockResult.number === target) renderPanel();
       }
     } catch (err) {
       state.lockMessagesLoading = false;
       if (err.status === 401) { onSessionExpired(); return; }
       state.lockMessagesError = err.message;
+      if (err.status === 402) {
+        state.lockMessages = [];
+        if (typeof err.balanceFen === 'number') state.user.balanceFen = err.balanceFen;
+      }
       if (!silent && state.tab === 'get') renderPanel();
+      else if (err.status === 402 && state.tab === 'get' && state.lockResult && state.lockResult.number === target) renderPanel();
     }
   }
 
@@ -1825,6 +1914,7 @@
       if (!state.user || !isConfigured() || document.hidden) return;
       if (state.tab === 'inbox') loadMessages(true);
       else if (state.tab === 'get' && state.lockResult && state.lockResult.number) loadLockMessages(true);
+      else if (state.tab === 'get' && state.lockResult && state.lockResult.id) loadLockStatus(true);
     }, 5000);
   }
 
@@ -1912,7 +2002,9 @@
     let body;
     if (state.lockMessagesError) {
       body = '<div class="lock-sms-state is-error">' + esc(t('lockSmsError', { msg: state.lockMessagesError })) +
-        '<div><button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-lock-messages">' + esc(t('btnRefresh')) + '</button></div></div>';
+        '<div class="lock-unfunded-actions is-center">' +
+        '<button class="h-btn h-btn-sm" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-lock-messages">' + esc(t('btnRefresh')) + '</button></div></div>';
     } else if (state.lockMessagesLoading && state.lockMessages === null) {
       body = '<div class="lock-sms-state"><span class="h-loading"><span class="h-spinner"></span>' + esc(t('lockSmsLoading')) + '</span></div>';
     } else if (!state.lockMessages || !state.lockMessages.length) {
@@ -1921,7 +2013,11 @@
         '<div class="lock-sms-hint">' + esc(t('lockSmsWaitingHint', { cb: cb })) + '</div>' +
         '</div>';
     } else {
-      body = '<div class="lock-sms-list">' + state.lockMessages.map(viewLockSmsItem).join('') + '</div>';
+      body = '<div class="lock-sms-list">' + state.lockMessages.map(viewLockSmsItem).join('') + '</div>' +
+        (state.lockMessagesLimited
+          ? '<div class="lock-sms-state is-warn">' + esc(t('smsLimitedTip')) +
+            '<div class="lock-unfunded-actions is-center"><button class="h-btn h-btn-sm" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button></div></div>'
+          : '');
     }
     return '<div class="lock-sms">' +
       '<div class="lock-sms-head">' +
@@ -1947,28 +2043,47 @@
     }
     if (state.lockResult) {
       const r = state.lockResult;
+      const masked = !!r.masked || !r.number;
       let meta = '<span>' + esc(t('lockAppLabel')) + sep() + '<strong>' + esc(appLabel(r.app) || r.app) + (appLabel(r.app) && appLabel(r.app) !== r.app ? ' · ' + esc(r.app) : '') + '</strong></span>';
-      if (r.price !== null && r.price !== undefined && r.price !== '') {
-        meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>$' + esc(r.price) + '</strong></span>';
+      if (!masked && Number(r.lockFeeFen) > 0 && r.lockFeeText) {
+        meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>' + esc(r.lockFeeText) + '</strong></span>';
       }
-      const subCtrl = r.subscribed
-        ? '<span class="h-badge is-on">' + esc(t('lockSubscribed')) + '</span>'
-        : '<button class="h-btn h-btn-sm" type="button" data-action="sub" data-app="' + esc(r.app) + '" data-number="' + esc(r.number) + '">' + esc(t('btnSubKeep')) + '</button>';
-      resultHtml +=
-        '<div class="lock-result">' +
-          '<div class="lock-result-main">' +
-            '<div class="lock-number">' + phoneHtml(r.number) +
-              '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(r.number) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+      if (masked) {
+        const feeText = r.smsFeeText || (state.status && state.status.prices && state.status.prices.smsText) || '';
+        const balText = '¥' + (Number(r.balanceFen || 0) / 100).toFixed(2);
+        resultHtml +=
+          '<div class="lock-result is-unfunded">' +
+            '<div class="lock-result-main">' +
+              '<div class="lock-number is-masked">' + phoneHtml(r.maskedNumber || '') + '</div>' +
+              '<div class="lock-meta">' + meta + '</div>' +
             '</div>' +
-            '<div class="lock-meta">' + meta + '</div>' +
-          '</div>' +
-          '<div class="lock-result-actions">' +
-            subCtrl +
-            '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
-          '</div>' +
-          '<p class="lock-tip">' + esc(t('lockTip')) + '</p>' +
-          viewLockSms() +
-        '</div>';
+            '<div class="lock-result-actions">' +
+              '<button class="h-btn h-btn-sm" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button>' +
+              '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-lock-status">' + esc(t('btnRefreshStatus')) + '</button>' +
+              '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
+            '</div>' +
+            '<p class="lock-tip is-warn">' + esc(t('lockMaskedTip', { fee: feeText, balance: balText })) + '</p>' +
+          '</div>';
+      } else {
+        const subCtrl = r.subscribed
+          ? '<span class="h-badge is-on">' + esc(t('lockSubscribed')) + '</span>'
+          : '<button class="h-btn h-btn-sm" type="button" data-action="sub" data-app="' + esc(r.app) + '" data-number="' + esc(r.number) + '">' + esc(t('btnSubKeep')) + '</button>';
+        resultHtml +=
+          '<div class="lock-result">' +
+            '<div class="lock-result-main">' +
+              '<div class="lock-number">' + phoneHtml(r.number) +
+                '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(r.number) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+              '</div>' +
+              '<div class="lock-meta">' + meta + '</div>' +
+            '</div>' +
+            '<div class="lock-result-actions">' +
+              subCtrl +
+              '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
+            '</div>' +
+            '<p class="lock-tip">' + esc(t('lockTip')) + '</p>' +
+            viewLockSms() +
+          '</div>';
+      }
     }
 
     return '' +
@@ -2013,31 +2128,37 @@
   }
 
   function viewNumberItem(n) {
+    const masked = !!n.masked;
     const phone = String(n.phone || '');
     const app = String(n.app || '');
     const name = String(n.name || app || '');
     const label = appZh(app, name || app);
-    const subscribed = Number(n.subStatus) === 1;
+    const subscribed = !masked && Number(n.subStatus) === 1;
     const key = numberKey(n);
 
     const meta = [];
     meta.push('<span class="h-badge is-app">' + esc(label) + (app && label !== app ? ' · ' + esc(app) : '') + '</span>');
-    meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
-    if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
-    const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
-    if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
-    if (n.codeRate) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(n.codeRate) + '</span>');
+    if (!masked) {
+      meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
+      if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
+      const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
+      if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
+      if (n.codeRate) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(n.codeRate) + '</span>');
+    }
 
     return '' +
-      '<div class="h-item" role="button" tabindex="0" data-action="open-number" data-key="' + esc(key) + '">' +
+      '<div class="h-item' + (masked ? ' is-masked' : '') + '" role="button" tabindex="0" data-action="open-number" data-key="' + esc(key) + '">' +
         '<div class="h-item-main">' +
           '<div class="h-item-phone">' + phoneHtml(phone) +
-            '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+            (masked ? '' : '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>') +
           '</div>' +
+          (masked ? '<div class="h-item-warn">' + esc(t('numberMaskedHint')) + '</div>' : '') +
           '<div class="h-item-meta">' + meta.join('') + '</div>' +
         '</div>' +
         '<div class="h-item-actions">' +
-          '<button class="h-btn h-btn-sm" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
+          (masked
+            ? '<button class="h-btn h-btn-sm" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button>'
+            : '<button class="h-btn h-btn-sm" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>') +
         '</div>' +
       '</div>';
   }
@@ -2055,11 +2176,12 @@
       if (overlay.classList.contains('open') || !overlay.hidden) closeDrawer(true);
       return;
     }
+    const masked = !!n.masked;
     const phone = String(n.phone || '');
     const app = String(n.app || '');
     const name = String(n.name || app || '');
     const label = appZh(app, name || app);
-    const subscribed = Number(n.subStatus) === 1;
+    const subscribed = !masked && Number(n.subStatus) === 1;
     const busy = state.busyAction === numberKey(n);
     const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
     const expireText = n.expireDate || n.expiredDate || n.expireAt || '';
@@ -2072,7 +2194,7 @@
           '<div class="drawer-avatar" aria-hidden="true">' + esc((name || 'J').charAt(0).toUpperCase()) + '</div>' +
           '<div class="drawer-head-main">' +
             '<div class="drawer-phone">' + phoneHtml(phone) +
-              '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
+              (masked ? '' : '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>') +
             '</div>' +
             '<div class="drawer-sub">' + esc(appText) + '</div>' +
           '</div>' +
@@ -2080,20 +2202,25 @@
         '</div>' +
         '<div class="drawer-body">' +
           '<div class="drawer-field"><label>' + esc(t('dwApp')) + '</label><div class="val">' + esc(appText) + '</div></div>' +
-          '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(n.nextPaymentDate || t('dwNoValue')) + '</div></div>' +
-          '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
-          '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>' +
+          (masked ? '' :
+            '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(n.nextPaymentDate || t('dwNoValue')) + '</div></div>' +
+            '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
+            '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>') +
           '<div class="drawer-field"><label for="drawerNote">' + esc(t('dwNote')) + '</label>' +
             '<input id="drawerNote" data-phone="' + esc(phone) + '" type="text" maxlength="120" autocomplete="off" placeholder="' + esc(t('dwNotePh')) + '" value="' + esc(note) + '">' +
           '</div>' +
-          '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : t('dwNotSub')) + '</p>' +
-          '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>' +
+          (masked
+            ? '<p class="drawer-hint is-warn">' + esc(t('numberMaskedHint')) + '</p>'
+            : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : t('dwNotSub')) + '</p>' +
+              '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>') +
         '</div>' +
         '<div class="drawer-foot">' +
-          '<button class="h-btn" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
-          (subscribed
-            ? '<button class="drawer-btn-danger" type="button" data-action="unsub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwUnsub')) + '</button>'
-            : '<button class="h-btn-ghost" type="button" data-action="sub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwSub')) + '</button>') +
+          (masked
+            ? '<button class="h-btn" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button>'
+            : '<button class="h-btn" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
+              (subscribed
+                ? '<button class="drawer-btn-danger" type="button" data-action="unsub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwUnsub')) + '</button>'
+                : '<button class="h-btn-ghost" type="button" data-action="sub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwSub')) + '</button>')) +
         '</div>' +
       '</aside>';
   }
@@ -2156,10 +2283,13 @@
         '<button type="button" data-action="clear-inbox-filter">' + esc(t('clearFilter')) + '</button></div>'
       : '';
     let body;
-    if (state.messagesError) body = errorBlock(state.messagesError, 'refresh-inbox');
+    const rechargeHint = state.messagesLimited
+      ? '<div class="lock-unfunded-actions is-center"><button class="h-btn h-btn-sm" type="button" data-action="goto-wallet">' + esc(t('btnRecharge')) + '</button></div>'
+      : '';
+    if (state.messagesError) body = errorBlock(state.messagesError, 'refresh-inbox') + rechargeHint;
     else if (state.messagesLoading && state.messages === null) body = loadingBlock();
     else if (!state.messages || !state.messages.length) body = emptyBlock('inboxEmptyTitle', 'inboxEmptyBody', 'refresh-inbox');
-    else body = '<div class="h-list">' + state.messages.map(viewMessageItem).join('') + '</div>';
+    else body = '<div class="h-list">' + state.messages.map(viewMessageItem).join('') + '</div>' + rechargeHint;
     return toolbar + filterChip + body;
   }
 
@@ -2366,6 +2496,7 @@
     syncTabUI();
     renderPanel();
     loadTabData(tab, true);
+    if (tab === 'get' && state.lockResult && state.lockResult.id) loadLockStatus(true);
   }
 
   // 登录后把「验证码助手」区块提到页面最顶部（右上角语言/用户栏保持在它上方）；退出后还原回首屏下方原位置
@@ -2496,13 +2627,14 @@
     state.lockMessages = null;
     state.lockMessagesLoading = false;
     state.lockMessagesError = '';
+    state.lockMessagesLimited = false;
     renderPanel();
     try {
       const d = await api('/api/pingme/lock', {
         method: 'POST',
         body: { app: app, countryCode: state.lastCountry || 'US', number: state.lastReuse || '' }
       });
-      state.lockResult = { number: d.number || '', price: d.price, app: app, subscribed: false };
+      applyLockResult(d, app);
       state.numbers = null; // 下次进入「我的号码」重新拉取
     } catch (err) {
       state.lockBusy = false;
@@ -2512,6 +2644,7 @@
       return;
     }
     state.lockBusy = false;
+    renderHeader();
     renderPanel();
     if (state.lockResult && state.lockResult.number) {
       loadLockMessages(false);
@@ -2519,13 +2652,33 @@
     }
   }
 
-  // 「换个新号试试」：确认后直接重新锁定一个新号码（会再次计费）
+  function applyLockResult(d, app) {
+    const masked = !!d.masked || !d.number;
+    state.lockResult = {
+      id: d.id || '',
+      number: masked ? '' : (d.number || ''),
+      maskedNumber: d.maskedNumber || '',
+      masked: masked,
+      canReceive: d.canReceive !== false,
+      smsFeeFen: d.smsFeeFen,
+      smsFeeText: d.smsFeeText,
+      balanceFen: d.balanceFen,
+      lockFeeFen: d.lockFeeFen,
+      lockFeeText: d.lockFeeText,
+      app: app,
+      subscribed: false
+    };
+    if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
+    state.lockMessagesLimited = false;
+  }
+
+  // 「换个新号试试」：确认后免费重新获取一个新号码（同项目旧号码会被替换）
   async function reLockNew() {
     if (state.lockBusy) return;
     const r = state.lockResult;
     if (!r) return;
-    const price = r.price !== null && r.price !== undefined && r.price !== '' ? '$' + r.price : '';
-    const msg = price ? t('confirmNewNumber', { price: price }) : t('confirmNewNumberNoPrice');
+    const price = Number(r.lockFeeFen) > 0 && r.lockFeeText ? r.lockFeeText : '';
+    const msg = price ? t('confirmNewNumber', { price: price }) : t('confirmNewNumberFree');
     if (!window.confirm(msg)) return;
     const app = (r.app || state.lastApp || '').trim();
     if (!app) return;
@@ -2536,13 +2689,14 @@
     state.lockMessages = null;
     state.lockMessagesLoading = false;
     state.lockMessagesError = '';
+    state.lockMessagesLimited = false;
     renderPanel();
     try {
       const d = await api('/api/pingme/lock', {
         method: 'POST',
         body: { app: app, countryCode: state.lastCountry || 'US', number: '' }
       });
-      state.lockResult = { number: d.number || '', price: d.price, app: app, subscribed: false };
+      applyLockResult(d, app);
       state.numbers = null;
     } catch (err) {
       state.lockBusy = false;
@@ -2552,6 +2706,7 @@
       return;
     }
     state.lockBusy = false;
+    renderHeader();
     renderPanel();
     toast(t('newNumberDone'));
     if (state.lockResult && state.lockResult.number) {
@@ -2784,6 +2939,8 @@
           return;
         }
         if (action === 'goto-numbers') { switchTab('numbers'); return; }
+        if (action === 'goto-wallet') { closeDrawer(true); switchTab('wallet'); return; }
+        if (action === 'refresh-lock-status') { loadLockStatus(false); return; }
         if (action === 'refresh-lock-messages') { loadLockMessages(false); return; }
         if (action === 'new-lock-number') { reLockNew(); return; }
         if (action === 'open-number') { openDrawer(btn.dataset.key || ''); return; }

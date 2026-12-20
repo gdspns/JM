@@ -105,7 +105,7 @@ create table if not exists public.jm_settings (
   updated_at timestamptz not null default now()
 );
 insert into public.jm_settings (id, data)
-values (1, '{"priceLock":500,"priceSub":500,"priceSms":80,"quotaDailyLock":5,"quotaMaxNumbers":3,"arrearsLimit":0}'::jsonb)
+values (1, '{"priceLock":0,"priceSub":500,"priceSms":80,"quotaDailyLock":20,"quotaMaxNumbers":10,"arrearsLimit":0,"pricingVersion":2}'::jsonb)
 on conflict (id) do nothing;
 
 -- ---------- 历史单行状态表（仅用于迁移旧数据） ----------
