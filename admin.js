@@ -287,17 +287,39 @@ SMTP_PASS=邮箱授权码（不是登录密码）</span>
         <p class="hint">QQ 邮箱用 smtp.qq.com:587（STARTTLS）；163 用 smtp.163.com:465 且 SMTP_SECURE=1；企业邮箱按服务商提供的地址填写。Webhook 方式设置 MAIL_DRIVER=webhook、MAIL_WEBHOOK_URL 与可选 MAIL_WEBHOOK_TOKEN。</p>
       </div>
       <div class="panel"><h2>支付宝官方支付 ${ready(c.pay.configured)}</h2>
-        <p class="hint">签名算法：RSA2（SHA256withRSA）　网关：${esc(c.pay.gateway || '未配置')}<br>
-        应用 ID：${esc(c.pay.appId || '未配置')}　异步通知：${esc(c.pay.notifyUrl || '未配置')}<br>
-        同步返回：${esc(c.pay.returnUrl || '未配置')}</p>
-        <span class="code">ALIPAY_APP_ID=你的应用ID
-ALIPAY_PRIVATE_KEY=应用私钥（PEM 或裸 base64）
-ALIPAY_PUBLIC_KEY=支付宝公钥（不是应用公钥）
-ALIPAY_SANDBOX=0
-PUBLIC_BASE_URL=https://你的域名
-ALIPAY_NOTIFY_URL=https://你的域名/api/alipay/notify
-ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
-        <p class="hint">开通流程：在支付宝开放平台创建应用 → 生成 RSA2 密钥对 → 上传应用公钥并获取支付宝公钥 → 签约「电脑网站支付/当面付」→ 配置回调地址 → 填入 .env 重启。用户充值走官方收银台，服务端验证异步通知签名并二次查单后才入账。</p>
+        <p class="hint">签名算法：RSA2（SHA256withRSA）　当前状态：${c.pay.configured ? '可正常收款' : '等待填写完整商户参数'}　配置来源：${c.pay.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
+        网关：${esc(c.pay.gateway || '未配置')}　应用 APPID：${esc(c.pay.appId || '未配置')}<br>
+        异步通知：${esc(c.pay.notifyUrl || '未配置')}　同步返回：${esc(c.pay.returnUrl || '未配置')}</p>
+        <h3>商户参数（保存后写入数据库，实时生效，无需重启）</h3>
+        <div class="grid2">
+          <div class="field"><label for="apAppId">应用 APPID（商户应用 ID）</label>
+            <input id="apAppId" style="width:100%" placeholder="支付宝开放平台创建应用后获得的 16 位 APPID" value="${esc(c.pay.appIdFull || '')}"></div>
+          <div class="field"><label for="apMode">运行模式</label>
+            <select id="apMode" style="width:100%">
+              <option value="0" ${c.pay.sandbox ? '' : 'selected'}>正式环境（openapi.alipay.com）</option>
+              <option value="1" ${c.pay.sandbox ? 'selected' : ''}>沙箱环境（openapi-sandbox）</option>
+            </select></div>
+        </div>
+        <div class="field"><label for="apPrivate">应用私钥（RSA2，PEM 或裸 base64 均可）${c.pay.privateKeyFromDb ? ' · ' + tag('已存数据库', 'ok') : (c.pay.hasPrivateKey ? ' · ' + tag('来自 .env', 'ok') : '')}</label>
+          <textarea id="apPrivate" rows="4" style="width:100%" placeholder="${c.pay.hasPrivateKey ? '已保存，留空表示不修改；如需更换请粘贴新的应用私钥' : '粘贴应用私钥，例如 MIIEvQIBADANBgkqh... 或 -----BEGIN PRIVATE KEY-----'}"></textarea>
+          <div class="hint">在支付宝开放平台「应用 → 开发设置 → 接口加签方式」生成 RSA2 密钥对，这里填<b>应用私钥</b>（不是应用公钥）。仅保存在服务端数据库，不会回传到浏览器。</div></div>
+        <div class="field"><label for="apPublic">支付宝公钥${c.pay.publicKeyFromDb ? ' · ' + tag('已存数据库', 'ok') : (c.pay.hasPublicKey ? ' · ' + tag('来自 .env', 'ok') : '')}</label>
+          <textarea id="apPublic" rows="4" style="width:100%" placeholder="${c.pay.hasPublicKey ? '已保存，留空表示不修改；如需更换请粘贴新的支付宝公钥' : '粘贴支付宝公钥，例如 MIIBIjANBgkqhkiG9w0... 或 -----BEGIN PUBLIC KEY-----'}"></textarea>
+          <div class="hint">填<b>支付宝公钥</b>（上传应用公钥后由支付宝页面给出），不是应用公钥。用于验证支付宝异步通知签名。</div></div>
+        <div class="grid2">
+          <div class="field"><label for="apNotify">异步通知地址（可选）</label>
+            <input id="apNotify" style="width:100%" placeholder="留空自动使用：${esc(c.pay.suggestedBase ? c.pay.suggestedBase + '/api/alipay/notify' : 'https://你的域名/api/alipay/notify')}" value="${esc(c.pay.savedNotifyUrl || '')}"></div>
+          <div class="field"><label for="apReturn">同步返回地址（可选）</label>
+            <input id="apReturn" style="width:100%" placeholder="留空自动使用：${esc(c.pay.suggestedBase ? c.pay.suggestedBase + '/api/alipay/return' : 'https://你的域名/api/alipay/return')}" value="${esc(c.pay.savedReturnUrl || '')}"></div>
+        </div>
+        <div class="field"><label for="apGateway">自定义网关（一般留空）</label>
+          <input id="apGateway" style="width:100%" placeholder="仅私有化/代理网关时填写，如 https://openapi.alipay.com/gateway.do" value="${esc(c.pay.savedGateway || '')}"></div>
+        <div class="toolbar">
+          <button class="btn primary" data-action="save-alipay">保存支付宝配置</button>
+          ${c.pay.privateKeyFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="apClearPrivate"> 清除已保存的私钥</label>' : ''}
+          ${c.pay.publicKeyFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="apClearPublic"> 清除已保存的公钥</label>' : ''}
+        </div>
+        <p class="hint">开通流程：支付宝开放平台创建网页/手机应用 → 生成 RSA2 密钥对 → 上传应用公钥并获取支付宝公钥 → 签约「电脑网站支付」/「当面付」→ 把 APPID、应用私钥、支付宝公钥填到上面保存。异步通知地址需公网 HTTPS 可访问（本地测试可先不改，正式上线后请填 https 域名，或在 .env 配置 PUBLIC_BASE_URL）。用户充值走官方收银台，服务端验证异步通知签名并二次查单后才入账。</p>
       </div>`;
   }
 
@@ -434,6 +456,21 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
         });
         await api('/api/admin/settings', { method: 'POST', body });
         toast('设置已保存', 'good'); render();
+      } else if (action === 'save-alipay') {
+        const alipay = {
+          appId: $('#apAppId').value.trim(),
+          sandbox: $('#apMode').value === '1',
+          privateKey: $('#apPrivate').value.trim(),
+          publicKey: $('#apPublic').value.trim(),
+          notifyUrl: $('#apNotify').value.trim(),
+          returnUrl: $('#apReturn').value.trim(),
+          gateway: $('#apGateway').value.trim(),
+          clearPrivateKey: Boolean($('#apClearPrivate') && $('#apClearPrivate').checked),
+          clearPublicKey: Boolean($('#apClearPublic') && $('#apClearPublic').checked)
+        };
+        const d = await api('/api/admin/settings', { method: 'POST', body: { alipay } });
+        toast(d.alipay && d.alipay.configured ? '支付宝配置已保存到数据库，支付已生效' : '已保存到数据库，但商户参数仍不完整，支付暂不可用', d.alipay && d.alipay.configured ? 'good' : 'bad');
+        render();
       } else if (action === 'mail-test') {
         const to = $('#testMailTo').value.trim();
         if (!to) throw new Error('请输入收件邮箱');

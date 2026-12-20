@@ -193,10 +193,33 @@ let db = store.load();
 function mutate(fn) {
   const out = store.mutate(fn);
   db = out.state;
+  syncAlipayFromDb();
   return out.result;
 }
 function saveDb() { store.save(db); }
-function reloadDb() { db = store.load(); }
+function reloadDb() { db = store.load(); syncAlipayFromDb(); }
+
+/**
+ * 把数据库里保存的支付宝商户配置注入网关模块。
+ * 数据库优先，未填写的字段自动回退到 .env 环境变量。
+ * 回调地址未显式填写时，用 PUBLIC_BASE_URL 自动拼出。
+ */
+function syncAlipayFromDb() {
+  const a = (db.settings && db.settings.alipay && typeof db.settings.alipay === 'object') ? db.settings.alipay : {};
+  const patch = {};
+  if (a.appId) patch.appId = String(a.appId).trim();
+  if (a.privateKey) patch.privateKey = String(a.privateKey).trim();
+  if (a.publicKey) patch.publicKey = String(a.publicKey).trim();
+  if (a.gateway) patch.gateway = String(a.gateway).trim();
+  if (typeof a.sandbox === 'boolean') patch.sandbox = a.sandbox;
+  if (a.sellerId) patch.sellerId = String(a.sellerId).trim();
+  if (a.notifyUrl) patch.notifyUrl = String(a.notifyUrl).trim();
+  else if (CONFIG.publicBaseUrl && a.appId) patch.notifyUrl = CONFIG.publicBaseUrl + '/api/alipay/notify';
+  if (a.returnUrl) patch.returnUrl = String(a.returnUrl).trim();
+  else if (CONFIG.publicBaseUrl && a.appId) patch.returnUrl = CONFIG.publicBaseUrl + '/api/alipay/return';
+  alipay.configure(patch);
+}
+syncAlipayFromDb();
 
 function emptyDb() { return store.load(); }
 
@@ -667,7 +690,7 @@ async function handleCreateOrder(req, res) {
   let qrCode = '';
   if (method === 'alipay') {
     if (!alipay.configured()) {
-      throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置：请在 .env 填写 ALIPAY_APP_ID / ALIPAY_PRIVATE_KEY / ALIPAY_PUBLIC_KEY 后重启服务');
+      throw new ApiError(503, 'alipay_not_configured', '支付宝尚未开通：请管理员在后台「邮件与支付」填写商户参数并保存');
     }
     try {
       if (body.channel === 'qr') {
@@ -1121,6 +1144,60 @@ function handleAdminUser(req, res, body, action) {
   audit(user.id, 'admin_' + action, String(body.note || ''), req);
   sendJson(res, 200, { ok: true });
 }
+function normalizeAlipayInput(input) {
+  if (!input || typeof input !== 'object') throw new ApiError(400, 'invalid_alipay', '支付宝配置格式错误');
+  const cur = (db.settings.alipay && typeof db.settings.alipay === 'object') ? db.settings.alipay : {};
+  const next = Object.assign({}, cur);
+
+  const cleanUrl = (value, label) => {
+    const s = String(value || '').trim().slice(0, 500);
+    if (!s) return '';
+    let parsed;
+    try { parsed = new URL(s); } catch { throw new ApiError(400, 'invalid_url', `${label}格式不正确，需以 http:// 或 https:// 开头`); }
+    if (!/^https?:$/.test(parsed.protocol)) throw new ApiError(400, 'invalid_url', `${label}仅支持 http/https 地址`);
+    return s;
+  };
+
+  if (input.appId !== undefined) {
+    const v = String(input.appId || '').trim();
+    if (v && !/^[0-9A-Za-z_-]{6,64}$/.test(v)) throw new ApiError(400, 'invalid_appid', '应用 APPID 格式不正确（应为支付宝开放平台的应用 ID）');
+    if (v) next.appId = v;
+    else delete next.appId;
+  }
+  if (input.sandbox !== undefined) next.sandbox = Boolean(input.sandbox);
+  if (input.gateway !== undefined) {
+    const v = cleanUrl(input.gateway, '自定义网关');
+    if (v) next.gateway = v; else delete next.gateway;
+  }
+  if (input.notifyUrl !== undefined) {
+    const v = cleanUrl(input.notifyUrl, '异步通知地址');
+    if (v) next.notifyUrl = v; else delete next.notifyUrl;
+  }
+  if (input.returnUrl !== undefined) {
+    const v = cleanUrl(input.returnUrl, '同步返回地址');
+    if (v) next.returnUrl = v; else delete next.returnUrl;
+  }
+  if (input.sellerId !== undefined) {
+    const v = String(input.sellerId || '').trim().slice(0, 64);
+    if (v) next.sellerId = v; else delete next.sellerId;
+  }
+  if (input.privateKey) {
+    const v = String(input.privateKey).trim().slice(0, 8192);
+    try { alipay.validateKey(v, 'private'); }
+    catch (err) { throw new ApiError(400, 'invalid_private_key', `应用私钥无法解析：${err.message}`); }
+    next.privateKey = v;
+  }
+  if (input.publicKey) {
+    const v = String(input.publicKey).trim().slice(0, 8192);
+    try { alipay.validateKey(v, 'public'); }
+    catch (err) { throw new ApiError(400, 'invalid_public_key', `支付宝公钥无法解析：${err.message}`); }
+    next.publicKey = v;
+  }
+  if (input.clearPrivateKey) delete next.privateKey;
+  if (input.clearPublicKey) delete next.publicKey;
+  return next;
+}
+
 function handleAdminSettings(req, res, body) {
   requireAdmin(req);
   const allowed = ['priceLock', 'priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'];
@@ -1132,8 +1209,50 @@ function handleAdminSettings(req, res, body) {
       patch[k] = v;
     }
   }
-  mutate((s) => { s.settings = Object.assign(s.settings, patch); });
-  sendJson(res, 200, { ok: true, settings: db.settings });
+  let alipayNext = null;
+  if (body.alipay !== undefined) alipayNext = normalizeAlipayInput(body.alipay);
+  mutate((s) => {
+    s.settings = Object.assign(s.settings, patch);
+    if (alipayNext) {
+      // 未填写回调地址时，按当前后台访问域名自动生成，保证异步通知可用
+      const origin = CONFIG.publicBaseUrl || requestOrigin(req);
+      if (!alipayNext.notifyUrl && origin) alipayNext.notifyUrl = origin + '/api/alipay/notify';
+      if (!alipayNext.returnUrl && origin) alipayNext.returnUrl = origin + '/api/alipay/return';
+      s.settings.alipay = alipayNext;
+    }
+  });
+  if (alipayNext) audit('', 'alipay_config', '更新支付宝商户配置（存数据库 jm_settings）', req);
+  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus() });
+}
+
+/** 前台/接口可见的设置（剔除支付密钥等敏感字段） */
+function publicSettings(settings) {
+  const s = Object.assign({}, settings);
+  delete s.alipay;
+  return s;
+}
+
+function requestOrigin(req) {
+  if (!req) return '';
+  const host = String((CONFIG.trustProxy && req.headers['x-forwarded-host']) || req.headers.host || '').split(',')[0].trim();
+  if (!host) return '';
+  const proto = CONFIG.trustProxy ? String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() : '';
+  return `${proto === 'https' ? 'https' : 'http'}://${host}`;
+}
+
+/** 管理后台专用支付宝状态：包含完整 APPID（非敏感）与保存来源，但绝不返回明文密钥 */
+function adminAlipayStatus() {
+  const st = alipay.configStatus();
+  const c = alipay.getConfig();
+  const saved = (db.settings && db.settings.alipay && typeof db.settings.alipay === 'object') ? db.settings.alipay : {};
+  return Object.assign({}, st, {
+    appIdFull: c.appId,
+    gateway: c.gateway,
+    sandbox: Boolean(c.sandbox),
+    savedInDatabase: Boolean(saved && (saved.appId || saved.privateKey || saved.publicKey)),
+    privateKeyFromDb: Boolean(saved.privateKey),
+    publicKeyFromDb: Boolean(saved.publicKey)
+  });
 }
 /* -------- 管理端：账号 / 邮件 / 支付配置 / 支付宝查单 -------- */
 function mailConfigStatus() {
@@ -1153,14 +1272,19 @@ function handleAdminConfig(req, res) {
   sendJson(res, 200, {
     ok: true,
     mail: mailConfigStatus(),
-    pay: alipay.configStatus(),
+    pay: Object.assign(adminAlipayStatus(), {
+      savedNotifyUrl: (db.settings.alipay && db.settings.alipay.notifyUrl) || '',
+      savedReturnUrl: (db.settings.alipay && db.settings.alipay.returnUrl) || '',
+      savedGateway: (db.settings.alipay && db.settings.alipay.gateway) || '',
+      suggestedBase: CONFIG.publicBaseUrl || requestOrigin(req)
+    }),
     pingme: {
       configured: pingmeConfigured(),
       base: CONFIG.pingme.base,
       hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
     },
     compliance: CONFIG.compliance,
-    settings: db.settings,
+    settings: publicSettings(db.settings),
     store: store.kind
   });
 }
@@ -1809,7 +1933,7 @@ function listenOn(port, attempt) {
     console.log(`  验证码接口 Key: ${pingmeConfigured() ? '已配置（来自环境变量）' : '未配置（请在 .env 填写 PINGME_APP_KEY / PINGME_USER_ID）'}`);
     console.log(`  管理后台:      ${adminAccountsCount() ? '管理员 ' + adminAccountsCount() + ' 个（存储于数据库 jm_admins 表）' : '无管理员账号（请配置 ADMIN_LOGIN_* 作为初始管理员）'}${CONFIG.adminToken ? '，兼容 ADMIN_TOKEN' : ''}`);
     console.log(`  邮件发送:      ${mailer.CONFIG.driver}${mailer.CONFIG.driver === 'console' ? '（验证码打印在控制台）' : ''}`);
-    console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + alipay.configStatus().gateway + '）' : '未配置（请在 .env 填写 ALIPAY_*）'}`);
+    console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + (alipay.configStatus().source === 'database' ? '后台数据库' : '环境变量') + '，' + alipay.getConfig().gateway + '）' : '未配置（可在管理后台「邮件与支付」填写并保存）'}`);
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
     console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
     console.log('');

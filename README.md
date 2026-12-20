@@ -44,6 +44,8 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `ALIPAY_NOTIFY_URL` / `ALIPAY_RETURN_URL` | 公网 HTTPS 异步通知 / 同步返回地址 |
 | `ALIPAY_GATEWAY` / `ALIPAY_TIMEOUT_MS` / `ALIPAY_SELLER_ID` | 网关覆盖、超时、可选收款账号校验 |
 
+> 支付宝商户参数（应用 APPID、应用私钥、支付宝公钥、正式/沙箱模式、回调地址）推荐直接在 `/admin.html` 的「邮件与支付」页面填写并保存：配置写入数据库 `jm_settings` 表，保存后即时生效、无需重启，后台接口只返回掩码与「已保存」标记，绝不下发明文密钥。`.env` 中的 `ALIPAY_*` 仅作为数据库未填写时的兜底。
+
 ## 已实现的营业化能力
 
 ### 账号与合规
