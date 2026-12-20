@@ -187,21 +187,49 @@
       walletLockedToday: '今日已获取',
       walletActiveNumbers: '在用号码',
       walletQuota: '额度上限',
-      walletRecharge: '充值',
-      walletAmount: '充值金额（元）',
-      walletAmountHint: '最少 ¥1.00，支付宝支付完成并确认后自动到账',
+      walletRecharge: '立即充值',
+      walletAmount: '充值金额',
+      walletCustomAmount: '自定义金额',
+      walletAmountHint: '单笔 ¥1.00 – ¥100,000.00，支付成功后自动到账',
+      walletAmountMax: '单笔充值不能超过 ¥100,000.00',
+      invalid_amount: '请输入有效的充值金额',
+      walletRechargeNow: '立即充值 {amount}',
+      walletManualCreated: '人工充值订单已提交，请等待管理员确认到账',
       walletOrderCreated: '订单已创建，请在支付宝完成支付',
       walletMethod: '支付方式',
-      walletMethodAlipay: '支付宝（官方网关）',
-      walletMethodManual: '人工充值（管理员确认）',
+      walletMethodAlipay: '支付宝',
+      walletMethodAlipayNote: '推荐 · 扫码自动到账',
+      walletMethodManual: '人工充值',
+      walletMethodManualNote: '管理员确认到账',
       walletMethodUnavailable: '支付宝尚未配置，可选人工充值',
+      walletMethodRequired: '请选择支付方式',
       walletPayCreated: '已打开支付宝收银台；支付完成后点「查询到账」',
       walletPayChecking: '正在向支付宝查询订单状态…',
       walletPayPaid: '支付宝已确认到账，余额已更新',
       walletPayPending: '支付宝尚未确认到账，请完成支付后再查',
       walletPayCheck: '查询到账',
       walletPayJump: '打开收银台',
+      walletPayQr: '查看二维码',
       walletTradeNo: '交易号',
+      payQrTitle: '支付宝充值',
+      payScanTip: '使用支付宝扫码支付',
+      payOrderNo: '订单号',
+      payCreditTip: '支付成功后自动到账',
+      payRemain: '支付剩余时间',
+      payPhoneBtn: '手机用户点这里直接支付',
+      payWaiting: '等待支付中…',
+      payChecking: '正在查询支付结果…',
+      payPaidBtn: '我已支付，点击刷新',
+      payCancel: '取消并关闭',
+      payExpiredTitle: '二维码已过期',
+      payExpiredDesc: '支付二维码有效期为 15 分钟，请重新下单获取新的二维码。',
+      payRetry: '重新下单',
+      paySuccessTitle: '充值成功',
+      paySuccessBalance: '当前余额 {balance}',
+      paySuccessDone: '完成',
+      payQrMissing: '未获取到支付二维码，请关闭后重试',
+      payPaidToast: '充值成功，余额已到账',
+      payJumpFail: '无法打开支付页面，请检查浏览器是否拦截了弹窗',
       walletOrders: '充值订单',
       walletLedger: '消费流水',
       walletEmptyOrders: '暂无充值订单',
@@ -392,20 +420,48 @@
       walletActiveNumbers: 'Active numbers',
       walletQuota: 'Quota',
       walletRecharge: 'Recharge',
-      walletAmount: 'Amount (CNY)',
-      walletAmountHint: 'Minimum ¥1.00. Alipay payments are credited after official confirmation.',
+      walletAmount: 'Amount',
+      walletCustomAmount: 'Custom amount',
+      walletAmountHint: '¥1.00 – ¥100,000.00 per order; credited automatically after payment',
+      walletAmountMax: 'The maximum single recharge is ¥100,000.00',
+      invalid_amount: 'Please enter a valid recharge amount',
+      walletRechargeNow: 'Recharge {amount} now',
+      walletManualCreated: 'Manual recharge order submitted. Please wait for admin confirmation.',
       walletOrderCreated: 'Order created. Please complete payment in Alipay.',
       walletMethod: 'Payment method',
-      walletMethodAlipay: 'Alipay (official gateway)',
-      walletMethodManual: 'Manual (admin confirmation)',
+      walletMethodAlipay: 'Alipay',
+      walletMethodAlipayNote: 'Recommended · auto-credit',
+      walletMethodManual: 'Manual top-up',
+      walletMethodManualNote: 'Confirmed by admin',
       walletMethodUnavailable: 'Alipay is not configured; manual recharge is available',
+      walletMethodRequired: 'Please choose a payment method',
       walletPayCreated: 'Alipay checkout opened. Click "Check payment" after paying.',
       walletPayChecking: 'Checking order status with Alipay…',
       walletPayPaid: 'Alipay confirmed payment. Balance updated.',
       walletPayPending: 'Alipay has not confirmed payment yet. Please pay first.',
       walletPayCheck: 'Check payment',
       walletPayJump: 'Open checkout',
+      walletPayQr: 'Show QR code',
       walletTradeNo: 'Trade no.',
+      payQrTitle: 'Alipay top-up',
+      payScanTip: 'Scan with Alipay to pay',
+      payOrderNo: 'Order',
+      payCreditTip: 'Balance is credited automatically after payment',
+      payRemain: 'Time remaining',
+      payPhoneBtn: 'On mobile? Tap here to pay directly',
+      payWaiting: 'Waiting for payment…',
+      payChecking: 'Checking payment status…',
+      payPaidBtn: 'Already paid? Tap to refresh',
+      payCancel: 'Cancel and close',
+      payExpiredTitle: 'QR code expired',
+      payExpiredDesc: 'The QR code is valid for 15 minutes. Please place a new order to get a fresh QR code.',
+      payRetry: 'Place a new order',
+      paySuccessTitle: 'Recharge successful',
+      paySuccessBalance: 'Current balance {balance}',
+      paySuccessDone: 'Done',
+      payQrMissing: 'Failed to get the payment QR code. Please close and try again.',
+      payPaidToast: 'Payment successful. Balance updated.',
+      payJumpFail: 'Unable to open the payment page. Please allow pop-ups and try again.',
       walletOrders: 'Recharge orders',
       walletLedger: 'Transactions',
       walletEmptyOrders: 'No recharge orders yet',
@@ -464,6 +520,11 @@
   const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
   const ICON_REFRESH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>';
   const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const ICON_PHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg>';
+  const ICON_WALLET = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><path d="M15 14.5h2"/></svg>';
+  const RC_PRESETS = [10, 50, 100];
+  const PAY_TTL_MS = 15 * 60 * 1000;
 
   /* ------------------------------------------------------------------ *
    * 基础工具
@@ -983,6 +1044,12 @@
     ledger: null,
     orders: null,
     payMethods: null,
+    payMethod: '',
+    rcPreset: 10,
+    rcCustom: '',
+    rcBusy: false,
+    payModal: null,
+    payTickTimer: null,
     payCheckOrderId: '',
     payChecks: 0,
     payPollTimer: null,
@@ -1467,6 +1534,7 @@
     state.busyAction = null;
     state.inboxFilterNumber = '';
     closeDrawer(true);
+    closePayModal();
     stopPolling();
     const sec = $('#helperSection');
     if (sec) sec.hidden = true;
@@ -1489,6 +1557,7 @@
     state.busyAction = null;
     state.inboxFilterNumber = '';
     closeDrawer(true);
+    closePayModal();
     stopPolling();
     const sec = $('#helperSection');
     if (sec) sec.hidden = true;
@@ -1782,6 +1851,11 @@
       state.ledger = Array.isArray(ledger.ledger) ? ledger.ledger : [];
       state.orders = Array.isArray(orders.orders) ? orders.orders : [];
       state.payMethods = Array.isArray(pay.methods) ? pay.methods : [];
+      const availMethods = state.payMethods.filter((m) => m && m.available);
+      if (!availMethods.some((m) => m.id === state.payMethod)) {
+        const preferred = availMethods.find((m) => m.id === 'alipay') || availMethods[0];
+        state.payMethod = preferred ? preferred.id : '';
+      }
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return; }
       state.billingError = err.message;
@@ -2280,6 +2354,28 @@
     return toolbar + body;
   }
 
+  function rcSelectedYuan() {
+    if (state.rcPreset !== null) return Number(state.rcPreset);
+    const v = Number(String(state.rcCustom || '').trim());
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  function rcSubmitLabel() {
+    const y = rcSelectedYuan();
+    const amount = y > 0 ? '¥' + (Math.round(y * 100) / 100).toFixed(2) : '—';
+    return t('walletRechargeNow', { amount: amount });
+  }
+
+  function syncRechargeUI() {
+    $$('.rc-amt').forEach((b) => {
+      b.classList.toggle('is-active', state.rcPreset !== null && Number(b.dataset.amount) === Number(state.rcPreset));
+    });
+    const custom = $('.rc-custom');
+    if (custom) custom.classList.toggle('is-active', state.rcPreset === null);
+    const btn = $('#rechargeSubmit');
+    if (btn) btn.textContent = rcSubmitLabel();
+  }
+
   function viewWallet() {
     if (state.billingError) return errorBlock(state.billingError, 'refresh-billing');
     if (state.billingLoading && !state.billing) return loadingBlock();
@@ -2301,31 +2397,52 @@
         '</div>' +
       '</div>';
     const methods = state.payMethods || [];
-    const alipayReady = methods.some((m) => m.id === 'alipay' && m.available);
-    const methodRows = methods.map((m) => {
-      const checked = (m.id === 'alipay' && alipayReady) || (m.id === 'manual' && !alipayReady);
-      return '<label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line,rgba(224,170,90,.25));border-radius:8px;margin-bottom:6px">' +
-        '<input type="radio" name="payMethod" value="' + esc(m.id) + '"' + (m.available ? '' : ' disabled') + (checked ? ' checked' : '') + '>' +
-        '<span>' + esc(m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : m.name)) + '</span>' +
-        (m.available ? '' : '<span class="h-hint" style="margin-left:auto">' + esc(m.note || t('walletMethodUnavailable')) + '</span>') +
-      '</label>';
+    const methodTiles = methods.map((m) => {
+      const avail = !!m.available;
+      const on = avail && state.payMethod === m.id;
+      const label = m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : (m.name || m.id));
+      const note = !avail
+        ? (m.note || t('walletMethodUnavailable'))
+        : (m.id === 'alipay' ? t('walletMethodAlipayNote') : (m.id === 'manual' ? t('walletMethodManualNote') : ''));
+      const ic = m.id === 'alipay'
+        ? '<span class="rc-method-ic is-alipay" aria-hidden="true">支</span>'
+        : '<span class="rc-method-ic is-manual" aria-hidden="true">' + ICON_WALLET + '</span>';
+      return '<button type="button" class="rc-method' + (on ? ' is-active' : '') + '" data-action="pick-method" data-method="' + esc(m.id) + '"' +
+        (avail ? '' : ' disabled') + ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        ic + '<span class="rc-method-txt"><strong>' + esc(label) + '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</span>' +
+        (on ? '<span class="rc-method-check" aria-hidden="true">' + ICON_CHECK + '</span>' : '') +
+      '</button>';
     }).join('');
+    const presetBtns = RC_PRESETS.map((v) =>
+      '<button type="button" class="rc-amt' + (state.rcPreset === v ? ' is-active' : '') + '" data-action="pick-amount" data-amount="' + v + '">¥' + v + '</button>'
+    ).join('');
+    const customValue = state.rcPreset === null ? state.rcCustom : '';
     const recharge =
-      '<form class="inline-form" id="rechargeForm">' +
-        (methods.length ? '<div class="h-field"><label>' + esc(t('walletMethod')) + '</label>' + methodRows + '</div>' : '') +
-        '<div class="h-field"><label for="rechargeAmount">' + esc(t('walletAmount')) + '</label>' +
-          '<input id="rechargeAmount" type="number" min="1" step="0.01" max="100000" placeholder="10.00" required>' +
-          '<span class="h-hint">' + esc(t('walletAmountHint')) + '</span></div>' +
-        '<button class="h-btn" type="submit">' + esc(t('walletRecharge')) + '</button>' +
+      '<form class="recharge-box" id="rechargeForm" novalidate>' +
+        '<div>' +
+          '<div class="rc-label">' + esc(t('walletAmount')) + '</div>' +
+          '<div class="rc-amounts">' + presetBtns +
+            '<label class="rc-custom' + (state.rcPreset === null ? ' is-active' : '') + '">' +
+              '<span>¥</span>' +
+              '<input id="rechargeAmount" type="number" inputmode="decimal" min="1" step="0.01" max="100000" autocomplete="off" placeholder="' + esc(t('walletCustomAmount')) + '" value="' + esc(customValue) + '">' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+        (methods.length
+          ? '<div><div class="rc-label">' + esc(t('walletMethod')) + '</div><div class="rc-methods">' + methodTiles + '</div></div>'
+          : '') +
+        '<button class="h-btn rc-submit" type="submit" id="rechargeSubmit">' + esc(rcSubmitLabel()) + '</button>' +
+        '<div class="rc-hint">' + esc(t('walletAmountHint')) + '</div>' +
       '</form>';
     const orders = (state.orders || []).map((o) => {
       const statusText = (t('walletOrderStatus')[o.status]) || o.status;
       const canCheck = o.method === 'alipay' && o.status === 'pending';
       const extra = canCheck
         ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="order-check" data-id="' + esc(o.id) + '">' + esc(t('walletPayCheck')) + '</button>' +
-          (o.payUrl ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t('walletPayJump')) + '</button>' : '')
+          ((o.qrCode || o.payUrl) ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t(o.qrCode ? 'walletPayQr' : 'walletPayJump')) + '</button>' : '')
         : (o.tradeNo ? ' <span class="h-hint">' + esc(t('walletTradeNo')) + ': ' + esc(o.tradeNo) + '</span>' : '');
-      return '<div class="ledger-row"><span>' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(o.method || 'manual') + '</span>' +
+      const methodLabel = o.method === 'alipay' ? t('walletMethodAlipay') : (o.method === 'manual' ? t('walletMethodManual') : (o.method || 'manual'));
+      return '<div class="ledger-row"><span>' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(methodLabel) + '</span>' +
         '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span><span>' + esc(statusText) + ' ' + extra + '</span></div>';
     }).join('');
     const ledger = (state.ledger || []).map((l) => {
@@ -2578,11 +2695,6 @@
     }
   }
 
-  function selectedPayMethod() {
-    const el = document.querySelector('input[name="payMethod"]:checked');
-    return el ? el.value : 'manual';
-  }
-
   function openPayWindow(url) {
     if (!url) return false;
     const win = window.open('', '_blank');
@@ -2591,60 +2703,226 @@
     return true;
   }
 
+  function qrSvg(text) {
+    try {
+      if (typeof window.qrcode !== 'function' || !text) return '';
+      const qr = window.qrcode(0, 'M');
+      qr.addData(String(text));
+      qr.make();
+      const n = qr.getModuleCount();
+      const cell = 8, quiet = 4, size = (n + quiet * 2) * cell;
+      let path = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) {
+            path += 'M' + ((c + quiet) * cell) + ' ' + ((r + quiet) * cell) + 'h' + cell + 'v' + cell + 'h-' + cell + 'z';
+          }
+        }
+      }
+      if (!path) return '';
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + ' ' + size + '" role="img" aria-label="QR code">' +
+        '<rect width="' + size + '" height="' + size + '" fill="#ffffff"/><path d="' + path + '" fill="#111111"/></svg>';
+    } catch (err) { return ''; }
+  }
+
+  function openPayModal(data) {
+    stopPayTimers();
+    state.payModal = Object.assign({
+      orderId: '', amountFen: 0, qrCode: '', payUrl: '',
+      paid: false, expired: false, checking: false, error: '',
+      createdAt: Date.now(), expiresAt: Date.now() + PAY_TTL_MS
+    }, data || {});
+    if (!state.payModal.expiresAt) state.payModal.expiresAt = Date.now() + PAY_TTL_MS;
+    const overlay = $('#payModal');
+    if (!overlay) return;
+    overlay.hidden = false;
+    requestAnimationFrame(() => overlay.classList.add('open'));
+    renderPayModal();
+    if (!state.payModal.paid && !state.payModal.expired) {
+      state.payPollTimer = setInterval(() => {
+        const m = state.payModal;
+        if (!m || m.paid || m.expired) return;
+        checkAlipayOrder(m.orderId, true);
+      }, 3000);
+      state.payTickTimer = setInterval(updatePayCountdown, 250);
+      updatePayCountdown();
+    }
+  }
+
+  function stopPayTimers() {
+    clearInterval(state.payPollTimer);
+    state.payPollTimer = null;
+    clearInterval(state.payTickTimer);
+    state.payTickTimer = null;
+  }
+
+  function closePayModal() {
+    stopPayTimers();
+    state.payModal = null;
+    const overlay = $('#payModal');
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.hidden = true;
+    const card = $('#payCard');
+    if (card) card.innerHTML = '';
+  }
+
+  function updatePayCountdown() {
+    const m = state.payModal;
+    if (!m || m.paid || m.expired) return;
+    const left = m.expiresAt - Date.now();
+    if (left <= 0) {
+      m.expired = true;
+      stopPayTimers();
+      renderPayModal();
+      return;
+    }
+    const el = $('#payCountdown');
+    if (el) {
+      const total = Math.ceil(left / 1000);
+      el.textContent = String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+    }
+  }
+
+  function renderPayModal() {
+    const m = state.payModal;
+    const card = $('#payCard');
+    if (!card) return;
+    if (!m) { card.innerHTML = ''; return; }
+    const amountText = '¥' + (Number(m.amountFen || 0) / 100).toFixed(2);
+    const closeBtn = '<button class="modal-close" type="button" data-action="close-pay" aria-label="' + esc(t('close')) + '" title="' + esc(t('close')) + '">' + ICON_CLOSE + '</button>';
+    if (m.paid) {
+      const bal = state.user && typeof state.user.balanceFen === 'number' ? '¥' + (Number(state.user.balanceFen) / 100).toFixed(2) : '—';
+      card.innerHTML =
+        closeBtn +
+        '<div class="pay-success-ic" aria-hidden="true">' + ICON_CHECK + '</div>' +
+        '<h2 class="pay-success-title">' + esc(t('paySuccessTitle')) + '</h2>' +
+        '<div class="pay-success-amount">' + esc(amountText) + '</div>' +
+        '<p class="pay-success-bal">' + esc(t('paySuccessBalance', { balance: bal })) + '</p>' +
+        '<button class="h-btn" type="button" data-action="close-pay" style="width:100%">' + esc(t('paySuccessDone')) + '</button>';
+      return;
+    }
+    if (m.expired) {
+      card.innerHTML =
+        closeBtn +
+        '<h2 class="pay-expired-title">' + esc(t('payExpiredTitle')) + '</h2>' +
+        '<p class="pay-expired-desc">' + esc(t('payExpiredDesc')) + '</p>' +
+        '<div class="pay-actions">' +
+          '<button class="h-btn" type="button" data-action="retry-pay">' + esc(t('payRetry')) + '</button>' +
+          '<button class="h-btn-ghost" type="button" data-action="close-pay">' + esc(t('payCancel')) + '</button>' +
+        '</div>';
+      return;
+    }
+    const qrHtml = m.qrCode ? qrSvg(m.qrCode) : '';
+    card.innerHTML =
+      closeBtn +
+      '<div class="pay-title"><span class="pay-brand-dot" aria-hidden="true">支</span>' + esc(t('payQrTitle')) + '</div>' +
+      '<p class="pay-scan-tip">' + esc(t('payScanTip')) + '</p>' +
+      '<p class="pay-order-id">' + esc(t('payOrderNo')) + ': ' + esc(m.orderId) + '</p>' +
+      '<div class="pay-qr">' + (qrHtml || '<div class="pay-qr-empty">' + esc(t('payQrMissing')) + '</div>') + '</div>' +
+      '<div class="pay-amount">' + esc(amountText) + '</div>' +
+      '<p class="pay-credit">' + esc(t('payCreditTip')) + '</p>' +
+      '<p class="pay-countdown">' + esc(t('payRemain')) + '<strong id="payCountdown">15:00</strong></p>' +
+      (m.payUrl ? '<button class="pay-phone-btn" type="button" data-action="open-pay-url">' + ICON_PHONE + '<span>' + esc(t('payPhoneBtn')) + '</span></button>' : '') +
+      '<p class="pay-waiting"><span class="h-spinner" aria-hidden="true"></span>' + esc(m.checking ? t('payChecking') : t('payWaiting')) + '</p>' +
+      (m.error ? '<p class="pay-error">' + esc(m.error) + '</p>' : '') +
+      '<div class="pay-links">' +
+        '<button class="pay-link-btn" type="button" data-action="check-pay">' + esc(t('payPaidBtn')) + '</button>' +
+        '<button class="pay-link-btn is-muted" type="button" data-action="close-pay">' + esc(t('payCancel')) + '</button>' +
+      '</div>';
+    updatePayCountdown();
+  }
+
   async function checkAlipayOrder(orderId, silent) {
     if (!orderId) return false;
+    const m = state.payModal && state.payModal.orderId === orderId ? state.payModal : null;
+    if (!silent && m) { m.checking = true; m.error = ''; renderPayModal(); }
     try {
       const d = await api('/api/billing/order/query', { method: 'POST', body: { orderId: orderId } });
       if (d.paid) {
-        state.payCheckOrderId = '';
-        state.payChecks = 0;
-        if (!silent) toast(t('walletPayPaid'));
-        await loadBilling(true);
+        if (m && state.payModal === m) {
+          m.paid = true;
+          m.checking = false;
+          m.error = '';
+          stopPayTimers();
+          await loadBilling(true);
+          renderPayModal();
+          toast(t('payPaidToast'));
+        } else {
+          if (!silent) toast(t('walletPayPaid'));
+          await loadBilling(true);
+        }
         return true;
       }
+      if (m) { m.checking = false; if (!silent) renderPayModal(); }
       if (!silent) toast(t('walletPayPending'), true);
       return false;
     } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return false; }
+      if (m) {
+        m.checking = false;
+        m.error = err.message;
+        if (!silent) renderPayModal();
+      }
       if (!silent) toast(err.message, true);
       return false;
     }
   }
 
-  function startPayPolling(orderId) {
-    clearInterval(state.payPollTimer);
-    state.payCheckOrderId = orderId;
-    state.payChecks = 0;
-    state.payPollTimer = setInterval(async () => {
-      state.payChecks += 1;
-      if (state.payChecks > 40 || state.payCheckOrderId !== orderId) {
-        clearInterval(state.payPollTimer);
-        return;
-      }
-      const ok = await checkAlipayOrder(orderId, true);
-      if (ok) clearInterval(state.payPollTimer);
-    }, 3000);
+  async function retryPay() {
+    const m = state.payModal;
+    if (!m || state.rcBusy) return;
+    const amountFen = Number(m.amountFen || 0);
+    if (!(amountFen >= 100)) { toast(t('invalid_amount'), true); return; }
+    closePayModal();
+    state.rcBusy = true;
+    try {
+      const d = await api('/api/billing/orders', { method: 'POST', body: { amountFen: amountFen, method: 'alipay', channel: 'qr' } });
+      openPayModal({
+        orderId: (d.order && d.order.id) || '',
+        amountFen: (d.order && d.order.amountFen) || amountFen,
+        qrCode: d.qrCode || '',
+        payUrl: d.payUrl || ''
+      });
+      loadBilling(true);
+    } catch (err) { toast(err.message, true); }
+    finally { state.rcBusy = false; }
   }
 
   async function submitRecharge(e) {
     e.preventDefault();
+    if (state.rcBusy) return;
     const input = $('#rechargeAmount');
-    const yuan = Number((input || {}).value);
+    if (state.rcPreset === null && input) state.rcCustom = input.value;
+    const yuan = state.rcPreset !== null ? Number(state.rcPreset) : Number(String(state.rcCustom || '').trim());
     if (!Number.isFinite(yuan) || yuan < 1) { toast(t('invalid_amount'), true); return; }
-    const method = selectedPayMethod();
+    if (yuan > 100000) { toast(t('walletAmountMax'), true); return; }
+    const method = state.payMethod || 'manual';
+    state.rcBusy = true;
+    const btn = $('#rechargeSubmit');
+    if (btn) btn.disabled = true;
     try {
-      const d = await api('/api/billing/orders', {
-        method: 'POST',
-        body: { amountFen: Math.round(yuan * 100), method: method }
-      });
-      if (method === 'alipay' && d.payUrl) {
-        toast(t('walletPayCreated'));
-        if (!openPayWindow(d.payUrl)) toast(t('walletPayJump'), true);
-        startPayPolling(d.order && d.order.id);
+      const body = { amountFen: Math.round(yuan * 100), method: method };
+      if (method === 'alipay') body.channel = 'qr';
+      const d = await api('/api/billing/orders', { method: 'POST', body: body });
+      if (method === 'alipay') {
+        openPayModal({
+          orderId: (d.order && d.order.id) || '',
+          amountFen: (d.order && d.order.amountFen) || Math.round(yuan * 100),
+          qrCode: d.qrCode || '',
+          payUrl: d.payUrl || ''
+        });
+        loadBilling(true);
       } else {
-        toast(t('walletOrderCreated'));
+        toast(t('walletManualCreated'));
+        loadBilling(true);
       }
-      loadBilling(true);
     } catch (err) { toast(err.message, true); }
+    finally {
+      state.rcBusy = false;
+      const b = $('#rechargeSubmit');
+      if (b) b.disabled = false;
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -2793,11 +3071,36 @@
         if (action === 'refresh-apps') { state.appsQuery = ''; loadApps(true); return; }
         if (action === 'more-apps') { state.appsLimit = (state.appsLimit || 120) + 180; renderAppsGrid(); return; }
         if (action === 'refresh-billing') { loadBilling(true); return; }
+        if (action === 'pick-amount') {
+          const v = Number(btn.dataset.amount);
+          state.rcPreset = RC_PRESETS.includes(v) ? v : 10;
+          state.rcCustom = '';
+          renderPanel();
+          return;
+        }
+        if (action === 'pick-method') {
+          if (btn.disabled) return;
+          state.payMethod = btn.dataset.method || '';
+          renderPanel();
+          return;
+        }
         if (action === 'order-check') { checkAlipayOrder(btn.dataset.id || '', false); return; }
         if (action === 'reopen-pay') {
           const order = (state.orders || []).find((o) => o.id === btn.dataset.id);
-          if (!openPayWindow(order && order.payUrl)) toast(t('walletPayJump'), true);
-          if (order && order.id) startPayPolling(order.id);
+          if (!order) return;
+          if (order.qrCode) {
+            const created = Number(order.createdAt) || Date.now();
+            openPayModal({
+              orderId: order.id,
+              amountFen: order.amountFen,
+              qrCode: order.qrCode,
+              payUrl: order.payUrl || '',
+              createdAt: created,
+              expiresAt: created + PAY_TTL_MS
+            });
+          } else if (!openPayWindow(order.payUrl)) {
+            toast(t('walletPayJump'), true);
+          }
           return;
         }
         if (action === 'use-app') {
@@ -2818,6 +3121,12 @@
         else if (e.target && e.target.id === 'rechargeForm') submitRecharge(e);
       });
       panel.addEventListener('input', (e) => {
+        if (e.target && e.target.id === 'rechargeAmount') {
+          state.rcPreset = null;
+          state.rcCustom = e.target.value;
+          syncRechargeUI();
+          return;
+        }
         if (!e.target || e.target.id !== 'appsSearch') return;
         state.appsQuery = e.target.value || '';
         state.appsLimit = 120;
@@ -2842,6 +3151,29 @@
           e.preventDefault();
           openDrawer(tgt.dataset.key || '');
         }
+      });
+    }
+
+    const payOverlay = $('#payModal');
+    if (payOverlay) {
+      payOverlay.addEventListener('click', (e) => {
+        if (e.target === payOverlay) { closePayModal(); return; }
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'close-pay') { closePayModal(); return; }
+        if (action === 'check-pay') {
+          const m = state.payModal;
+          if (m) checkAlipayOrder(m.orderId, false);
+          return;
+        }
+        if (action === 'open-pay-url') {
+          const m = state.payModal;
+          if (!m || !m.payUrl) { toast(t('payJumpFail'), true); return; }
+          if (!openPayWindow(m.payUrl)) window.location.href = m.payUrl;
+          return;
+        }
+        if (action === 'retry-pay') { retryPay(); return; }
       });
     }
 
@@ -2872,6 +3204,8 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      const payOverlay = $('#payModal');
+      if (payOverlay && !payOverlay.hidden) { closePayModal(); return; }
       const drawer = $('#numberDrawer');
       if (drawer && !drawer.hidden) { closeDrawer(); return; }
       const overlay = $('#authModal');
@@ -2886,6 +3220,7 @@
       if (state.user) {
         renderStatus();
         renderPanel();
+        if (state.payModal) renderPayModal();
       }
     });
   }

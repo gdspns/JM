@@ -182,8 +182,8 @@ server {
 - `GET /api/auth/captcha` 图形验证码；`POST /api/auth/send-code` 发送邮箱验证码（用途 register/reset/verify）
 - `POST /api/auth/register`（邮箱验证码 + 图形验证码 + 同意协议）、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
-- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`）
-- `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账）
+- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码）
+- `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账；前端支付弹窗每 3 秒自动轮询到账并刷新余额）
 - `GET /api/pingme/status`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
 
 ### 回调
@@ -199,6 +199,7 @@ server {
 - `GET /api/admin/users`、`/orders`、`/ledger`、`/audit`
 - `POST /api/admin/order/confirm`、`/order/reject`（仅人工订单，body `{orderId}`）
 - `POST /api/admin/order/query`（支付宝官方查单，body `{orderId}`）
+- `POST /api/admin/alipay/test`（实际调用支付宝网关校验签名：返回 `valid`/`key_mismatch`、网关原文，以及由已存应用私钥推导出的应用公钥 `derivedPublicKey`，用于核对开放平台登记的应用公钥；后台「邮件与支付」页面已提供「验证签名」按钮）
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
 - `GET /api/admin/user/detail?userId=...`
 - `POST /api/admin/mail/test`（body `{email}`）
@@ -235,7 +236,7 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 
 - `index.html` 官网页面（含登录/注册/找回密码弹窗、验证码助手、协议链接）
 - `admin.html` / `admin.js` 管理后台
-- `helper.js` 用户端逻辑（含支付宝充值与到账轮询）
+- `helper.js` 用户端逻辑（含支付宝充值弹窗、二维码渲染与到账轮询）；`assets/qrcode.js` 本地二维码生成库（MIT，无外部 CDN）
 - `server.js` 后端服务（静态托管、认证、计费、支付宝、PingMe 代理、回调、管理接口）
 - `lib/alipay.js` 支付宝官方网关（RSA2 签名/验签/查单）；`lib/store.js` 存储调度；`lib/supabase-store.js` Supabase 分表驱动（按变化行增量 upsert/delete，自动迁移旧 `jm_state`）；`lib/captcha.js` 图形验证码；`lib/mailer.js` 邮件发送
 - `terms.html` / `privacy.html` 用户协议与隐私政策

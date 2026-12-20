@@ -7,7 +7,8 @@
     email: '',
     section: 'overview',
     modalAction: null,
-    pollTimer: null
+    pollTimer: null,
+    alipayTest: null
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
@@ -330,9 +331,19 @@
           <input id="apGateway" style="width:100%" placeholder="仅私有化/代理网关时填写，如 https://openapi.alipay.com/gateway.do" value="${esc(c.pay.savedGateway || '')}"></div>
         <div class="toolbar">
           <button class="btn primary" data-action="save-alipay">保存支付宝配置</button>
+          <button class="btn sm" data-action="test-alipay">验证签名 / 测试支付宝配置</button>
           ${c.pay.privateKeyFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="apClearPrivate"> 清除已保存的私钥</label>' : ''}
           ${c.pay.publicKeyFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="apClearPublic"> 清除已保存的公钥</label>' : ''}
         </div>
+        ${state.alipayTest ? `<div class="panel" style="margin:10px 0;border-color:${state.alipayTest.valid ? '#2f7d4f' : '#8a3b2e'}">
+          <b>${state.alipayTest.valid ? '签名验证通过' : '签名验证失败'}</b>
+          <p class="hint" style="margin-top:6px">${esc(state.alipayTest.message)}</p>
+          ${state.alipayTest.detail ? `<p class="hint" style="margin-top:4px;word-break:break-all">网关返回：${esc(state.alipayTest.detail)}</p>` : ''}
+        </div>` : ''}
+        ${c.pay.derivedPublicKey ? `<div class="field"><label for="apDerived">由当前应用私钥推导出的应用公钥（非敏感，用于核对开放平台登记的公钥）</label>
+          <textarea id="apDerived" rows="4" readonly style="width:100%;font-size:11px;word-break:break-all">${esc(c.pay.derivedPublicKey)}</textarea>
+          <div class="hint">若点击「验证签名」提示验签失败（invalid-signature），说明保存的应用私钥与支付宝开放平台上该应用登记的「应用公钥」不是同一对。请复制上面这段公钥，到支付宝开放平台 → 应用 → 开发设置 → 接口加签方式 → 应用公钥 中重新上传并保存，再回来点「验证签名」；或者改为填写与该应用公钥配对的应用私钥。</div>
+        </div>` : ''}
         <p class="hint">开通流程：支付宝开放平台创建网页/手机应用 → 生成 RSA2 密钥对 → 上传应用公钥并获取支付宝公钥 → 签约「电脑网站支付」/「当面付」→ 把 APPID、应用私钥、支付宝公钥填到上面保存。异步通知地址需公网 HTTPS 可访问（本地测试可先不改，正式上线后请填 https 域名，或在 .env 配置 PUBLIC_BASE_URL）。用户充值走官方收银台，服务端验证异步通知签名并二次查单后才入账。</p>
       </div>`;
   }
@@ -496,7 +507,13 @@
           clearPublicKey: Boolean($('#apClearPublic') && $('#apClearPublic').checked)
         };
         const d = await api('/api/admin/settings', { method: 'POST', body: { alipay } });
+        state.alipayTest = null;
         toast(d.alipay && d.alipay.configured ? '支付宝配置已保存到数据库，支付已生效' : '已保存到数据库，但商户参数仍不完整，支付暂不可用', d.alipay && d.alipay.configured ? 'good' : 'bad');
+        render();
+      } else if (action === 'test-alipay') {
+        const d = await api('/api/admin/alipay/test', { method: 'POST', body: {} });
+        state.alipayTest = d;
+        toast(d.valid ? '签名验证通过' : '签名验证失败，请查看页面提示', d.valid ? 'good' : 'bad');
         render();
       } else if (action === 'mail-test') {
         const to = $('#testMailTo').value.trim();

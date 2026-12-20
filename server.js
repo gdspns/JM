@@ -703,6 +703,16 @@ function handleOrders(req, res) {
   const list = db.orders.filter((o) => o.userId === user.id).slice().reverse();
   sendJson(res, 200, { ok: true, orders: list });
 }
+function isAlipaySignatureError(message) {
+  return /invalid-signature|验签出错|签名.*不匹配/i.test(String(message || ''));
+}
+function friendlyAlipayError(err) {
+  const msg = String((err && err.message) || err || '');
+  if (isAlipaySignatureError(msg)) {
+    return '支付宝验签失败：当前保存的应用私钥与支付宝开放平台登记的「应用公钥」不匹配，请管理员到后台「邮件与支付」核对密钥（可把后台显示的「由应用私钥推导出的应用公钥」上传到开放平台）';
+  }
+  return `支付宝下单失败：${msg}`;
+}
 async function handleCreateOrder(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -711,25 +721,45 @@ async function handleCreateOrder(req, res) {
     throw new ApiError(400, 'invalid_amount', '充值金额需在 ¥1.00 - ¥100,000.00 之间');
   }
   const method = body.method === 'alipay' ? 'alipay' : 'manual';
+  const wantQr = body.channel === 'qr';
   const orderId = 'o_' + rand(8);
   const subject = `JM 余额充值 ${orderId}`;
   let payUrl = '';
   let qrCode = '';
+  let payChannel = method === 'manual' ? 'manual' : 'page';
   if (method === 'alipay') {
     if (!alipay.configured()) {
       throw new ApiError(503, 'alipay_not_configured', '支付宝尚未开通：请管理员在后台「邮件与支付」填写商户参数并保存');
     }
+    const ua = String(req.headers['user-agent'] || '');
+    const mobile = /android|iphone|ipad|ipod|mobile|harmonyos|micromessenger/i.test(ua);
     try {
-      if (body.channel === 'qr') {
-        const result = await alipay.precreate({ outTradeNo: orderId, amountFen, subject });
-        qrCode = String(result.qr_code || '');
-        if (!qrCode) throw new Error('网关未返回二维码');
+      if (wantQr) {
+        let precreateOk = false;
+        try {
+          const result = await alipay.precreate({ outTradeNo: orderId, amountFen, subject });
+          qrCode = String((result && result.qr_code) || '');
+          if (qrCode) { precreateOk = true; payChannel = 'qr'; }
+        } catch (err) {
+          // 密钥/签名错误必须直接暴露，不能静默降级；其他（如未签约当面付）则改用网页支付链接生成二维码
+          if (isAlipaySignatureError(err.message)) throw err;
+          console.warn('[alipay] 当面付预下单不可用，改用网页支付链接生成二维码：', err.message);
+        }
+        payUrl = mobile
+          ? alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject })
+          : alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+        if (!precreateOk) {
+          qrCode = alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+          payChannel = 'qr-url';
+        }
       } else {
-        payUrl = alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
+        payUrl = mobile
+          ? alipay.buildWapPayUrl({ outTradeNo: orderId, amountFen, subject })
+          : alipay.buildPagePayUrl({ outTradeNo: orderId, amountFen, subject });
       }
     } catch (err) {
       console.error('[alipay] 下单失败：', err.message);
-      throw new ApiError(502, 'alipay_order_failed', `支付宝下单失败：${err.message}`);
+      throw new ApiError(502, 'alipay_order_failed', friendlyAlipayError(err));
     }
   }
   const order = {
@@ -737,12 +767,12 @@ async function handleCreateOrder(req, res) {
     status: 'pending', method,
     remark: String(body.remark || '').slice(0, 120),
     createdAt: Date.now(), paidAt: 0, handledBy: '', tradeNo: '',
-    qrCode: String(qrCode || '').slice(0, 512),
+    qrCode: String(qrCode || '').slice(0, 4096),
     payUrl: String(payUrl || '').slice(0, 4096)
   };
   mutate((s) => { s.orders.push(order); });
   audit(user.id, 'recharge_order', `创建充值订单 ${order.id} ${fenYuan(amountFen)}（${method}）`, req);
-  sendJson(res, 201, { ok: true, order, payUrl, qrCode, payChannel: body.channel === 'qr' ? 'qr' : (method === 'alipay' ? 'page' : 'manual') });
+  sendJson(res, 201, { ok: true, order, payUrl, qrCode, payChannel });
 }
 
 function handlePayMethods(req, res) {
@@ -767,7 +797,8 @@ function settleAlipayOrder(order, tradeNo) {
     if (!u) return;
     const next = Number(u.balanceFen || 0) + Number(o.amountFen);
     u.balanceFen = next;
-    u.arrears = next >= Number(s.settings.arrearsLimit || 0);
+    // 欠费标记与欠费阈值一致：余额低于阈值才算欠费，充值到账后应解除停用
+    u.arrears = next < Number(s.settings.arrearsLimit || 0);
     o.status = 'paid';
     o.paidAt = Date.now();
     o.handledBy = 'alipay';
@@ -791,7 +822,10 @@ async function handleOrderQuery(req, res, body) {
   if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
   let result;
   try { result = await alipay.query(order.id); }
-  catch (err) { throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`); }
+  catch (err) {
+    if (isAlipaySignatureError(err.message)) throw new ApiError(502, 'alipay_query_failed', '支付宝验签失败：应用私钥与开放平台登记的应用公钥不匹配，请管理员在后台「邮件与支付」核对密钥');
+    throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`);
+  }
   const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
   const paid = alipay.isPaid(result) && amountOk;
   if (paid) settleAlipayOrder(order, String(result.trade_no || ''));
@@ -1332,7 +1366,46 @@ function adminAlipayStatus() {
     sandbox: Boolean(c.sandbox),
     savedInDatabase: Boolean(saved && (saved.appId || saved.privateKey || saved.publicKey)),
     privateKeyFromDb: Boolean(saved.privateKey),
-    publicKeyFromDb: Boolean(saved.publicKey)
+    publicKeyFromDb: Boolean(saved.publicKey),
+    derivedPublicKey: alipay.derivedPublicKey()
+  });
+}
+/**
+ * 管理端：实际调用一次支付宝网关做签名诊断（用不存在的订单号查单，不会产生任何交易）。
+ * 若返回「交易不存在」说明 APPID 与签名已被支付宝接受；若返回 invalid-signature 说明
+ * 本地保存的应用私钥与开放平台上登记的应用公钥不配对。
+ */
+async function handleAdminAlipayTest(req, res) {
+  requireAdmin(req);
+  if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝商户参数不完整，请先填写 APPID、应用私钥与支付宝公钥并保存');
+  const derived = alipay.derivedPublicKey();
+  let result;
+  try {
+    result = await alipay.query('JM_VERIFY_' + Date.now());
+    result = { valid: true, code: 'ok', message: '签名校验通过：支付宝已接受当前 APPID 与签名', detail: '' };
+  } catch (err) {
+    const msg = String(err.message || '');
+    if (/TRADE_NOT_EXIST/i.test(msg)) {
+      result = { valid: true, code: 'ok', message: '连接与签名校验通过：支付宝已识别当前 APPID 与签名（测试订单不存在属正常现象）', detail: msg };
+    } else if (isAlipaySignatureError(msg) || /40002/.test(msg)) {
+      result = {
+        valid: false, code: 'key_mismatch',
+        message: '验签失败：当前保存的「应用私钥」与支付宝开放平台上该应用登记的「应用公钥」不是同一对。请把下方「由应用私钥推导出的应用公钥」上传到支付宝开放平台（或改填与平台一致的应用私钥），保存后重新测试。',
+        detail: msg
+      };
+    } else {
+      result = { valid: false, code: 'alipay_error', message: `支付宝返回错误：${msg}`, detail: msg };
+    }
+  }
+  sendJson(res, 200, {
+    ok: true,
+    valid: !!result.valid,
+    code: result.code,
+    message: result.message,
+    detail: String(result.detail || '').slice(0, 500),
+    derivedPublicKey: derived,
+    appId: alipay.getConfig().appId,
+    gateway: alipay.getConfig().gateway
   });
 }
 /* -------- 管理端：账号 / 邮件 / 支付配置 / 支付宝查单 -------- */
@@ -1466,7 +1539,10 @@ async function handleAdminOrderQuery(req, res, body) {
   if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
   let result;
   try { result = await alipay.query(order.id); }
-  catch (err) { throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`); }
+  catch (err) {
+    if (isAlipaySignatureError(err.message)) throw new ApiError(502, 'alipay_query_failed', '支付宝验签失败：应用私钥与开放平台登记的应用公钥不匹配，请管理员在后台「邮件与支付」核对密钥');
+    throw new ApiError(502, 'alipay_query_failed', `查单失败：${err.message}`);
+  }
   const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
   const paid = alipay.isPaid(result) && amountOk;
   if (paid) settleAlipayOrder(order, String(result.trade_no || ''));
@@ -2154,6 +2230,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/user/reset-password': async () => handleAdminUserResetPassword(req, res, await bodyFor()),
     'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),
     'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
+    'POST /api/admin/alipay/test': () => handleAdminAlipayTest(req, res),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
     'POST /api/admin/password': async () => handleAdminChangePassword(req, res),
     'GET /api/admin/admins': () => handleAdminAdmins(req, res),
