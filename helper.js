@@ -170,6 +170,11 @@
       appsEmptyTitle: '暂无项目数据',
       appsEmptyBody: '接口未返回项目列表，可稍后重试，或在「获取号码」中手动填写项目标识。',
       btnUseApp: '用此获取号码',
+      appsSearchPh: '搜索项目：中文名 / 英文名 / 标识（如 京东、chatgpt、jd）',
+      appsCount: '共 {total} 个项目，已显示 {shown} 个',
+      appsMatch: '匹配到 {n} 个项目',
+      appsSearchEmpty: '没有匹配的项目，换个关键词试试',
+      btnMoreApps: '显示更多',
       rawFallback: '查看接口原始返回',
       ncBody: '在项目根目录的 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 并重启服务后即可使用（无需改代码）。',
       callbackCopied: '回调地址已复制',
@@ -390,6 +395,11 @@
       appsEmptyTitle: 'No project data',
       appsEmptyBody: 'The API returned no projects. Retry later or type the app key manually under "Get a Number".',
       btnUseApp: 'Use this app',
+      appsSearchPh: 'Search projects: name or key (e.g. jd, chatgpt)',
+      appsCount: '{total} projects, showing {shown}',
+      appsMatch: '{n} projects matched',
+      appsSearchEmpty: 'No matching project. Try another keyword.',
+      btnMoreApps: 'Show more',
       rawFallback: 'Show raw API response',
       ncBody: 'Fill in PINGME_APP_KEY and PINGME_USER_ID in the .env file at the project root and restart the server to enable it (no code changes needed).',
       callbackCopied: 'Callback URL copied',
@@ -534,6 +544,413 @@
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
+  /* 常见平台中文名：仅用于展示，接口仍使用原始项目标识（如 jd / chatgpt） */
+  const APP_ZH = {
+      "7-eleven": "7-11 便利店",
+      "7cups": "7 Cups（心理倾听）",
+      "99ranch": "大华超市 99 Ranch",
+      "acorns": "Acorns（零钱投资）",
+      "adidas": "阿迪达斯 adidas",
+      "adobe": "奥多比 Adobe",
+      "affirm": "Affirm（先买后付）",
+      "afterpay": "Afterpay（先买后付）",
+      "airbnb": "爱彼迎 Airbnb",
+      "airchina": "中国国航",
+      "airtasker": "Airtasker",
+      "airtm": "Airtm",
+      "ajio": "AJIO（印度时尚）",
+      "alibaba": "阿里巴巴（1688）",
+      "aliexpress": "速卖通",
+      "aliyun": "阿里云",
+      "allegro": "Allegro（波兰电商）",
+      "amazon": "亚马逊",
+      "americanairlines": "美国航空 American Airlines",
+      "amway": "安利 Amway",
+      "anthropic": "Anthropic（Claude 母公司）",
+      "apple": "苹果 Apple ID",
+      "auspost": "澳洲邮政 AusPost",
+      "autodesk": "欧特克 Autodesk",
+      "axiomtalentai": "Axiom",
+      "azar": "Azar 视频交友",
+      "badoo": "Badoo",
+      "bandai": "万代 Bandai",
+      "battlenet": "暴雪战网 Battle.net",
+      "bestbuy": "百思买 Best Buy",
+      "bigbasket": "BigBasket（印度生鲜）",
+      "bigo": "Bigo Live",
+      "bilibili": "哔哩哔哩 B站",
+      "binance": "币安 Binance",
+      "bitget": "Bitget",
+      "bitrefill": "Bitrefill",
+      "blablacar": "BlaBlaCar（拼车）",
+      "blink": "Blink（共享充电/单车）",
+      "blizzard": "暴雪 Blizzard",
+      "blued": "小蓝 Blued",
+      "bol": "Bol.com（荷兰电商）",
+      "bolt": "Bolt（欧洲出行）",
+      "bumble": "Bumble",
+      "bunq": "bunq",
+      "bybit": "Bybit",
+      "careem": "Careem（中东出行）",
+      "carrefour": "家乐福 Carrefour",
+      "cathaypacific": "国泰航空",
+      "cdek": "CDEK（俄罗斯快递）",
+      "cdiscount": "Cdiscount（法国电商）",
+      "chatgpt": "ChatGPT",
+      "chatwork": "Chatwork",
+      "chewy": "Chewy（宠物用品）",
+      "chipotle": "Chipotle",
+      "citibike": "Citi Bike（共享单车）",
+      "citizens": "Citizens Bank",
+      "claude": "Claude（Anthropic）",
+      "clubhouse": "Clubhouse",
+      "coca-cola": "可口可乐 Coca-Cola",
+      "coinbase": "Coinbase",
+      "cointiply": "Cointiply",
+      "couchsurfing": "Couchsurfing",
+      "coupang": "酷澎 Coupang",
+      "credai": "Cred.ai",
+      "crumbl": "Crumbl Cookies",
+      "crypto": "Crypto.com",
+      "csair": "南方航空",
+      "ctrip": "携程 Ctrip",
+      "current": "Current",
+      "cursor": "Cursor（AI 编辑器）",
+      "curve": "Curve（聚合银行卡）",
+      "dave": "Dave",
+      "daznbet": "DAZN Bet",
+      "deepseek": "DeepSeek（深度求索）",
+      "deliveroo": "Deliveroo（英国外卖）",
+      "depop": "Depop",
+      "dewu": "得物",
+      "dhgate": "敦煌网 DHgate",
+      "dianping": "大众点评",
+      "didi": "滴滴出行",
+      "dingtalk": "钉钉",
+      "discord": "Discord（语音社区）",
+      "discover": "发现卡 Discover",
+      "doordash": "DoorDash（美国外卖）",
+      "douban": "豆瓣",
+      "douyin": "抖音",
+      "douyutv": "斗鱼直播",
+      "dscout": "dScout",
+      "dunkin": "唐恩都乐 Dunkin'",
+      "duolingo": "多邻国 Duolingo",
+      "ebay": "eBay",
+      "emag": "eMAG（罗马尼亚电商）",
+      "eneba": "Eneba（游戏激活码）",
+      "epicgames": "Epic Games",
+      "etoro": "eToro",
+      "etrade": "E*TRADE",
+      "etsy": "Etsy（手工艺品）",
+      "exness": "Exness（外汇）",
+      "exodus": "Exodus 钱包",
+      "facebook": "脸书 Facebook",
+      "fantuan": "饭团外卖 Fantuan",
+      "fedex": "联邦快递 FedEx",
+      "feeld": "Feeld",
+      "feishu": "飞书",
+      "fidelity": "富达 Fidelity",
+      "firebase": "Firebase",
+      "fiverr": "Fiverr（自由职业）",
+      "flipkart": "Flipkart（印度电商）",
+      "flysas": "北欧航空 SAS",
+      "foodpanda": "Foodpanda（熊猫外卖）",
+      "footlocker": "富乐客 Foot Locker",
+      "freecash": "Freecash",
+      "freelancer": "Freelancer",
+      "g2a": "G2A（游戏激活码）",
+      "g2g": "G2G（游戏交易）",
+      "gamania": "游戏橘子",
+      "gameflip": "Gameflip",
+      "garena": "Garena（东南亚游戏）",
+      "gate": "Gate.io 交易所",
+      "gcash": "GCash（菲律宾支付）",
+      "getir": "Getir（土耳其配送）",
+      "github": "GitHub",
+      "gitlab": "GitLab",
+      "glovo": "Glovo",
+      "gmarket": "Gmarket（韩国电商）",
+      "godaddy": "GoDaddy（域名）",
+      "gojek": "Gojek（印尼出行）",
+      "google": "谷歌 Google / Gmail",
+      "googlevoice": "Google Voice（谷歌虚拟号）",
+      "gopay": "GoPay（印尼支付）",
+      "gopuff": "Gopuff",
+      "grab": "Grab（东南亚出行）",
+      "greenlight": "Greenlight（家庭银行卡）",
+      "grindr": "Grindr",
+      "grok": "Grok（马斯克 AI）",
+      "grubhub": "Grubhub（美国外卖）",
+      "happn": "Happn",
+      "hellotalk": "HelloTalk（语言交友）",
+      "herbalife": "康宝莱 Herbalife",
+      "hertz": "赫兹租车 Hertz",
+      "hetzner": "Hetzner",
+      "hinge": "Hinge（约会）",
+      "hive": "Hive（区块链）",
+      "homedepot": "家得宝 Home Depot",
+      "homestay": "Homestay",
+      "hopper": "Hopper",
+      "hostinger": "Hostinger（主机）",
+      "huawei": "华为 Huawei",
+      "huobi": "火币 HTX",
+      "hupu": "虎扑",
+      "huya": "虎牙直播",
+      "icard": "iCard",
+      "icmarkets": "IC Markets（外汇）",
+      "idealista": "Idealista（房产）",
+      "idme": "ID.me（身份验证）",
+      "ifood": "iFood（巴西外卖）",
+      "iherb": "iHerb（保健品电商）",
+      "imo": "imo",
+      "inboxdollars": "InboxDollars",
+      "instacart": "Instacart（生鲜配送）",
+      "instagram": "Instagram",
+      "interactivebrokers": "盈透证券 IBKR",
+      "iqiyi": "爱奇艺",
+      "ixigua": "西瓜视频",
+      "jbhifi": "JB Hi-Fi（澳洲电器）",
+      "jd": "京东",
+      "jegotrip": "一起飞",
+      "jollibee": "快乐蜂 Jollibee",
+      "justeat": "Just Eat",
+      "kaggle": "Kaggle",
+      "kakaotalk": "KakaoTalk（韩国微信）",
+      "kalshi": "Kalshi（预测市场）",
+      "kikoff": "Kikoff",
+      "kimi": "Kimi（月之暗面）",
+      "klarna": "Klarna（先买后付）",
+      "kohls": "科尔士 Kohl's",
+      "koho": "KOHO",
+      "kraken": "Kraken",
+      "kuaishou": "快手",
+      "kucoin": "库币 KuCoin",
+      "kwai": "Kwai（快手海外版）",
+      "laposte": "法国邮政 La Poste",
+      "lark": "飞书 Lark",
+      "lazada": "来赞达 Lazada",
+      "leetcode": "力扣 LeetCode",
+      "likee": "Likee（短视频）",
+      "line": "LINE",
+      "linkedin": "领英 LinkedIn",
+      "linode": "Linode",
+      "localbitcoins": "LocalBitcoins",
+      "logingov": "Login.gov（美国政府登录）",
+      "lowes": "劳氏 Lowe's",
+      "luckincoffee": "瑞幸咖啡",
+      "lyft": "Lyft",
+      "macys": "梅西百货",
+      "meeff": "MEEFF",
+      "meesho": "Meesho（印度电商）",
+      "meetme": "MeetMe",
+      "meipian": "美篇",
+      "meituan": "美团",
+      "mercadolibre": "美客多 Mercado Libre",
+      "mercadolivre": "美客多 Mercado Livre",
+      "mercari": "煤炉 Mercari",
+      "meta": "Meta（脸书母公司）",
+      "metaapi": "Meta API",
+      "metamask": "MetaMask（小狐狸钱包）",
+      "mewe": "MeWe",
+      "mexc": "MEXC（抹茶）",
+      "microsoft": "微软 Microsoft（Hotmail/Outlook）",
+      "mihoyo": "米哈游",
+      "minimax": "MiniMax",
+      "monese": "Monese",
+      "moneygram": "MoneyGram（速汇金）",
+      "monzo": "Monzo（英国数字银行）",
+      "moomoo": "富途 Moomoo",
+      "myopinions": "MyOpinions",
+      "n26": "N26（德国数字银行）",
+      "namecheap": "Namecheap（域名）",
+      "naver": "Naver（韩国门户）",
+      "ncsoft": "NCSoft",
+      "netflix": "奈飞 Netflix",
+      "netmarble": "网石 Netmarble",
+      "newegg": "新蛋 Newegg",
+      "nexon": "Nexon（韩国游戏）",
+      "nike": "耐克 Nike",
+      "nintendo": "任天堂 Nintendo",
+      "noon": "Noon（中东电商）",
+      "nordstrom": "诺德斯特龙 Nordstrom",
+      "nuskin": "如新 Nu Skin",
+      "nvidia": "英伟达 NVIDIA",
+      "okcupid": "OkCupid",
+      "okex": "OKX（欧易）",
+      "okx": "欧易 OKX",
+      "ollama": "Ollama",
+      "onepass": "OnePass",
+      "onlyfans": "OnlyFans",
+      "openai": "OpenAI（ChatGPT 母公司）",
+      "oracle": "甲骨文 Oracle",
+      "outlook": "Outlook（微软邮箱）",
+      "ovhcloud": "OVHcloud",
+      "ozon": "Ozon（俄罗斯电商）",
+      "panerabread": "Panera Bread",
+      "parler": "Parler",
+      "patagonia": "巴塔哥尼亚 Patagonia",
+      "paxful": "Paxful",
+      "payoneer": "Payoneer（派安盈）",
+      "paypal": "贝宝 PayPal",
+      "paysafecard": "paysafecard",
+      "paysend": "Paysend",
+      "paysera": "Paysera",
+      "pcgamesupply": "PCGameSupply",
+      "pdd": "拼多多",
+      "perplexity": "Perplexity（AI 搜索）",
+      "pinterest": "Pinterest",
+      "playerauctions": "PlayerAuctions（游戏交易）",
+      "plentyoffish": "Plenty of Fish",
+      "plynk": "Plynk",
+      "poe": "Poe（AI 聚合）",
+      "pof": "Plenty of Fish",
+      "pokemon": "Pokémon GO",
+      "polymarket": "Polymarket（预测市场）",
+      "poshmark": "Poshmark",
+      "postmates": "Postmates",
+      "prolific": "Prolific",
+      "pubgmobile": "PUBG Mobile（绝地求生手游）",
+      "qantas": "澳洲航空 Qantas",
+      "qianwen": "通义千问",
+      "qiwi": "QIWI",
+      "qoo10": "Qoo10（新加坡电商）",
+      "qq": "腾讯 QQ / WorkBuddy",
+      "quadpay": "Quadpay",
+      "qunar": "去哪儿 Qunar",
+      "rakuten": "乐天 Rakuten",
+      "razerzone": "雷蛇 Razer",
+      "reddit": "Reddit",
+      "replit": "Replit",
+      "revolut": "Revolut",
+      "robinhood": "罗宾汉 Robinhood",
+      "roblox": "Roblox（罗布乐思）",
+      "rumble": "Rumble（视频平台）",
+      "samsclub": "山姆会员店",
+      "samsung": "三星 Samsung",
+      "scaleway": "Scaleway",
+      "sendwave": "SendWave",
+      "sephora": "丝芙兰 Sephora",
+      "sezzle": "Sezzle（先买后付）",
+      "sharechat": "ShareChat（印度社交）",
+      "shein": "SHEIN（希音）",
+      "shopback": "ShopBack（返利）",
+      "shopee": "虾皮 Shopee",
+      "shopify": "Shopify（独立站）",
+      "shoprite": "ShopRite（美国超市）",
+      "signal": "Signal",
+      "singaporeair": "新加坡航空",
+      "skout": "Skout",
+      "skrill": "Skrill",
+      "skype": "Skype",
+      "snapchat": "Snapchat",
+      "sohu": "搜狐",
+      "sony": "索尼 Sony",
+      "soulapp": "Soul App",
+      "southwest": "西南航空",
+      "squareup": "Square",
+      "stash": "Stash",
+      "steam": "Steam",
+      "steamchina": "Steam 中国",
+      "step": "Step（青少年银行卡）",
+      "stockx": "StockX（球鞋交易）",
+      "stripe": "Stripe",
+      "suning": "苏宁",
+      "suno": "Suno（AI 音乐）",
+      "surveyjunkie": "Survey Junkie",
+      "swagbucks": "Swagbucks",
+      "taobao": "淘宝",
+      "target": "塔吉特 Target",
+      "telegram": "电报 Telegram",
+      "temu": "Temu",
+      "threads": "Threads",
+      "tide": "Tide",
+      "tiktok": "TikTok（国际版抖音）",
+      "tinder": "Tinder",
+      "transferwise": "Wise（原 TransferWise）",
+      "truthsocial": "Truth Social",
+      "twitch": "Twitch（直播）",
+      "twitter": "Twitter / X",
+      "uber": "优步 Uber / Uber Eats",
+      "ups": "UPS 快递",
+      "upwork": "Upwork",
+      "varo": "Varo",
+      "venmo": "Venmo",
+      "vercel": "Vercel",
+      "viber": "Viber",
+      "walmart": "沃尔玛",
+      "walmartmoneycard": "沃尔玛 MoneyCard",
+      "wayfair": "Wayfair（家居）",
+      "webmoney": "WebMoney",
+      "webull": "微牛 Webull",
+      "wechat": "微信 WeChat",
+      "weibo": "微博",
+      "westernunion": "Western Union（西联汇款）",
+      "whatsapp": "WhatsApp",
+      "wolt": "Wolt",
+      "worldremit": "WorldRemit",
+      "xiaohongshu": "小红书",
+      "xm": "XM（外汇）",
+      "yoomoney": "ЮMoney",
+      "youtube": "油管 YouTube",
+      "zalo": "Zalo（越南微信）",
+      "zellepay": "Zelle（转账）",
+      "zillow": "Zillow（房产）",
+      "zomato": "Zomato（印度外卖）",
+      "zoom": "Zoom 视频会议"
+  };
+
+  function trAppName(name) {
+    return String(name || '')
+      .replace(/\bRecommended\b/gi, '推荐')
+      .replace(/\bAvailable\b/gi, '可用')
+      .replace(/\bOnly\b/gi, '专用')
+      .replace(/\bUK\b/g, '英国')
+      .replace(/\bUS\b/g, '美国');
+  }
+
+  // 把项目（app 标识 + 上游显示名）转成界面显示名；英文界面保持原名
+  function appZh(key, rawName) {
+    const k = String(key || '').trim();
+    if (!k) return '';
+    const raw = String(rawName || '').trim();
+    if (lang !== 'zh') return raw && raw.toLowerCase() !== k.toLowerCase() ? raw : k;
+    const hit = APP_ZH[k.toLowerCase()];
+    let suffix = '';
+    const m = raw.match(/\(([^)]+)\)/);
+    if (m && /recommended|\+\d|\bUK\b|\bUS\b/i.test(m[1])) {
+      suffix = '（' + m[1].replace(/\bRecommended\b/gi, '推荐').replace(/\bUK\b/g, '英国').replace(/\bUS\b/g, '美国').replace(/\s+/g, ' ').trim() + '）';
+    }
+    if (hit) return hit + suffix;
+    return raw ? trAppName(raw) : k;
+  }
+
+  // 只有 app 标识时（短信记录、号码列表等），从已加载的项目列表里找原显示名
+  function appLabel(key) {
+    const k = String(key || '').trim();
+    if (!k) return '';
+    const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === k.toLowerCase());
+    return appZh(k, hit ? hit.name : '');
+  }
+
+  function appSearchText(a) {
+    return (String(a.app || '') + ' ' + String(a.name || '') + ' ' + appZh(a.app, a.name)).toLowerCase();
+  }
+
+  // 用户可能直接输入中文名（如“京东”），提交前换算回 app 标识
+  function resolveAppInput(value) {
+    const v = String(value || '').trim();
+    if (!v) return '';
+    const list = state.apps || [];
+    const exact = list.find((a) => String(a.app || '').toLowerCase() === v.toLowerCase());
+    if (exact) return exact.app;
+    const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === v.toLowerCase());
+    if (zhHit) return zhHit.app;
+    const prefix = list.find((a) => appZh(a.app, a.name).toLowerCase().startsWith(v.toLowerCase()));
+    if (prefix) return prefix.app;
+    return v;
+  }
+
   /* ------------------------------------------------------------------ *
    * 状态
    * ------------------------------------------------------------------ */
@@ -547,6 +964,8 @@
     appsRaw: null,
     appsLoading: false,
     appsError: null,
+    appsQuery: '',
+    appsLimit: 120,
     numbers: null,
     numbersLoading: false,
     numbersError: null,
@@ -1189,6 +1608,7 @@
     if (!isConfigured()) { renderPanel(); return; }
     state.appsLoading = true;
     state.appsError = null;
+    if (force) { state.appsLimit = 120; }
     renderPanel();
     try {
       const d = await api('/api/pingme/apps', { method: 'POST', body: {} });
@@ -1430,7 +1850,7 @@
     if (state.tab === 'get') panel.innerHTML = viewGet();
     else if (state.tab === 'numbers') panel.innerHTML = viewNumbers();
     else if (state.tab === 'inbox') panel.innerHTML = viewInbox();
-    else if (state.tab === 'apps') panel.innerHTML = viewApps();
+    else if (state.tab === 'apps') { panel.innerHTML = viewApps(); renderAppsGrid(); }
     else if (state.tab === 'wallet') panel.innerHTML = viewWallet();
     else panel.innerHTML = viewKyc();
     renderDrawer();
@@ -1439,7 +1859,7 @@
   function viewLockSmsItem(m) {
     const code = m.code || '';
     const metaBits = [];
-    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(m.app) + '</span>');
+    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(appLabel(m.app) || m.app) + '</span>');
     if (m.from) metaBits.push('<span>' + esc(t('inboxFrom')) + sep() + esc(m.from) + '</span>');
     const timeText = fmtTime(m.time) || fmtTime(m.receivedAt);
     if (timeText) metaBits.push('<span>' + esc(t('inboxTime')) + sep() + esc(timeText) + '</span>');
@@ -1491,9 +1911,10 @@
   }
 
   function viewGet() {
-    const options = (state.apps || []).map((a) =>
-      '<option value="' + esc(a.app) + '" label="' + esc(a.name) + '"></option>'
-    ).join('');
+    const options = (state.apps || []).map((a) => {
+      const label = appZh(a.app, a.name);
+      return '<option value="' + esc(a.app) + '" label="' + esc(label === a.app ? a.app : label + ' · ' + a.app) + '"></option>';
+    }).join('');
 
     let resultHtml = '';
     if (state.lockError) {
@@ -1501,7 +1922,7 @@
     }
     if (state.lockResult) {
       const r = state.lockResult;
-      let meta = '<span>' + esc(t('lockAppLabel')) + sep() + '<strong>' + esc(r.app) + '</strong></span>';
+      let meta = '<span>' + esc(t('lockAppLabel')) + sep() + '<strong>' + esc(appLabel(r.app) || r.app) + (appLabel(r.app) && appLabel(r.app) !== r.app ? ' · ' + esc(r.app) : '') + '</strong></span>';
       if (r.price !== null && r.price !== undefined && r.price !== '') {
         meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>$' + esc(r.price) + '</strong></span>';
       }
@@ -1570,11 +1991,12 @@
     const phone = String(n.phone || '');
     const app = String(n.app || '');
     const name = String(n.name || app || '');
+    const label = appZh(app, name || app);
     const subscribed = Number(n.subStatus) === 1;
     const key = numberKey(n);
 
     const meta = [];
-    meta.push('<span class="h-badge is-app">' + esc(name) + (app && app !== name ? ' · ' + esc(app) : '') + '</span>');
+    meta.push('<span class="h-badge is-app">' + esc(label) + (app && label !== app ? ' · ' + esc(app) : '') + '</span>');
     meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
     if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
     const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
@@ -1611,12 +2033,13 @@
     const phone = String(n.phone || '');
     const app = String(n.app || '');
     const name = String(n.name || app || '');
+    const label = appZh(app, name || app);
     const subscribed = Number(n.subStatus) === 1;
     const busy = state.busyAction === numberKey(n);
     const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
     const expireText = n.expireDate || n.expiredDate || n.expireAt || '';
     const note = numberNotes[phone] || '';
-    const appText = name + (app && app !== name ? ' (' + app + ')' : '');
+    const appText = label + (app && label !== app ? ' (' + app + ')' : '');
 
     overlay.innerHTML =
       '<aside class="drawer" role="dialog" aria-modal="true" aria-label="' + esc(t('drawerTitle')) + '">' +
@@ -1718,7 +2141,7 @@
   function viewMessageItem(m) {
     const code = m.code || '';
     const metaBits = [];
-    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(m.app) + '</span>');
+    if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(appLabel(m.app) || m.app) + '</span>');
     if (m.from) metaBits.push('<span>' + esc(t('inboxFrom')) + sep() + esc(m.from) + '</span>');
     if (m.to) metaBits.push('<span>' + esc(t('inboxTo')) + sep() + esc(m.to) + '</span>');
     const timeText = fmtTime(m.time) || fmtTime(m.receivedAt);
@@ -1744,6 +2167,48 @@
       '</div>';
   }
 
+  function appsFiltered() {
+    const q = String(state.appsQuery || '').trim().toLowerCase();
+    const all = state.apps || [];
+    if (!q) return all;
+    return all.filter((a) => appSearchText(a).indexOf(q) !== -1);
+  }
+
+  function renderAppsGrid() {
+    const wrap = $('#appsGrid');
+    if (!wrap) return;
+    const all = state.apps || [];
+    const list = appsFiltered();
+    const limit = Math.max(120, state.appsLimit || 120);
+    const shown = list.slice(0, limit);
+    wrap.innerHTML = shown.length
+      ? shown.map((a) => {
+          const zh = appZh(a.app, a.name);
+          const changed = zh !== a.name;
+          const sub = changed ? a.app + ' · ' + a.name : a.app;
+          return '<div class="app-card">' +
+            '<div>' +
+              '<div class="app-name" title="' + esc(zh) + '">' + esc(zh) + '</div>' +
+              '<div class="app-key" title="' + esc(sub) + '">' + esc(sub) + '</div>' +
+            '</div>' +
+            '<button class="h-btn h-btn-sm" type="button" data-action="use-app" data-app="' + esc(a.app) + '">' + esc(t('btnUseApp')) + '</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="h-state" style="grid-column:1/-1"><strong>' + esc(t('appsSearchEmpty')) + '</strong></div>';
+    const count = $('#appsCount');
+    if (count) {
+      count.textContent = state.appsQuery
+        ? t('appsMatch', { n: list.length })
+        : t('appsCount', { total: all.length, shown: shown.length });
+    }
+    const more = $('#appsMore');
+    if (more) {
+      more.innerHTML = list.length > shown.length
+        ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="more-apps">' + esc(t('btnMoreApps')) + '（' + (list.length - shown.length) + '）</button>'
+        : '';
+    }
+  }
+
   function viewApps() {
     if (state.status && !state.status.configured) return notConfiguredBlock();
     const toolbar =
@@ -1760,15 +2225,13 @@
         body += '<details class="h-details"><summary>' + esc(t('rawFallback')) + '</summary><pre>' + esc(JSON.stringify(state.appsRaw, null, 2)) + '</pre></details>';
       }
     } else {
-      body = '<div class="apps-grid">' + state.apps.map((a) =>
-        '<div class="app-card">' +
-          '<div>' +
-            '<div class="app-name">' + esc(a.name) + '</div>' +
-            '<div class="app-key">' + esc(a.app) + '</div>' +
-          '</div>' +
-          '<button class="h-btn h-btn-sm" type="button" data-action="use-app" data-app="' + esc(a.app) + '">' + esc(t('btnUseApp')) + '</button>' +
-        '</div>'
-      ).join('') + '</div>';
+      body =
+        '<div class="apps-search-row">' +
+          '<input id="appsSearch" class="apps-search" type="search" autocomplete="off" placeholder="' + esc(t('appsSearchPh')) + '" value="' + esc(state.appsQuery || '') + '" aria-label="' + esc(t('appsSearchPh')) + '">' +
+          '<span class="apps-count" id="appsCount"></span>' +
+        '</div>' +
+        '<div class="apps-grid" id="appsGrid"></div>' +
+        '<div class="apps-more" id="appsMore"></div>';
     }
     return toolbar + body;
   }
@@ -1880,15 +2343,25 @@
     loadTabData(tab, true);
   }
 
-  // 登录后把「验证码助手」区块提到页面最顶部；退出后还原回首屏下方原位置
+  // 登录后把「验证码助手」区块提到页面最顶部（右上角语言/用户栏保持在它上方）；退出后还原回首屏下方原位置
   function placeHelperAtTop(on) {
     const sec = $('#helperSection');
     const hero = document.querySelector('header.hero');
-    if (!sec || !hero || !document.body) return;
+    const inner = hero && hero.querySelector('.hero-inner');
+    const bar = hero && hero.querySelector('.lang-bar');
+    if (!sec || !hero || !inner || !bar || !document.body) return;
     if (on) {
-      if (document.body.firstElementChild !== sec) document.body.insertBefore(sec, document.body.firstElementChild);
-    } else if (hero.nextElementSibling !== sec) {
-      hero.parentNode.insertBefore(sec, hero.nextElementSibling);
+      if (bar.parentNode !== document.body) {
+        bar.classList.add('lang-bar-top');
+        document.body.insertBefore(bar, document.body.firstElementChild);
+      }
+      if (bar.nextElementSibling !== sec) document.body.insertBefore(sec, bar.nextElementSibling);
+    } else {
+      if (bar.parentNode !== inner) {
+        bar.classList.remove('lang-bar-top');
+        inner.insertBefore(bar, inner.firstElementChild);
+      }
+      if (hero.nextElementSibling !== sec) hero.parentNode.insertBefore(sec, hero.nextElementSibling);
     }
   }
 
@@ -1978,13 +2451,19 @@
     e.preventDefault();
     if (state.lockBusy) return;
     syncLockInputs();
-    const app = (state.lastApp || '').trim();
-    if (!app) {
+    const rawApp = (state.lastApp || '').trim();
+    if (!rawApp) {
       state.lockError = t('errAppRequired');
       state.lockResult = null;
       state.lockMessages = null;
       renderPanel();
       return;
+    }
+    const app = resolveAppInput(rawApp);
+    if (app !== rawApp) {
+      state.lastApp = app;
+      const appInput = $('#lockApp');
+      if (appInput) appInput.value = app;
     }
     state.lockBusy = true;
     state.lockError = null;
@@ -2287,7 +2766,8 @@
         if (action === 'clear-inbox-filter') { state.inboxFilterNumber = ''; state.messages = null; loadMessages(false); return; }
         if (action === 'refresh-numbers') { loadNumbers(true); return; }
         if (action === 'refresh-inbox') { loadMessages(false); return; }
-        if (action === 'refresh-apps') { loadApps(true); return; }
+        if (action === 'refresh-apps') { state.appsQuery = ''; loadApps(true); return; }
+        if (action === 'more-apps') { state.appsLimit = (state.appsLimit || 120) + 180; renderAppsGrid(); return; }
         if (action === 'refresh-billing') { loadBilling(true); return; }
         if (action === 'order-check') { checkAlipayOrder(btn.dataset.id || '', false); return; }
         if (action === 'reopen-pay') {
@@ -2314,11 +2794,18 @@
         else if (e.target && e.target.id === 'rechargeForm') submitRecharge(e);
         else if (e.target && e.target.id === 'kycForm') submitKyc(e);
       });
+      panel.addEventListener('input', (e) => {
+        if (!e.target || e.target.id !== 'appsSearch') return;
+        state.appsQuery = e.target.value || '';
+        state.appsLimit = 120;
+        renderAppsGrid();
+      });
       // 选了带「推荐英国 +44」标注的项目（如 chatgpt）时自动切到英国
       panel.addEventListener('change', (e) => {
         if (!e.target || e.target.id !== 'lockApp') return;
-        state.lastApp = e.target.value.trim();
-        const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === state.lastApp.toLowerCase());
+        const resolved = resolveAppInput(e.target.value);
+        state.lastApp = resolved;
+        const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
         if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || ''))) {
           const sel = $('#lockCountry');
           if (sel) sel.value = 'GB';

@@ -54,6 +54,7 @@ button{font-family:inherit}
 }
 .hero-inner{position:relative;max-width:1240px;margin:0 auto}
 .lang-bar{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding-top:26px}
+.lang-bar.lang-bar-top{max-width:1240px;margin:0 auto;padding:26px 24px 0}
 .lang-btn{
   display:inline-flex;align-items:center;gap:6px;
   border:1px solid rgba(230,152,74,.42);background:rgba(33,21,9,.72);
@@ -559,6 +560,12 @@ button{font-family:inherit}
 }
 @keyframes h-spin{to{transform:rotate(360deg)}}
 .apps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.apps-search-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+.apps-search{flex:1 1 260px;min-width:0;padding:9px 13px;border-radius:10px;border:1px solid rgba(230,152,74,.26);background:rgba(0,0,0,.3);color:var(--ink);font-size:13px;outline:none}
+.apps-search:focus{border-color:rgba(230,152,74,.62);box-shadow:0 0 0 3px rgba(230,152,74,.12)}
+.apps-search::placeholder{color:rgba(203,183,158,.62)}
+.apps-count{font-size:12px;color:var(--muted);white-space:nowrap}
+.apps-more{margin-top:12px;text-align:center}
 .app-card{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:11px 13px;border-radius:11px;
@@ -731,6 +738,7 @@ button{font-family:inherit}
 @media(max-width:680px){
   .hero{padding:0 16px 36px}
   .lang-bar{padding-top:16px}
+  .lang-bar.lang-bar-top{padding:16px 16px 0}
   .hero-heading{margin-top:8px}
   .hero-visual{margin-bottom:-10px}
   .hero-cta{padding:20px;border-radius:14px}
@@ -1328,6 +1336,6 @@ function renderSphere(now){
 
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
-<script src="helper.js?v=20261220d"></script>
+<script src="helper.js?v=20261220e"></script>
 </body>
 </html>
