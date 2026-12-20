@@ -134,7 +134,6 @@ tr:hover td{background:rgba(224,170,90,.04)}
 <div class="overlay show" id="loginOverlay">
   <div class="dialog">
     <h2>管理员登录</h2>
-    <p>管理员账号与密码以加盐哈希保存在数据库 <span class="mono">jm_admins</span> 表，登录会话同样入库；浏览器只保存 HttpOnly Cookie，12 小时有效。</p>
     <div class="field"><label for="adminEmail">管理员账号</label><input id="adminEmail" type="email" autocomplete="username" style="width:100%" placeholder="管理员邮箱"></div>
     <div class="field"><label for="adminPassword">密码</label><input id="adminPassword" type="password" autocomplete="current-password" style="width:100%" placeholder="管理员密码"></div>
     <div class="err" id="loginErr"></div>
@@ -154,6 +153,6 @@ tr:hover td{background:rgba(224,170,90,.04)}
 
 <div class="drawer" id="drawer"><div id="drawerBody"></div></div>
 <div class="toast" id="toast"></div>
-<script src="/admin.js"></script>
+<script src="/admin.js?v=20261220-1"></script>
 </body>
 </html>
