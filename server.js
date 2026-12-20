@@ -1619,12 +1619,14 @@ function bindNumber(phone, app, ownerId) {
     if (active) {
       if (active.ownerId === ownerId) {
         if (app && active.app !== app) active.app = app;
+        active.seenAt = Date.now();
         out = active;
         return;
       }
       active.to = Date.now();
     }
-    const rec = { id: 'n_' + rand(6), phone: p, app: String(app || ''), ownerId, from: Date.now(), to: null };
+    const now = Date.now();
+    const rec = { id: 'n_' + rand(6), phone: p, app: String(app || ''), ownerId, from: now, to: null, seenAt: now };
     s.numbers.push(rec);
     out = rec;
   });
@@ -1637,12 +1639,15 @@ function syncOwnedNumbers(upstreamNumbers, appFilter) {
     if (p) present.add(p);
   }
   const scope = String(appFilter || '').trim().toLowerCase();
+  const GRACE = 10 * 60 * 1000; // 上游列表有延迟/短暂缺失，10 分钟内不判定号码已失效
   mutate((s) => {
     const now = Date.now();
     for (const rec of s.numbers) {
       if (rec.to !== null) continue;
       if (scope && String(rec.app || '').toLowerCase() !== scope) continue;
-      if (!present.has(rec.phone)) rec.to = now;
+      if (present.has(rec.phone)) { rec.seenAt = now; continue; }
+      const lastSeen = Number(rec.seenAt || rec.from || 0);
+      if (!lastSeen || now - lastSeen >= GRACE) rec.to = now;
     }
   });
 }
@@ -1652,19 +1657,39 @@ function requireOwnedNumber(user, app, number) {
   if (rec.app && app && rec.app.toLowerCase() !== String(app).trim().toLowerCase()) throw new ApiError(400, 'app_mismatch', '号码与所选项目不匹配');
   return rec;
 }
-function resolveMessageOwner(phone, time) {
+function findNumberRecords(phone) {
   const p = normPhone(phone);
-  if (!p) return null;
-  const recs = db.numbers.filter((n) => n.phone === p);
+  if (!p) return [];
+  let recs = db.numbers.filter((n) => n.phone === p);
+  if (!recs.length && p.length >= 8) {
+    // 兼容上游回调里带/不带国家码（+1 / +44）的号码写法
+    const tail = p.slice(-9);
+    recs = db.numbers.filter((n) => {
+      const np = String(n.phone || '').replace(/\D/g, '');
+      if (!np || np.length < 8) return false;
+      return np.endsWith(tail) || p.endsWith(np) || np.endsWith(p);
+    });
+  }
+  return recs;
+}
+function resolveMessageOwner(phone, time) {
+  const recs = findNumberRecords(phone);
   if (!recs.length) return null;
   let ts = Date.parse(String(time || ''));
   if (!Number.isFinite(ts)) ts = Number.isFinite(Number(time)) ? Number(time) : NaN;
   if (Number.isFinite(ts)) {
-    const hit = recs.find((n) => ts >= n.from && (n.to === null || ts < n.to));
+    const hit = recs.find((n) => ts >= (n.from || 0) && (n.to === null || ts < n.to));
     if (hit) return hit.ownerId;
   }
   const active = recs.find((n) => n.to === null);
-  return active ? active.ownerId : null;
+  if (active) return active.ownerId;
+  // 记录已关闭（过期/释放），若短信在关闭后 24 小时内到达，仍归属最近一次持有人
+  const latest = recs.slice().sort((a, b) => (b.from || 0) - (a.from || 0))[0];
+  if (latest) {
+    const ref = Number.isFinite(ts) ? ts : Date.now();
+    if (!latest.to || ref - latest.to < 24 * 3600 * 1000) return latest.ownerId;
+  }
+  return null;
 }
 function trimMessages() {
   const counts = new Map();
@@ -1723,10 +1748,11 @@ function handleStatus(req, res) {
     const host = CONFIG.host === '0.0.0.0' || CONFIG.host === '::' ? '127.0.0.1' : CONFIG.host;
     return `http://${host}:${CONFIG.port}`;
   })();
+  const callbackUrl = base + '/api/pingme/callback' + (CONFIG.pingme.callbackToken ? '?token=' + encodeURIComponent(CONFIG.pingme.callbackToken) : '');
   sendJson(res, 200, {
     ok: true, configured: pingmeConfigured(), apiBase: CONFIG.pingme.base,
     callbackPath: '/api/pingme/callback',
-    callbackUrl: base + '/api/pingme/callback' + (CONFIG.pingme.callbackToken ? '?token=***' : ''),
+    callbackUrl,
     hasCallbackToken: Boolean(CONFIG.pingme.callbackToken),
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
@@ -1756,6 +1782,7 @@ async function handleLock(req, res) {
   if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
   if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
   const price = Number(db.settings.priceLock || 0);
+  if (!(price > 0)) throw new ApiError(503, 'pricing_missing', '资费尚未配置，暂不能获取号码，请联系管理员在后台设置价格');
   assertBillingActive(user, price);
   checkQuota(user);
   if (number) {
@@ -1808,6 +1835,7 @@ async function handleSub(req, res) {
   const { app, number } = readSubParams(await readJsonBody(req));
   requireOwnedNumber(user, app, number);
   const price = Number(db.settings.priceSub || 0);
+  if (!(price > 0)) throw new ApiError(503, 'pricing_missing', '订阅资费尚未配置，暂不能订阅，请联系管理员在后台设置价格');
   assertBillingActive(user, price);
   await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number } });
   charge(user.id, 'sub', price, number, `订阅 ${app}`);
@@ -1848,14 +1876,18 @@ function handleMessages(req, res, url) {
 }
 async function handleCallback(req, res, url) {
   const token = CONFIG.pingme.callbackToken;
-  if (token && url.searchParams.get('token') !== token) return sendJson(res, 401, { retcode: 403, retmsg: 'invalid token' });
+  const got = url.searchParams.get('token') || String(req.headers['x-callback-token'] || '');
+  if (token && got !== token) {
+    console.warn('[pingme/callback] token mismatch, ip=', (req.headers['x-forwarded-for'] || req.socket && req.socket.remoteAddress || '').toString().slice(0, 60));
+    return sendJson(res, 401, { retcode: 403, retmsg: 'invalid token' });
+  }
   const body = await readJsonBody(req, MAX_CALLBACK_BODY);
-  const text = String(body.text || '').trim();
-  const app = String(body.app || '').trim();
-  const to = String(body.to || '').trim();
-  const from = String(body.from || '').trim();
-  const time = String(body.time || '').trim();
-  const userId = String(body.userId || '').trim();
+  const text = String(body.text !== undefined ? body.text : (body.content !== undefined ? body.content : (body.msg !== undefined ? body.msg : (body.message || '')))).trim();
+  const app = String(body.app || body.appName || '').trim();
+  const to = String(body.to !== undefined ? body.to : (body.receiver !== undefined ? body.receiver : (body.phone !== undefined ? body.phone : (body.number || '')))).trim();
+  const from = String(body.from !== undefined ? body.from : (body.sender !== undefined ? body.sender : (body.msisdn || ''))).trim();
+  const time = String(body.time || body.date || body.timestamp || '').trim();
+  const userId = String(body.userId || body.user_id || '').trim();
   if (CONFIG.pingme.userId && userId && userId !== CONFIG.pingme.userId) return sendJson(res, 200, { retcode: 0, retmsg: 'success' });
   if (text || to) {
     const sig = [app, from, to, text, time].join('|');
@@ -1863,6 +1895,7 @@ async function handleCallback(req, res, url) {
     if (!db.messages.some((m) => m.id === id)) {
       const ownerId = resolveMessageOwner(to, time);
       const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
+      if (!ownerId) console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
       mutate((s) => {
         s.messages.push({
           id, app, from, to, text, time, userId, ownerId,

@@ -257,15 +257,15 @@
     $('#content').innerHTML = `
       <div class="panel"><h2>资费与额度</h2>
         <div class="grid2">
-          ${f('priceLock', '获取号码（分）', '例如 50 = ¥0.50/次')}
-          ${f('priceSub', '订阅月租（分）', '例如 100 = ¥1.00/月')}
-          ${f('priceSms', '每条短信（分）', '例如 10 = ¥0.10/条')}
+          ${f('priceLock', '获取号码（分）', '例如 500 = ¥5.00/次；不能为 0，否则用户无法获取号码')}
+          ${f('priceSub', '订阅月租（分）', '例如 500 = ¥5.00/月；不能为 0，否则用户无法订阅')}
+          ${f('priceSms', '每条短信（分）', '例如 80 = ¥0.80/条；每条收到的短信按此扣费，0 表示不收')}
           ${f('quotaDailyLock', '每日获取号码上限', '0 表示不限制')}
           ${f('quotaMaxNumbers', '同时持有号码上限', '0 表示不限制')}
           ${f('arrearsLimit', '欠费阈值（分）', '余额低于该值视为欠费停用')}
         </div>
         <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
-        <p class="hint">所有扣费都在服务端完成；前台无法修改价格。修改后即时生效。</p>
+        <p class="hint">所有扣费都在服务端完成；前台无法修改价格。获取号码、订阅的价格必须大于 0，否则对应功能会暂停；修改后即时生效。</p>
       </div>`;
   }
 

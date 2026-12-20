@@ -544,6 +544,30 @@
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
+  // 号码展示：把国家码（+1 / +44）单独拆成前缀标签，不与号码连在一起；底层数据与复制值仍为纯数字
+  function splitPhone(raw) {
+    const s = String(raw === null || raw === undefined ? '' : raw).trim();
+    const digits = s.replace(/\D/g, '');
+    if (!digits) return { cc: '', local: s };
+    if (digits.length === 11 && digits.charAt(0) === '1') return { cc: '+1', local: digits.slice(1) };
+    if (digits.length === 12 && digits.slice(0, 2) === '44') return { cc: '+44', local: digits.slice(2) };
+    return { cc: '', local: digits };
+  }
+  function groupLocal(cc, local) {
+    if (cc === '+1' && local.length === 10) return local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6);
+    if (cc === '+44' && local.length === 10) return local.slice(0, 4) + ' ' + local.slice(4);
+    return local;
+  }
+  function phoneHtml(raw) {
+    const p = splitPhone(raw);
+    if (!p.cc) return '<span class="phone-local">' + esc(p.local) + '</span>';
+    return '<span class="phone-cc">' + esc(p.cc) + '</span><span class="phone-local">' + esc(groupLocal(p.cc, p.local)) + '</span>';
+  }
+  function phoneText(raw) {
+    const p = splitPhone(raw);
+    return p.cc ? p.cc + ' ' + groupLocal(p.cc, p.local) : p.local;
+  }
+
   /* 常见平台中文名：仅用于展示，接口仍使用原始项目标识（如 jd / chatgpt） */
   const APP_ZH = {
       "7-eleven": "7-11 便利店",
@@ -1542,7 +1566,8 @@
 
   function callbackUrl() {
     const cfg = state.status || {};
-    return (cfg.callbackUrl || location.origin + (cfg.callbackPath || '/api/pingme/callback')) + (cfg.hasCallbackToken && !(cfg.callbackUrl || '').includes('token=') ? '?token=***' : '');
+    if (cfg.callbackUrl) return cfg.callbackUrl;
+    return location.origin + (cfg.callbackPath || '/api/pingme/callback');
   }
 
   function renderVerifyBanner() {
@@ -1587,7 +1612,7 @@
       notice.hidden = false;
       const foot = esc(t('noticeOffFoot'))
         .replace('{base}', esc(state.status.apiBase || 'https://api.pingmeapp.net'))
-        .replace('{cb}', esc(location.origin + state.status.callbackPath + (state.status.hasCallbackToken ? '?token=***' : '')));
+        .replace('{cb}', esc(state.status.callbackUrl || (location.origin + state.status.callbackPath)));
       notice.innerHTML =
         '<strong>' + esc(t('noticeOffTitle')) + '</strong>' +
         '<p>' + t('noticeOffBody') + '</p>' +
@@ -1932,7 +1957,7 @@
       resultHtml +=
         '<div class="lock-result">' +
           '<div class="lock-result-main">' +
-            '<div class="lock-number"><span>' + esc(r.number) + '</span>' +
+            '<div class="lock-number">' + phoneHtml(r.number) +
               '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(r.number) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
             '</div>' +
             '<div class="lock-meta">' + meta + '</div>' +
@@ -2006,7 +2031,7 @@
     return '' +
       '<div class="h-item" role="button" tabindex="0" data-action="open-number" data-key="' + esc(key) + '">' +
         '<div class="h-item-main">' +
-          '<div class="h-item-phone"><span>' + esc(phone) + '</span>' +
+          '<div class="h-item-phone">' + phoneHtml(phone) +
             '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
           '</div>' +
           '<div class="h-item-meta">' + meta.join('') + '</div>' +
@@ -2046,7 +2071,7 @@
         '<div class="drawer-head">' +
           '<div class="drawer-avatar" aria-hidden="true">' + esc((name || 'J').charAt(0).toUpperCase()) + '</div>' +
           '<div class="drawer-head-main">' +
-            '<div class="drawer-phone"><span>' + esc(phone) + '</span>' +
+            '<div class="drawer-phone">' + phoneHtml(phone) +
               '<button class="copy-btn" type="button" data-action="copy" data-copy="' + esc(phone) + '" aria-label="' + esc(t('btnCopy')) + '" title="' + esc(t('btnCopy')) + '">' + ICON_COPY + '</button>' +
             '</div>' +
             '<div class="drawer-sub">' + esc(appText) + '</div>' +
@@ -2127,7 +2152,7 @@
         '<button class="h-link-btn" type="button" data-action="copy-callback">' + esc(t('inboxCopyCb')) + '</button>' +
       '</div>';
     const filterChip = state.inboxFilterNumber
-      ? '<div class="h-filter"><span>' + esc(t('inboxFilter', { number: state.inboxFilterNumber })) + '</span>' +
+      ? '<div class="h-filter"><span>' + esc(t('inboxFilter', { number: phoneText(state.inboxFilterNumber) })) + '</span>' +
         '<button type="button" data-action="clear-inbox-filter">' + esc(t('clearFilter')) + '</button></div>'
       : '';
     let body;
@@ -2143,7 +2168,7 @@
     const metaBits = [];
     if (m.app) metaBits.push('<span class="h-badge is-app">' + esc(appLabel(m.app) || m.app) + '</span>');
     if (m.from) metaBits.push('<span>' + esc(t('inboxFrom')) + sep() + esc(m.from) + '</span>');
-    if (m.to) metaBits.push('<span>' + esc(t('inboxTo')) + sep() + esc(m.to) + '</span>');
+    if (m.to) metaBits.push('<span>' + esc(t('inboxTo')) + sep() + phoneHtml(m.to) + '</span>');
     const timeText = fmtTime(m.time) || fmtTime(m.receivedAt);
     if (timeText) metaBits.push('<span>' + esc(t('inboxTime')) + sep() + esc(timeText) + '</span>');
 
