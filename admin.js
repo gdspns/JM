@@ -13,7 +13,6 @@
     overview: ['总览', '运营数据与系统状态'],
     users: ['用户管理', '创建账号、启停、调整余额、重置密码'],
     orders: ['充值订单', '人工订单确认与支付宝官方查单'],
-    kyc: ['实名审核', '审核用户提交的实名资料'],
     ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
     audit: ['审计日志', '关键操作记录'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
@@ -152,7 +151,7 @@
         <div class="card"><div class="k">累计充值</div><div class="v">${esc(o.totalRechargedText)}</div></div>
         <div class="card"><div class="k">累计消费</div><div class="v">${esc(o.consumedText)}</div></div>
         <div class="card"><div class="k">用户余额合计</div><div class="v">${esc(o.totalBalanceText)}</div></div>
-        <div class="card"><div class="k">待处理</div><div class="v small">订单 ${o.pendingOrders} · 实名 ${o.pendingKyc}</div></div>
+        <div class="card"><div class="k">待处理</div><div class="v small">订单 ${o.pendingOrders}</div></div>
         <div class="card"><div class="k">欠费用户</div><div class="v">${o.arrearsUsers}</div></div>
         <div class="card"><div class="k">短信记录</div><div class="v">${o.messages}</div></div>
       </div>
@@ -206,24 +205,6 @@
       <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账</span></h2>
         <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
-      </div>`;
-  }
-
-  async function renderKyc() {
-    const [d, u] = await Promise.all([api('/api/admin/kyc?limit=300'), api('/api/admin/users?limit=500')]);
-    const emails = {};
-    u.users.forEach((x) => { emails[x.id] = x.email; });
-    const rows = d.kyc.map((k) => `<tr>
-      <td class="mono">${esc(k.id)}</td><td>${esc(emails[k.userId] || k.userId)}</td>
-      <td>${esc(k.realName)}</td><td>${esc(k.masked)}</td><td>${esc(k.phone)}</td>
-      <td>${statusTag(k.status)}</td><td>${fmtTime(k.createdAt)}</td>
-      <td>${k.status === 'pending'
-        ? `<button class="btn sm" data-action="kyc-approve" data-id="${esc(k.id)}">通过</button><button class="btn sm danger" data-action="kyc-reject" data-id="${esc(k.id)}">拒绝</button>`
-        : esc(k.note || '—')}</td></tr>`).join('');
-    $('#content').innerHTML = `
-      <div class="panel"><h2>实名审核</h2>
-        <div class="table-wrap"><table><thead><tr><th>记录</th><th>用户</th><th>姓名</th><th>证件</th><th>手机号</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="8">${empty('暂无实名资料')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
 
@@ -393,7 +374,6 @@
       if (state.section === 'overview') await renderOverview();
       else if (state.section === 'users') await renderUsers();
       else if (state.section === 'orders') await renderOrders();
-      else if (state.section === 'kyc') await renderKyc();
       else if (state.section === 'ledger') await renderLedger();
       else if (state.section === 'audit') await renderAudit();
       else if (state.section === 'settings') await renderSettings();
@@ -412,7 +392,6 @@
       const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
       openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
         <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)}　注册：${fmtTime(u.createdAt)}</p>
-        ${block('实名认证', d.kyc ? `<tr><td>${esc(d.kyc.realName)}</td><td>${esc(d.kyc.masked)}</td><td>${statusTag(d.kyc.status)}</td></tr>` : '', ['姓名', '证件', '状态'])}
         ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${n.to === null ? '持有中' : '已释放'}</td></tr>`).join(''), ['平台', '号码', '状态'])}
         ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
         ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);
@@ -466,12 +445,6 @@
         const d = await api('/api/admin/order/query', { method: 'POST', body: { orderId: id } });
         toast(d.paid ? '官方确认已到账，余额已入账' : '未到账（' + (d.tradeStatus || '未知') + '）', d.paid ? 'good' : 'bad');
         render();
-      } else if (action === 'kyc-approve' || action === 'kyc-reject') {
-        openModal(action === 'kyc-approve' ? '通过实名认证' : '拒绝实名认证', '填写审核备注（可选）', `
-          <div class="field"><label>备注</label><input id="kycNote" style="width:100%"></div>`, async () => {
-          await api('/api/admin/kyc/review', { method: 'POST', body: { kycId: id, action: action === 'kyc-approve' ? 'approve' : 'reject', note: $('#kycNote').value.trim() } });
-          closeModal(); toast('审核完成', 'good'); render();
-        });
       } else if (action === 'export-csv') {
         const resp = await fetch('/api/admin/reconcile?format=csv', { credentials: 'same-origin' });
         if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);

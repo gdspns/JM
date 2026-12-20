@@ -33,7 +33,6 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `ADMIN_TOKEN` | 旧版管理端接口口令，仍兼容（Header `x-admin-token`） |
 | `REQUIRE_EMAIL_VERIFY` | 已停用：注册时已校验邮箱验证码，注册后可直接登录，无需二次邮箱验证 |
 | `CAPTCHA_REQUIRED` | 是否启用图形验证码，默认 1 |
-| `KYC_REQUIRED` | 是否强制实名后才能接码，默认 0 |
 | `AGREEMENT_VERSION` | 用户协议版本，注册时需同意该版本 |
 | `BANNED_APPS` / `COMPLIANCE_KEYWORDS` | 禁止接码项目与短信合规关键词 |
 | `MAIL_DRIVER` | `console`（开发）/ `webhook` / `smtp` |
@@ -53,7 +52,6 @@ node server.js           # 默认 http://127.0.0.1:3000
 ### 账号与合规
 - 邮箱验证、找回密码（邮箱验证码）、图形验证码、注册/登录/发信限流、操作审计日志。
 - 用户协议 `/terms.html`、隐私政策 `/privacy.html`，注册时必须勾选同意并记录协议版本。
-- 实名认证：用户提交姓名与证件号（服务端只保存哈希与后四位），管理员审核。
 - 内容合规：命中关键词的短信不会展示验证码；可配置禁止接码的项目标识。
 
 ### 计费体系
@@ -64,7 +62,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 价格与额度可由管理员在运行时调整，无需改代码。
 
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单、实名审核、流水对账与 CSV 导出、审计日志、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件与支付宝配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单、流水对账与 CSV 导出、审计日志、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件与支付宝配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
 
 ### Supabase 分表数据库（生产使用）
 1. 在 Supabase 控制台 **SQL Editor** 执行 `supabase/schema.sql`（可重复执行），创建所有业务表并开启 RLS（无策略，公开密钥无法读写）。
@@ -79,7 +77,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `jm_orders` | 充值订单 |
 | `jm_ledger` | 余额流水（充值/扣费/调整） |
 | `jm_numbers` / `jm_messages` | 号码归属 / 短信验证码记录 |
-| `jm_codelog` / `jm_kyc` / `jm_audit` | 邮箱验证码 / 实名资料 / 审计日志 |
+| `jm_codelog` / `jm_audit` | 邮箱验证码 / 审计日志 |
 | `jm_settings` | 资费与额度配置 |
 
 3. 在 **Settings → API** 取得 Project URL（`https://xxx.supabase.co`）与 `sb_secret_` 开头的 secret key，填到 `.env` 的 `SUPABASE_URL` / `SUPABASE_SECRET_KEY`，重启服务；`JM_STORE=auto` 会自动切换到 Supabase，也可显式设 `supabase`。
@@ -92,7 +90,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 - `node:sqlite` 存储（Node 22.5+，WAL + 跨进程文件锁），老版本 Node 自动回退 JSON 文件；配置 Supabase 后由外部 PostgreSQL 分表接管。
 - 反向代理后支持 `X-Forwarded-Proto` Secure Cookie、真实 IP、HSTS。
 - 短信回调支持 token 校验；公网部署必须配置 `PINGME_CALLBACK_TOKEN` 与 `PUBLIC_BASE_URL`。
-- 邮件、实名资料、余额流水全部服务端保存；敏感文件（`server.js`/`.env`/`data/`）不对外暴露。
+- 邮件发送记录、余额流水等业务数据全部服务端保存；敏感文件（`server.js`/`.env`/`data/`）不对外暴露。
 
 ### 宝塔单机生产部署（jm.ip520.top）
 固定环境约定（Supervisor 以 `www` 用户运行 `node server.js`，工作目录为站点根）：
@@ -186,7 +184,6 @@ server {
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
 - `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`）
 - `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账）
-- `GET /api/kyc/me`、`POST /api/kyc/submit`
 - `GET /api/pingme/status`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
 
 ### 回调
@@ -199,12 +196,12 @@ server {
 - `POST /api/admin/password`（body `{currentPassword,newPassword}`，修改当前登录管理员密码并使其他设备会话失效）
 - `GET /api/admin/admins`、`POST /api/admin/admins`（新增管理员）、`POST /api/admin/admins/reset-password`、`POST /api/admin/admins/status`（启用/停用）
 - `GET /api/admin/overview`、`GET /api/admin/config`（邮件/支付/PingMe 配置状态，密钥不下发）
-- `GET /api/admin/users`、`/orders`、`/ledger`、`/kyc`、`/audit`
+- `GET /api/admin/users`、`/orders`、`/ledger`、`/audit`
 - `POST /api/admin/order/confirm`、`/order/reject`（仅人工订单，body `{orderId}`）
 - `POST /api/admin/order/query`（支付宝官方查单，body `{orderId}`）
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
 - `GET /api/admin/user/detail?userId=...`
-- `POST /api/admin/mail/test`（body `{email}`），`POST /api/admin/kyc/review`（body `{kycId, action, note}`）
+- `POST /api/admin/mail/test`（body `{email}`）
 - `POST /api/admin/settings`（body 可含 `priceSub/priceSms/quotaDailyLock/quotaMaxNumbers/arrearsLimit`，单位分；`priceLock` 已废弃，获取号码固定免费）
 - `GET /api/admin/reconcile?from=...&to=...&format=csv`（CSV 对账导出）
 
@@ -252,5 +249,5 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 - 支付宝：需要企业/个体工商户资质、开放平台应用与签约；上线前用沙箱完成完整支付/回调/退款对账演练，并确认回调公网可达。
 - 邮件发送渠道：生产环境请配置 `MAIL_DRIVER=webhook` 或 `smtp`，不要使用 `console`；邮箱用授权码而非登录密码。
 - 退款：目前未实现支付宝退款接口；如需退款需补充 `alipay.trade.refund` 与对应流水。
-- 经营资质、实名/反诈/内容合规要求以当地法规与平台政策为准。
+- 经营资质、反诈与内容合规要求以当地法规与平台政策为准。
 - 多实例水平扩展时，当前「内存缓存 + 增量写库」适合单实例部署；多实例并发写需要改为无状态直连数据库或加分布式锁（Redis）。SQLite + 文件锁适合单实例/小规模多实例共享磁盘。

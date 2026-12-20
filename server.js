@@ -6,12 +6,12 @@
  *
  * 能力：
  *  1. 静态托管 index.html / helper.js / assets/* / 协议页
- *  2. 用户注册、登录、退出、会话查询、邮箱验证、找回密码、实名认证、审计日志
+ *  2. 用户注册、登录、退出、会话查询、邮箱验证、找回密码、审计日志
  *  3. 计费体系：余额、订单、扣费流水、额度、欠费停用、对账
  *  4. 支付宝官方网关：RSA2 签名、电脑/手机网站支付、扫码、异步通知验签、主动查单
  *  5. PingMe 验证码小助手 API 代理（x-app-key / userId 只从环境变量读取，绝不下发到浏览器）
  *  6. 短信回调接收与验证码记录存储（含内容合规过滤）
- *  7. 管理端接口（ADMIN_TOKEN）：用户/订单/流水/实名/对账/配置/邮件/支付
+ *  7. 管理端接口（管理员会话 / ADMIN_TOKEN）：用户/订单/流水/对账/配置/邮件/支付
  *
  * 存储：node:sqlite（Node 22.5+）优先，旧版 Node 回退到原子写入的 JSON 文件。
  * 启动：node server.js
@@ -80,7 +80,6 @@ const CONFIG = {
     // 登录后的二次邮箱验证已取消：注册时已校验邮箱验证码，注册成功即视为已验证
     requireEmailVerify: false,
     captchaRequired: /^(1|true|yes)$/i.test(process.env.CAPTCHA_REQUIRED || '1'),
-    kycRequired: /^(1|true|yes)$/i.test(process.env.KYC_REQUIRED || '0'),
     bannedApps: String(process.env.BANNED_APPS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
     bannedWords: String(process.env.COMPLIANCE_KEYWORDS || '博彩,赌博,色情,诈骗,洗钱,贷款,刷单').split(',').map((s) => s.trim()).filter(Boolean),
     agreementVersion: (process.env.AGREEMENT_VERSION || '2026-12-20').trim()
@@ -577,42 +576,6 @@ async function handleResetPassword(req, res) {
 }
 
 /* ------------------------------------------------------------------ *
- * 实名认证（KYC）
- * ------------------------------------------------------------------ */
-function maskId(idNumber) {
-  const s = String(idNumber || '').replace(/\s/g, '');
-  return s.length > 8 ? s.slice(0, 4) + '**********' + s.slice(-4) : '****';
-}
-async function handleKycSubmit(req, res) {
-  const user = requireUser(req);
-  const body = await readJsonBody(req);
-  const realName = String(body.realName || '').trim().slice(0, 40);
-  const idNumber = String(body.idNumber || '').replace(/\s/g, '').slice(0, 40);
-  const phone = String(body.phone || '').replace(/\D/g, '').slice(0, 20);
-  if (realName.length < 2) throw new ApiError(400, 'invalid_name', '请输入真实姓名');
-  if (idNumber.length < 8) throw new ApiError(400, 'invalid_id', '请输入有效证件号码');
-  if (!/^1\d{10}$/.test(phone)) throw new ApiError(400, 'invalid_phone', '请输入有效的手机号');
-  const existing = db.kyc.find((k) => k.userId === user.id);
-  if (existing && existing.status === 'pending') throw new ApiError(409, 'kyc_pending', '实名资料正在审核中');
-  if (existing && existing.status === 'approved') throw new ApiError(409, 'kyc_approved', '实名认证已通过');
-  const rec = {
-    id: 'k_' + rand(6), userId: user.id, realName,
-    idLast4: idNumber.slice(-4), idHash: sha(idNumber), masked: maskId(idNumber), phone,
-    status: 'pending', note: '', createdAt: Date.now(), reviewedAt: 0
-  };
-  mutate((s) => { s.kyc.push(rec); });
-  audit(user.id, 'kyc_submit', '提交实名认证', req);
-  sendJson(res, 200, { ok: true, kyc: publicKyc(rec) });
-}
-function publicKyc(k) {
-  return k ? { id: k.id, realName: k.realName, masked: k.masked, phone: k.phone, status: k.status, note: k.note, createdAt: k.createdAt, reviewedAt: k.reviewedAt } : null;
-}
-function handleKycMe(req, res) {
-  const user = requireUser(req);
-  sendJson(res, 200, { ok: true, kyc: publicKyc(db.kyc.find((k) => k.userId === user.id)) });
-}
-
-/* ------------------------------------------------------------------ *
  * 计费体系：余额 / 订单 / 流水 / 额度 / 欠费停用 / 对账
  * ------------------------------------------------------------------ */
 function walletOf(userId) {
@@ -622,10 +585,6 @@ function walletOf(userId) {
 function assertBillingActive(user, costFen) {
   if (user.status !== 'active') throw new ApiError(403, 'account_suspended', '账号已被停用');
   if (user.arrears) throw new ApiError(402, 'arrears', '账号欠费已停用，请先充值');
-  if (CONFIG.compliance.kycRequired) {
-    const kyc = db.kyc.find((k) => k.userId === user.id && k.status === 'approved');
-    if (!kyc) throw new ApiError(403, 'kyc_required', '请先完成实名认证');
-  }
   if (costFen > 0 && Number(user.balanceFen || 0) < costFen) {
     throw new ApiError(402, 'insufficient_balance', '余额不足，请先充值');
   }
@@ -726,9 +685,7 @@ function handleBillingSummary(req, res) {
     quota: { dailyLock: Number(s.quotaDailyLock || 0), maxNumbers: Number(s.quotaMaxNumbers || 0) },
     usage: { lockedToday: lockCountToday(user.id), activeNumbers: activeOwnerCount(user.id) },
     canReceiveSms: !smsGate(user).gated,
-    smsFeeFen: Number(s.priceSms || 0),
-    kycRequired: CONFIG.compliance.kycRequired,
-    kycStatus: (db.kyc.find((k) => k.userId === user.id) || {}).status || 'none'
+    smsFeeFen: Number(s.priceSms || 0)
   });
 }
 function handleLedger(req, res, url) {
@@ -1144,7 +1101,6 @@ function handleAdminOverview(req, res) {
     totalRechargedFen: totalRecharged, totalRechargedText: fenYuan(totalRecharged),
     consumedFen: consumed, consumedText: fenYuan(consumed),
     pendingOrders: db.orders.filter((o) => o.status === 'pending').length,
-    pendingKyc: db.kyc.filter((k) => k.status === 'pending').length,
     arrearsUsers: db.users.filter((u) => u.arrears).length,
     store: store.kind
   });
@@ -1155,7 +1111,6 @@ function handleAdminList(req, res, url, kind) {
   if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) }));
   else if (kind === 'orders') list = db.orders.slice().reverse();
   else if (kind === 'ledger') list = db.ledger.slice().reverse();
-  else if (kind === 'kyc') list = db.kyc.slice().reverse().map(publicKyc);
   else if (kind === 'audit') list = db.audit.slice().reverse();
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
   sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });
@@ -1181,19 +1136,6 @@ function handleAdminOrder(req, res, body, action) {
     });
   }
   audit(order.userId, 'order_' + action, `订单 ${order.id} ${action}`, req);
-  sendJson(res, 200, { ok: true });
-}
-function handleAdminKyc(req, res, body, action) {
-  requireAdmin(req);
-  const kyc = db.kyc.find((k) => k.id === body.kycId);
-  if (!kyc || kyc.status !== 'pending') throw new ApiError(404, 'kyc_not_pending', '待审核资料不存在');
-  mutate((s) => {
-    const k = s.kyc.find((x) => x.id === kyc.id);
-    k.status = action === 'approve' ? 'approved' : 'rejected';
-    k.note = String(body.note || '').slice(0, 200);
-    k.reviewedAt = Date.now();
-  });
-  audit(kyc.userId, 'kyc_' + action, `实名审核 ${action}`, req);
   sendJson(res, 200, { ok: true });
 }
 function handleAdminUser(req, res, body, action) {
@@ -1483,7 +1425,6 @@ function handleAdminUserDetail(req, res, url) {
   sendJson(res, 200, {
     ok: true,
     user: publicUser(user),
-    kyc: publicKyc(db.kyc.find((k) => k.userId === user.id)),
     numbers: db.numbers.filter((n) => n.ownerId === user.id).slice(-30).reverse(),
     orders: db.orders.filter((o) => o.userId === user.id).slice().reverse().slice(0, 30),
     ledger: db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, 30),
@@ -1887,19 +1828,10 @@ function serveStatic(req, res, rawPath) {
  * ------------------------------------------------------------------ */
 function handleStatus(req, res) {
   requireUser(req);
-  const base = CONFIG.publicBaseUrl || (() => {
-    const host = CONFIG.host === '0.0.0.0' || CONFIG.host === '::' ? '127.0.0.1' : CONFIG.host;
-    return `http://${host}:${CONFIG.port}`;
-  })();
-  const callbackUrl = base + '/api/pingme/callback' + (CONFIG.pingme.callbackToken ? '?token=' + encodeURIComponent(CONFIG.pingme.callbackToken) : '');
   sendJson(res, 200, {
     ok: true, configured: pingmeConfigured(), apiBase: CONFIG.pingme.base,
-    callbackPath: '/api/pingme/callback',
-    callbackUrl,
-    hasCallbackToken: Boolean(CONFIG.pingme.callbackToken),
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
-    kycRequired: CONFIG.compliance.kycRequired,
     mailDriver: mailer.getConfig().driver,
     prices: {
       lockText: fenYuan(0), subText: fenYuan(db.settings.priceSub), smsText: fenYuan(db.settings.priceSms)
@@ -2192,9 +2124,6 @@ async function handleApi(req, res, url) {
     'POST /api/auth/logout': () => handleLogout(req, res),
     'GET /api/auth/me': () => handleMe(req, res),
 
-    'POST /api/kyc/submit': () => handleKycSubmit(req, res),
-    'GET /api/kyc/me': () => handleKycMe(req, res),
-
     'GET /api/billing/summary': () => handleBillingSummary(req, res),
     'GET /api/billing/ledger': () => handleLedger(req, res, url),
     'GET /api/billing/orders': () => handleOrders(req, res),
@@ -2213,15 +2142,10 @@ async function handleApi(req, res, url) {
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
     'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
-    'GET /api/admin/kyc': () => handleAdminList(req, res, url, 'kyc'),
     'GET /api/admin/audit': () => handleAdminList(req, res, url, 'audit'),
     'GET /api/admin/reconcile': () => handleAdminReconcile(req, res, url),
     'POST /api/admin/order/confirm': async () => handleAdminOrder(req, res, await bodyFor(), 'confirm'),
     'POST /api/admin/order/reject': async () => handleAdminOrder(req, res, await bodyFor(), 'reject'),
-    'POST /api/admin/kyc/review': async () => {
-      const b = await bodyFor();
-      return handleAdminKyc(req, res, b, b.action === 'reject' ? 'reject' : 'approve');
-    },
     'POST /api/admin/user/suspend': async () => handleAdminUser(req, res, await bodyFor(), 'suspend'),
     'POST /api/admin/user/activate': async () => handleAdminUser(req, res, await bodyFor(), 'activate'),
     'POST /api/admin/user/adjust': async () => handleAdminUser(req, res, await bodyFor(), 'adjust'),

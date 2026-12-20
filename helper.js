@@ -77,15 +77,12 @@
       statusError: '接口连接异常',
       noticeOffTitle: '接口 Key 尚未配置（功能已做好，审核通过后填环境变量即可）',
       noticeOffBody: '等 PingMe 审核通过后，在项目根目录新建 <code class="inline">.env</code> 文件（可复制 .env.example），填入下面两项并重启 <code class="inline">node server.js</code>，无需修改任何代码：',
-      noticeOffFoot: '当前上游地址：{base}　·　短信回调地址（POST）：{cb}',
       tabGet: '获取号码',
       tabNumbers: '我的号码',
       tabInbox: '验证码记录',
       tabApps: '项目列表',
       tabWallet: '钱包 / 账单',
-      tabKyc: '实名认证',
       menuWallet: '钱包 / 账单',
-      menuKyc: '实名认证',
 
       getDesc: '选择项目与国家/地区后免费获取号码；接收短信按条计费（余额不足时号码会打码并提示充值，号码不好用可免费重新获取）。',
       labelApp: '项目 / 应用',
@@ -107,7 +104,6 @@
       lockSubscribed: '已订阅（按月自动续费）',
       lockSmsTitle: '以下将显示您收到的验证码短信：',
       lockSmsEmpty: '等待验证码短信… 在目标 App/网站输入上面的号码并请求发送验证码，收到后会自动显示在这里。',
-      lockSmsWaitingHint: '一直收不到？请确认 PingMe 后台的短信回调地址为 {cb}',
       lockSmsLoading: '正在加载短信…',
       lockSmsError: '短信加载失败：{msg}',
       btnNewNumber: '换个新号试试',
@@ -159,13 +155,9 @@
       dwUnsub: '取消订阅',
       dwSub: '订阅号码（自动续费）',
 
-      inboxDesc: '验证码短信由 PingMe 回调推送并保存在本服务中，仅展示你名下号码收到的短信，每 5 秒自动刷新。',
-      inboxCallback: '短信回调地址（POST）',
-      inboxCopyCb: '复制回调地址',
       inboxFilter: '仅显示号码 {number} 的短信',
       clearFilter: '清除筛选',
       inboxEmptyTitle: '暂未收到验证码',
-      inboxEmptyBody: '当号码收到短信后，PingMe 会把内容推送到回调地址并显示在这里。若刚配置好回调，请稍等几秒后刷新。',
       inboxFrom: '发件',
       inboxTo: '收件',
       inboxTime: '时间',
@@ -173,7 +165,6 @@
       copyText: '复制全文',
       noCode: '未识别到验证码',
 
-      appsDesc: '可接码的项目列表（来自接口 getAppList），点击右侧按钮即可用该项目获取号码。',
       appsEmptyTitle: '暂无项目数据',
       appsEmptyBody: '接口未返回项目列表，可稍后重试，或在「获取号码」中手动填写项目标识。',
       btnUseApp: '用此获取号码',
@@ -184,7 +175,6 @@
       btnMoreApps: '显示更多',
       rawFallback: '查看接口原始返回',
       ncBody: '在项目根目录的 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 并重启服务后即可使用（无需改代码）。',
-      callbackCopied: '回调地址已复制',
 
       walletDesc: '余额用于接收短信与订阅号码，获取号码免费。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
       walletBalance: '账户余额',
@@ -211,7 +201,6 @@
       walletPayPending: '支付宝尚未确认到账，请完成支付后再查',
       walletPayCheck: '查询到账',
       walletPayJump: '打开收银台',
-      walletPayTip: '到账以支付宝异步通知或主动查单为准，同步返回页不作为到账依据。',
       walletTradeNo: '交易号',
       walletOrders: '充值订单',
       walletLedger: '消费流水',
@@ -219,24 +208,7 @@
       walletEmptyLedger: '暂无流水记录',
       walletOrderStatus: { pending: '待确认', paid: '已到账', rejected: '已拒绝' },
       walletType: { recharge: '充值', lock: '获取号码', sub: '订阅号码', sms: '短信', adjust: '管理员调整' },
-      walletRefresh: '刷新账单',
-      walletKycHint: '实名认证由管理员审核，审核通过前相关功能可能受限。',
-
-      kycDesc: '根据合规要求，你可能需要提交实名资料。证件号码仅保存哈希与后四位，不会明文存储。',
-      kycStatus: '认证状态',
-      kycNone: '未提交',
-      kycPending: '审核中',
-      kycApproved: '已通过',
-      kycRejected: '已拒绝，请重新提交',
-      kycRealName: '真实姓名',
-      kycPhRealName: '与证件一致',
-      kycIdNumber: '证件号码',
-      kycPhIdNumber: '请输入证件号码',
-      kycPhone: '手机号',
-      kycPhPhone: '11 位手机号',
-      kycSubmit: '提交审核',
-      kycSubmitted: '实名资料已提交，请等待审核',
-      kycNote: '审核意见'
+      walletRefresh: '刷新账单'
     },
     en: {
       authBtn: 'Log in / Sign up',
@@ -309,15 +281,12 @@
       statusError: 'API connection error',
       noticeOffTitle: 'API key not configured yet (built and ready — just fill env later)',
       noticeOffBody: 'Once PingMe approves your API, create a <code class="inline">.env</code> file in the project root (copy .env.example), fill in the two values below and restart <code class="inline">node server.js</code>. No code changes needed:',
-      noticeOffFoot: 'Upstream: {base} · SMS callback (POST): {cb}',
       tabGet: 'Get a Number',
       tabNumbers: 'My Numbers',
       tabInbox: 'Verification Codes',
       tabApps: 'Projects',
       tabWallet: 'Wallet / Billing',
-      tabKyc: 'Identity Verification',
       menuWallet: 'Wallet / Billing',
-      menuKyc: 'Identity Verification',
 
       getDesc: 'Pick a project and country to get a number for free; SMS is billed per message (if your balance is below the SMS fee the number is masked with a recharge prompt, and you can get another number for free).',
       labelApp: 'Project / App',
@@ -339,7 +308,6 @@
       lockSubscribed: 'Subscribed (monthly auto-renew)',
       lockSmsTitle: 'Verification codes you receive will appear below:',
       lockSmsEmpty: 'Waiting for SMS… Enter the number above in the target app/site and request a code; it will show up here automatically.',
-      lockSmsWaitingHint: 'Still nothing? Make sure the SMS callback URL in PingMe is set to {cb}',
       lockSmsLoading: 'Loading messages…',
       lockSmsError: 'Failed to load SMS: {msg}',
       btnNewNumber: 'Try another number',
@@ -391,13 +359,9 @@
       dwUnsub: 'Cancel subscription',
       dwSub: 'Subscribe (auto-renew)',
 
-      inboxDesc: "Incoming SMS are pushed by PingMe to this server and stored here. Only messages received by numbers you own are shown; auto-refreshes every 5 seconds.",
-      inboxCallback: 'SMS callback URL (POST)',
-      inboxCopyCb: 'Copy callback URL',
       inboxFilter: 'Showing SMS to {number} only',
       clearFilter: 'Clear filter',
       inboxEmptyTitle: 'No codes yet',
-      inboxEmptyBody: 'When a number receives an SMS, PingMe posts it to the callback URL and it shows up here. If you just configured the callback, wait a few seconds and refresh.',
       inboxFrom: 'From',
       inboxTo: 'To',
       inboxTime: 'Time',
@@ -405,7 +369,6 @@
       copyText: 'Copy full text',
       noCode: 'No code detected',
 
-      appsDesc: 'Projects available for receiving codes (from getAppList). Click the button to use one right away.',
       appsEmptyTitle: 'No project data',
       appsEmptyBody: 'The API returned no projects. Retry later or type the app key manually under "Get a Number".',
       btnUseApp: 'Use this app',
@@ -416,7 +379,6 @@
       btnMoreApps: 'Show more',
       rawFallback: 'Show raw API response',
       ncBody: 'Fill in PINGME_APP_KEY and PINGME_USER_ID in the .env file at the project root and restart the server to enable it (no code changes needed).',
-      callbackCopied: 'Callback URL copied',
 
       walletDesc: 'Balance pays for SMS and subscriptions; getting a number is free. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
       walletBalance: 'Balance',
@@ -443,7 +405,6 @@
       walletPayPending: 'Alipay has not confirmed payment yet. Please pay first.',
       walletPayCheck: 'Check payment',
       walletPayJump: 'Open checkout',
-      walletPayTip: 'Credit is based on Alipay async notification or active query, not the return page.',
       walletTradeNo: 'Trade no.',
       walletOrders: 'Recharge orders',
       walletLedger: 'Transactions',
@@ -451,24 +412,7 @@
       walletEmptyLedger: 'No transactions yet',
       walletOrderStatus: { pending: 'Pending', paid: 'Paid', rejected: 'Rejected' },
       walletType: { recharge: 'Recharge', lock: 'Number', sub: 'Subscription', sms: 'SMS', adjust: 'Admin adjustment' },
-      walletRefresh: 'Refresh billing',
-      walletKycHint: 'Identity verification is reviewed by an admin; some features may be limited until approved.',
-
-      kycDesc: 'You may need to submit identity information for compliance. ID numbers are stored only as a hash plus last 4 digits.',
-      kycStatus: 'Status',
-      kycNone: 'Not submitted',
-      kycPending: 'Under review',
-      kycApproved: 'Approved',
-      kycRejected: 'Rejected, please resubmit',
-      kycRealName: 'Real name',
-      kycPhRealName: 'As shown on your ID',
-      kycIdNumber: 'ID number',
-      kycPhIdNumber: 'Enter your ID number',
-      kycPhone: 'Phone number',
-      kycPhPhone: '11-digit mobile number',
-      kycSubmit: 'Submit for review',
-      kycSubmitted: 'Submitted for review',
-      kycNote: 'Review note'
+      walletRefresh: 'Refresh billing'
     }
   };
 
@@ -507,12 +451,6 @@
     number_expired: 'This number has expired. Please get a new one.',
     arrears: 'Account is suspended due to arrears, please recharge',
     quota_exceeded: 'Usage quota exceeded',
-    kyc_required: 'Please complete identity verification first',
-    kyc_pending: 'Identity verification is under review',
-    kyc_approved: 'Identity verification already approved',
-    invalid_name: 'Please enter your real name',
-    invalid_id: 'Please enter a valid ID number',
-    invalid_phone: 'Please enter a valid phone number',
     invalid_amount: 'Invalid amount',
     too_many_registers: 'Too many registrations, try again in an hour',
     too_many_codes: 'Too many codes requested, try again in an hour',
@@ -1048,9 +986,6 @@
     payCheckOrderId: '',
     payChecks: 0,
     payPollTimer: null,
-    kyc: null,
-    kycLoading: false,
-    kycBusy: false,
     verifyBusy: false,
     codeSending: ''
   };
@@ -1573,12 +1508,8 @@
       state.status = {
         configured: !!d.configured,
         apiBase: d.apiBase || '',
-        callbackPath: d.callbackPath || '/api/pingme/callback',
-        callbackUrl: d.callbackUrl || '',
-        hasCallbackToken: !!d.hasCallbackToken,
         requireEmailVerify: !!d.requireEmailVerify,
         captchaRequired: !!d.captchaRequired,
-        kycRequired: !!d.kycRequired,
         mailDriver: d.mailDriver || 'console',
         prices: d.prices || {}
       };
@@ -1588,12 +1519,6 @@
       state.statusError = err.message;
     }
     renderStatus();
-  }
-
-  function callbackUrl() {
-    const cfg = state.status || {};
-    if (cfg.callbackUrl) return cfg.callbackUrl;
-    return location.origin + (cfg.callbackPath || '/api/pingme/callback');
   }
 
   function renderVerifyBanner() {
@@ -1636,14 +1561,10 @@
 
     if (state.status && !state.status.configured) {
       notice.hidden = false;
-      const foot = esc(t('noticeOffFoot'))
-        .replace('{base}', esc(state.status.apiBase || 'https://api.pingmeapp.net'))
-        .replace('{cb}', esc(state.status.callbackUrl || (location.origin + state.status.callbackPath)));
       notice.innerHTML =
         '<strong>' + esc(t('noticeOffTitle')) + '</strong>' +
         '<p>' + t('noticeOffBody') + '</p>' +
-        '<pre>PINGME_APP_KEY=你的 x-app-key\nPINGME_USER_ID=开通时确定的 userId\nPINGME_API_BASE=' + esc(state.status.apiBase || 'https://api.pingmeapp.net') + '</pre>' +
-        '<p>' + foot + '</p>';
+        '<pre>PINGME_APP_KEY=你的 x-app-key\nPINGME_USER_ID=开通时确定的 userId\nPINGME_API_BASE=' + esc(state.status.apiBase || 'https://api.pingmeapp.net') + '</pre>';
     } else {
       notice.hidden = true;
       notice.innerHTML = '';
@@ -1861,32 +1782,12 @@
       state.ledger = Array.isArray(ledger.ledger) ? ledger.ledger : [];
       state.orders = Array.isArray(orders.orders) ? orders.orders : [];
       state.payMethods = Array.isArray(pay.methods) ? pay.methods : [];
-      if (state.billing.kycStatus && state.billing.kycStatus !== (state.kyc || {}).status) {
-        state.kyc = { status: state.billing.kycStatus };
-      }
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return; }
       state.billingError = err.message;
     } finally {
       state.billingLoading = false;
       renderHeader();
-      renderPanel();
-    }
-  }
-
-  async function loadKyc(force) {
-    if (state.kycLoading) return;
-    if (!force && state.kyc) return;
-    state.kycLoading = true;
-    renderPanel();
-    try {
-      const d = await api('/api/kyc/me');
-      state.kyc = d.kyc || { status: 'none' };
-    } catch (err) {
-      if (err.status === 401) { onSessionExpired(); return; }
-      state.kyc = { status: 'none', error: err.message };
-    } finally {
-      state.kycLoading = false;
       renderPanel();
     }
   }
@@ -1902,7 +1803,6 @@
       return;
     }
     if (tab === 'wallet') { loadBilling(useForce); return; }
-    if (tab === 'kyc') { loadKyc(useForce); return; }
     if (tab === 'apps' || tab === 'get') {
       if (isConfigured()) loadApps(useForce); else renderPanel();
     }
@@ -1938,7 +1838,7 @@
   }
 
   function emptyBlock(titleKey, bodyKey, action) {
-    return '<div class="h-state"><strong>' + esc(t(titleKey)) + '</strong>' + esc(t(bodyKey)) +
+    return '<div class="h-state"><strong>' + esc(t(titleKey)) + '</strong>' + (bodyKey ? esc(t(bodyKey)) : '') +
       '<div><button class="h-btn-ghost h-btn-sm" type="button" data-action="' + action + '">' + esc(t('btnRefresh')) + '</button></div></div>';
   }
 
@@ -1967,7 +1867,7 @@
     else if (state.tab === 'inbox') panel.innerHTML = viewInbox();
     else if (state.tab === 'apps') { panel.innerHTML = viewApps(); renderAppsGrid(); }
     else if (state.tab === 'wallet') panel.innerHTML = viewWallet();
-    else panel.innerHTML = viewKyc();
+    else panel.innerHTML = viewGet();
     renderDrawer();
   }
 
@@ -1998,7 +1898,6 @@
   function viewLockSms() {
     const r = state.lockResult;
     if (!r || !r.number) return '';
-    const cb = callbackUrl();
     let body;
     if (state.lockMessagesError) {
       body = '<div class="lock-sms-state is-error">' + esc(t('lockSmsError', { msg: state.lockMessagesError })) +
@@ -2008,10 +1907,7 @@
     } else if (state.lockMessagesLoading && state.lockMessages === null) {
       body = '<div class="lock-sms-state"><span class="h-loading"><span class="h-spinner"></span>' + esc(t('lockSmsLoading')) + '</span></div>';
     } else if (!state.lockMessages || !state.lockMessages.length) {
-      body = '<div class="lock-sms-state">' +
-        '<div>' + esc(t('lockSmsEmpty')) + '</div>' +
-        '<div class="lock-sms-hint">' + esc(t('lockSmsWaitingHint', { cb: cb })) + '</div>' +
-        '</div>';
+      body = '<div class="lock-sms-state">' + esc(t('lockSmsEmpty')) + '</div>';
     } else {
       body = '<div class="lock-sms-list">' + state.lockMessages.map(viewLockSmsItem).join('') + '</div>' +
         (state.lockMessagesLimited
@@ -2268,15 +2164,9 @@
 
   function viewInbox() {
     if (state.status && !state.status.configured) return notConfiguredBlock();
-    const cb = callbackUrl();
     const toolbar =
       '<div class="h-toolbar">' +
-        '<p class="h-panel-desc">' + esc(t('inboxDesc')) + '</p>' +
         '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-inbox">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
-      '</div>' +
-      '<div class="h-kv">' +
-        '<span>' + esc(t('inboxCallback')) + sep() + '<code>' + esc(cb) + '</code></span>' +
-        '<button class="h-link-btn" type="button" data-action="copy-callback">' + esc(t('inboxCopyCb')) + '</button>' +
       '</div>';
     const filterChip = state.inboxFilterNumber
       ? '<div class="h-filter"><span>' + esc(t('inboxFilter', { number: phoneText(state.inboxFilterNumber) })) + '</span>' +
@@ -2288,7 +2178,7 @@
       : '';
     if (state.messagesError) body = errorBlock(state.messagesError, 'refresh-inbox') + rechargeHint;
     else if (state.messagesLoading && state.messages === null) body = loadingBlock();
-    else if (!state.messages || !state.messages.length) body = emptyBlock('inboxEmptyTitle', 'inboxEmptyBody', 'refresh-inbox');
+    else if (!state.messages || !state.messages.length) body = emptyBlock('inboxEmptyTitle', '', 'refresh-inbox');
     else body = '<div class="h-list">' + state.messages.map(viewMessageItem).join('') + '</div>' + rechargeHint;
     return toolbar + filterChip + body;
   }
@@ -2368,7 +2258,6 @@
     if (state.status && !state.status.configured) return notConfiguredBlock();
     const toolbar =
       '<div class="h-toolbar">' +
-        '<p class="h-panel-desc">' + esc(t('appsDesc')) + '</p>' +
         '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-apps">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
       '</div>';
     let body;
@@ -2428,8 +2317,7 @@
           '<input id="rechargeAmount" type="number" min="1" step="0.01" max="100000" placeholder="10.00" required>' +
           '<span class="h-hint">' + esc(t('walletAmountHint')) + '</span></div>' +
         '<button class="h-btn" type="submit">' + esc(t('walletRecharge')) + '</button>' +
-      '</form>' +
-      '<p class="drawer-hint" style="margin-top:10px">' + esc(t('walletPayTip')) + '</p>';
+      '</form>';
     const orders = (state.orders || []).map((o) => {
       const statusText = (t('walletOrderStatus')[o.status]) || o.status;
       const canCheck = o.method === 'alipay' && o.status === 'pending';
@@ -2452,32 +2340,7 @@
       '<h3 style="font-size:14px;margin:20px 0 8px">' + esc(t('walletOrders')) + '</h3>' +
       (orders || '<div class="h-state">' + esc(t('walletEmptyOrders')) + '</div>') +
       '<h3 style="font-size:14px;margin:22px 0 8px">' + esc(t('walletLedger')) + '</h3>' +
-      (ledger || '<div class="h-state">' + esc(t('walletEmptyLedger')) + '</div>') +
-      (b.kycRequired && b.kycStatus !== 'approved' ? '<p class="drawer-hint" style="margin-top:16px">' + esc(t('walletKycHint')) + '</p>' : '');
-  }
-
-  function viewKyc() {
-    if (state.kycLoading && !state.kyc) return loadingBlock();
-    const k = state.kyc || { status: 'none' };
-    const statusKey = { none: 'kycNone', pending: 'kycPending', approved: 'kycApproved', rejected: 'kycRejected' }[k.status] || 'kycNone';
-    const statusBox = '<div class="kyc-status" data-status="' + esc(k.status || 'none') + '">' +
-      esc(t('kycStatus')) + sep() + '<strong>' + esc(t(statusKey)) + '</strong>' +
-      (k.note ? '<div>' + esc(t('kycNote')) + sep() + esc(k.note) + '</div>' : '') + '</div>';
-    if (k.status === 'approved' || k.status === 'pending') {
-      return '<p class="h-panel-desc">' + esc(t('kycDesc')) + '</p>' + statusBox +
-        '<div class="ledger-row"><span>' + esc(k.realName || '') + '</span><span>' + esc(k.masked || '') + '</span><span>' + esc(k.phone || '') + '</span></div>';
-    }
-    const form =
-      '<form class="lock-form" id="kycForm" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">' +
-        '<div class="h-field"><label for="kycRealName">' + esc(t('kycRealName')) + '</label>' +
-          '<input id="kycRealName" maxlength="40" placeholder="' + esc(t('kycPhRealName')) + '" required></div>' +
-        '<div class="h-field"><label for="kycIdNumber">' + esc(t('kycIdNumber')) + '</label>' +
-          '<input id="kycIdNumber" maxlength="40" placeholder="' + esc(t('kycPhIdNumber')) + '" required></div>' +
-        '<div class="h-field"><label for="kycPhone">' + esc(t('kycPhone')) + '</label>' +
-          '<input id="kycPhone" inputmode="numeric" maxlength="20" placeholder="' + esc(t('kycPhPhone')) + '" required></div>' +
-        '<button class="h-btn" type="submit"' + (state.kycBusy ? ' disabled' : '') + '>' + esc(state.kycBusy ? t('btnLoading') : t('kycSubmit')) + '</button>' +
-      '</form>';
-    return '<p class="h-panel-desc">' + esc(t('kycDesc')) + '</p>' + statusBox + form;
+      (ledger || '<div class="h-state">' + esc(t('walletEmptyLedger')) + '</div>');
   }
 
   /* ------------------------------------------------------------------ *
@@ -2784,21 +2647,6 @@
     } catch (err) { toast(err.message, true); }
   }
 
-  async function submitKyc(e) {
-    e.preventDefault();
-    if (state.kycBusy) return;
-    const realName = ($('#kycRealName') || {}).value ? $('#kycRealName').value.trim() : '';
-    const idNumber = ($('#kycIdNumber') || {}).value ? $('#kycIdNumber').value.trim() : '';
-    const phone = ($('#kycPhone') || {}).value ? $('#kycPhone').value.trim() : '';
-    state.kycBusy = true;
-    try {
-      const d = await api('/api/kyc/submit', { method: 'POST', body: { realName, idNumber, phone } });
-      state.kyc = d.kyc;
-      toast(t('kycSubmitted'));
-    } catch (err) { toast(err.message, true); }
-    finally { state.kycBusy = false; renderPanel(); }
-  }
-
   /* ------------------------------------------------------------------ *
    * 事件绑定
    * ------------------------------------------------------------------ */
@@ -2822,7 +2670,6 @@
         if (btn.dataset.action === 'logout') doLogout();
         else if (btn.dataset.action === 'open-helper') enterHelper(true);
         else if (btn.dataset.action === 'open-wallet') { enterHelper(false); switchTab('wallet'); }
-        else if (btn.dataset.action === 'open-kyc') { enterHelper(false); switchTab('kyc'); }
       });
       document.addEventListener('click', (e) => {
         if (!e.target.closest('.auth-area')) closeUserMenu();
@@ -2933,11 +2780,6 @@
           toast(ok ? t('copied') : t('copyFail'), !ok);
           return;
         }
-        if (action === 'copy-callback') {
-          const ok = await copyText(callbackUrl());
-          toast(ok ? t('callbackCopied') : t('copyFail'), !ok);
-          return;
-        }
         if (action === 'goto-numbers') { switchTab('numbers'); return; }
         if (action === 'goto-wallet') { closeDrawer(true); switchTab('wallet'); return; }
         if (action === 'refresh-lock-status') { loadLockStatus(false); return; }
@@ -2974,7 +2816,6 @@
       panel.addEventListener('submit', (e) => {
         if (e.target && e.target.id === 'lockForm') submitLock(e);
         else if (e.target && e.target.id === 'rechargeForm') submitRecharge(e);
-        else if (e.target && e.target.id === 'kycForm') submitKyc(e);
       });
       panel.addEventListener('input', (e) => {
         if (!e.target || e.target.id !== 'appsSearch') return;

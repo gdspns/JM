@@ -698,7 +698,7 @@ button{font-family:inherit}
 .drawer-btn-danger:disabled{opacity:.55;cursor:not-allowed}
 .auth-btn:focus-visible,.user-chip:focus-visible,.lang-btn:focus-visible,.h-btn:focus-visible,.h-btn-ghost:focus-visible,.helper-tab:focus-visible,.modal-tab:focus-visible,.copy-btn:focus-visible,.h-link-btn:focus-visible,.modal-close:focus-visible,.user-dropdown button:focus-visible,.drawer-close:focus-visible,.drawer-btn-danger:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
-/* ---------- 合规 / 计费 / 实名 ---------- */
+/* ---------- 合规 / 计费 ---------- */
 .compliance-banner{
   margin:0 0 16px;padding:13px 16px;border-radius:11px;font-size:12.5px;line-height:1.75;
   background:rgba(230,152,74,.1);border:1px solid rgba(230,152,74,.34);color:#f0dcc2;
@@ -736,9 +736,6 @@ button{font-family:inherit}
 .ledger-row .amount{font-weight:800;font-variant-numeric:tabular-nums}
 .ledger-row .amount.is-in{color:#8ef2f6}
 .ledger-row .amount.is-out{color:#f6c992}
-.kyc-status{padding:12px 14px;border-radius:10px;font-size:13px;margin-bottom:14px;background:rgba(0,0,0,.25);border:1px solid rgba(230,152,74,.2)}
-.kyc-status[data-status="approved"]{border-color:rgba(0,176,186,.4);color:#8ef2f6}
-.kyc-status[data-status="rejected"]{border-color:rgba(220,100,80,.4);color:#ffb4a6}
 .inline-form{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}
 .inline-form .h-field{margin:0}
 
@@ -830,7 +827,6 @@ button{font-family:inherit}
             <div class="dd-email" id="userEmail"></div>
             <button type="button" data-action="open-helper" data-h="menuHelper">验证码助手</button>
             <button type="button" data-action="open-wallet" data-h="menuWallet">钱包 / 账单</button>
-            <button type="button" data-action="open-kyc" data-h="menuKyc">实名认证</button>
             <button type="button" data-action="logout" class="is-danger" data-h="menuLogout">退出登录</button>
           </div>
         </div>
@@ -885,7 +881,6 @@ button{font-family:inherit}
         <button class="helper-tab" type="button" role="tab" aria-selected="false" data-tab="inbox" data-h="tabInbox">验证码记录</button>
         <button class="helper-tab" type="button" role="tab" aria-selected="false" data-tab="apps" data-h="tabApps">项目列表</button>
         <button class="helper-tab" type="button" role="tab" aria-selected="false" data-tab="wallet" data-h="tabWallet">钱包 / 账单</button>
-        <button class="helper-tab" type="button" role="tab" aria-selected="false" data-tab="kyc" data-h="tabKyc">实名认证</button>
       </div>
       <div class="helper-panel" id="helperPanel" role="tabpanel"></div>
     </div>
@@ -1352,6 +1347,6 @@ function renderSphere(now){
 
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
-<script src="helper.js?v=20261220h"></script>
+<script src="helper.js?v=20261220i"></script>
 </body>
 </html>
