@@ -3,7 +3,8 @@
 
   const $ = (sel) => document.querySelector(sel);
   const state = {
-    token: sessionStorage.getItem('jm_admin_token') || '',
+    authed: false,
+    email: '',
     section: 'overview',
     modalAction: null,
     pollTimer: null
@@ -16,6 +17,7 @@
     ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
     audit: ['审计日志', '关键操作记录'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
+    account: ['账号安全', '管理员账号存数据库，支持后台修改密码与多管理员'],
     channels: ['邮件与支付', '验证码邮件通道与支付宝官方网关配置状态']
   };
 
@@ -46,22 +48,27 @@
   }
   function empty(text) { return `<div class="empty">${esc(text)}</div>`; }
 
+  function storeLabel(kind) {
+    if (kind === 'supabase') return 'Supabase';
+    if (kind === 'sqlite') return 'SQLite';
+    return 'JSON';
+  }
+
   async function api(path, opts) {
     const o = opts || {};
-    const headers = { 'x-admin-token': state.token };
+    const headers = {};
     if (o.body !== undefined) headers['content-type'] = 'application/json';
     let resp;
     try {
       resp = await fetch(path, {
-        method: o.method || 'GET', headers,
+        method: o.method || 'GET', headers, credentials: 'same-origin',
         body: o.body !== undefined ? JSON.stringify(o.body) : undefined
       });
     } catch (err) { throw new Error('网络异常：' + err.message); }
     const data = await resp.json().catch(() => ({ ok: false, message: '服务端返回格式异常' }));
     if (!resp.ok || !data.ok) {
       if (resp.status === 401 || data.code === 'unauthorized') {
-        sessionStorage.removeItem('jm_admin_token');
-        state.token = '';
+        state.authed = false;
         showLogin();
       }
       throw new Error(data.message || ('HTTP ' + resp.status));
@@ -71,26 +78,29 @@
 
   function showLogin() {
     $('#loginOverlay').classList.add('show');
-    if (!state.token) setTimeout(() => $('#adminToken').focus(), 60);
+    if (!state.authed) setTimeout(() => $('#adminEmail').focus(), 60);
   }
   function hideLogin() { $('#loginOverlay').classList.remove('show'); }
 
   async function doLogin() {
-    const token = $('#adminToken').value.trim();
-    if (!token) { $('#loginErr').textContent = '请输入管理口令'; return; }
+    const email = $('#adminEmail').value.trim();
+    const password = $('#adminPassword').value;
+    if (!email || !password) { $('#loginErr').textContent = '请输入账号和密码'; return; }
     $('#loginErr').textContent = '';
     $('#loginBtn').disabled = true;
     try {
-      state.token = token;
-      const d = await api('/api/admin/overview');
-      sessionStorage.setItem('jm_admin_token', token);
+      const d = await api('/api/admin/login', { method: 'POST', body: { email, password } });
+      state.authed = true;
+      state.email = d.email || email;
+      $('#adminPassword').value = '';
       hideLogin();
-      $('#storeKind').textContent = '存储：' + (d.store === 'sqlite' ? 'SQLite' : 'JSON');
+      const o = await api('/api/admin/overview');
+      $('#storeKind').textContent = '存储：' + storeLabel(o.store);
       toast('登录成功', 'good');
       render();
     } catch (err) {
       $('#loginErr').textContent = '登录失败：' + err.message;
-      state.token = '';
+      state.authed = false;
     } finally { $('#loginBtn').disabled = false; }
   }
 
@@ -128,7 +138,7 @@
   /* ---------------- 各页面 ---------------- */
   async function renderOverview() {
     const [o, c] = await Promise.all([api('/api/admin/overview'), api('/api/admin/config')]);
-    $('#storeKind').textContent = '存储：' + (o.store === 'sqlite' ? 'SQLite' : 'JSON');
+    $('#storeKind').textContent = '存储：' + storeLabel(o.store);
     const ready = (ok) => ok ? tag('已配置', 'ok') : tag('未配置', 'bad');
     $('#content').innerHTML = `
       <div class="cards">
@@ -148,7 +158,7 @@
           <div class="status-item"><b>支付宝官方网关 ${ready(c.pay.configured)}</b><span>模式：${c.pay.sandbox ? '沙箱' : '生产'}<br>回调：${esc(c.pay.notifyUrl || '未设置')}</span></div>
           <div class="status-item"><b>PingMe 验证码接口 ${ready(c.pingme.configured)}</b><span>接口地址：${esc(c.pingme.base)}<br>回调 Token：${c.pingme.hasCallbackToken ? '已设置' : '未设置'}</span></div>
         </div>
-        <p class="hint">生产上线检查项：ADMIN_TOKEN 改成强口令 · MAIL_DRIVER 改为 smtp/webhook · 支付宝回调设为公网 HTTPS 地址 · PUBLIC_BASE_URL 与 HOST 正确配置 · 用户协议与隐私政策可访问。</p>
+        <p class="hint">生产上线检查项：在「账号安全」修改初始管理员密码 · MAIL_DRIVER 改为 smtp/webhook · 支付宝回调设为公网 HTTPS 地址 · PUBLIC_BASE_URL 与 HOST 正确配置 · 用户协议与隐私政策可访问。</p>
       </div>`;
   }
 
@@ -291,6 +301,34 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
       </div>`;
   }
 
+  async function renderAccount() {
+    const d = await api('/api/admin/admins');
+    const rows = d.admins.map((a) => `<tr>
+      <td class="mono">${esc(a.id)}</td>
+      <td>${esc(a.email)}${a.self ? ' ' + tag('当前登录', 'ok') : ''}</td>
+      <td>${esc(a.role)}</td>
+      <td>${statusTag(a.status)}</td>
+      <td>${fmtTime(a.lastLoginAt)}</td>
+      <td>${a.self ? '—' : `<button class="btn sm" data-action="admin-reset" data-id="${esc(a.id)}" data-email="${esc(a.email)}">重置密码</button>
+        <button class="btn sm ${a.status === 'active' ? 'danger' : ''}" data-action="admin-toggle" data-id="${esc(a.id)}" data-next="${a.status === 'active' ? 'suspend' : 'activate'}">${a.status === 'active' ? '停用' : '启用'}</button>`}</td>
+    </tr>`).join('');
+    $('#content').innerHTML = `
+      <div class="panel"><h2>修改我的密码</h2>
+        <p class="hint">当前登录：<b>${esc(state.email || '—')}</b>。密码以 scrypt 加盐哈希存放在数据库 <span class="mono">jm_admins</span> 表；修改成功后，其他设备上的后台登录会立即失效。</p>
+        <div class="grid2">
+          <div class="field"><label for="cpCurrent">当前密码</label><input id="cpCurrent" type="password" autocomplete="current-password" style="width:100%"></div>
+          <div class="field"><label for="cpNext">新密码（8-128 位）</label><input id="cpNext" type="password" autocomplete="new-password" style="width:100%"></div>
+          <div class="field"><label for="cpNext2">确认新密码</label><input id="cpNext2" type="password" autocomplete="new-password" style="width:100%"></div>
+        </div>
+        <div class="toolbar"><button class="btn primary" data-action="change-password">保存新密码</button></div>
+      </div>
+      <div class="panel"><h2>管理员账号 <button class="btn primary sm" data-action="create-admin">＋ 新增管理员</button></h2>
+        <p class="hint">管理员数据保存在数据库管理员表，可新增多个管理员各自登录；停用后会话立即失效且无法再登录，至少保留一个可用管理员。</p>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>角色</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="6">${empty('暂无管理员')}</td></tr>`}</tbody></table></div>
+      </div>`;
+  }
+
   async function render() {
     const [title, sub] = TITLES[state.section] || TITLES.overview;
     $('#sectionTitle').textContent = title;
@@ -304,6 +342,7 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
       else if (state.section === 'ledger') await renderLedger();
       else if (state.section === 'audit') await renderAudit();
       else if (state.section === 'settings') await renderSettings();
+      else if (state.section === 'account') await renderAccount();
       else if (state.section === 'channels') await renderChannels();
     } catch (err) {
       $('#content').innerHTML = `<div class="panel"><div class="err">加载失败：${esc(err.message)}</div></div>`;
@@ -379,7 +418,7 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
           closeModal(); toast('审核完成', 'good'); render();
         });
       } else if (action === 'export-csv') {
-        const resp = await fetch('/api/admin/reconcile?format=csv', { headers: { 'x-admin-token': state.token } });
+        const resp = await fetch('/api/admin/reconcile?format=csv', { credentials: 'same-origin' });
         if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
         const blob = await resp.blob();
         const a = document.createElement('a');
@@ -400,6 +439,38 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
         if (!to) throw new Error('请输入收件邮箱');
         const d = await api('/api/admin/mail/test', { method: 'POST', body: { email: to } });
         toast(d.dev ? '开发模式：验证码/邮件内容打印在服务终端' : '测试邮件已发送', 'good');
+      } else if (action === 'change-password') {
+        const currentPassword = $('#cpCurrent').value;
+        const newPassword = $('#cpNext').value;
+        const confirm = $('#cpNext2').value;
+        if (!currentPassword || !newPassword) throw new Error('请填写当前密码和新密码');
+        if (newPassword.length < 8) throw new Error('新密码至少 8 位');
+        if (newPassword !== confirm) throw new Error('两次输入的新密码不一致');
+        await api('/api/admin/password', { method: 'POST', body: { currentPassword, newPassword } });
+        $('#cpCurrent').value = ''; $('#cpNext').value = ''; $('#cpNext2').value = '';
+        toast('密码已修改，其他设备已退出登录', 'good');
+      } else if (action === 'create-admin') {
+        openModal('新增管理员', '新管理员将写入数据库管理员表，可立即登录后台。', `
+          <div class="field"><label>邮箱</label><input id="naEmail" type="email" style="width:100%" required></div>
+          <div class="field"><label>初始密码（8-128 位，留空随机生成）</label><input id="naPass" style="width:100%"></div>`, async () => {
+          const d = await api('/api/admin/admins', { method: 'POST', body: {
+            email: $('#naEmail').value.trim(),
+            password: $('#naPass').value.trim() || undefined
+          } });
+          closeModal(); toast('管理员已创建，初始密码：' + d.initialPassword, 'good'); render();
+        });
+      } else if (action === 'admin-reset') {
+        openModal('重置管理员密码', '目标管理员：' + (el.dataset.email || ''), `
+          <div class="field"><label>新密码（8-128 位，留空随机生成）</label><input id="arPass" style="width:100%"></div>`, async () => {
+          const d = await api('/api/admin/admins/reset-password', { method: 'POST', body: {
+            adminId: id, password: $('#arPass').value.trim() || undefined
+          } });
+          closeModal(); toast('新密码：' + d.password, 'good'); render();
+        });
+      } else if (action === 'admin-toggle') {
+        const next = el.dataset.next === 'suspend' ? 'suspend' : 'activate';
+        await api('/api/admin/admins/status', { method: 'POST', body: { adminId: id, action: next } });
+        toast(next === 'suspend' ? '管理员已停用' : '管理员已启用', 'good'); render();
       } else if (action === 'goto-channels') {
         state.section = 'channels'; render();
       } else if (action === 'close-drawer') { closeDrawer(); }
@@ -414,14 +485,14 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
     if (btn) { onAction(btn.dataset.action, btn); return; }
   });
   $('#refreshBtn').addEventListener('click', () => render());
-  $('#logoutBtn').addEventListener('click', () => {
-    sessionStorage.removeItem('jm_admin_token');
-    state.token = '';
+  $('#logoutBtn').addEventListener('click', async () => {
+    try { await api('/api/admin/logout', { method: 'POST' }); } catch { /* ignore */ }
+    state.authed = false;
     $('#content').innerHTML = empty('已退出');
     showLogin();
   });
   $('#loginBtn').addEventListener('click', doLogin);
-  $('#adminToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  $('#adminPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
   $('#modalCancel').addEventListener('click', closeModal);
   $('#modalOk').addEventListener('click', confirmModal);
   $('#modalOverlay').addEventListener('click', (e) => { if (e.target === $('#modalOverlay')) closeModal(); });
@@ -430,10 +501,10 @@ ALIPAY_RETURN_URL=https://你的域名/api/alipay/return</span>
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeDrawer(); } });
 
-  if (state.token) {
-    api('/api/admin/overview').then((d) => {
-      $('#storeKind').textContent = '存储：' + (d.store === 'sqlite' ? 'SQLite' : 'JSON');
-      hideLogin(); render();
-    }).catch(() => showLogin());
-  } else showLogin();
+  api('/api/admin/session').then((d) => {
+    state.authed = true;
+    state.email = d.email || '';
+    hideLogin();
+    render();
+  }).catch(() => showLogin());
 })();

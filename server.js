@@ -56,6 +56,11 @@ const CONFIG = {
   host: process.env.HOST || '127.0.0.1',
   publicBaseUrl: (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
   adminToken: (process.env.ADMIN_TOKEN || '').trim(),
+  adminLogin: {
+    email: String(process.env.ADMIN_LOGIN_EMAIL || '').trim().toLowerCase(),
+    salt: String(process.env.ADMIN_LOGIN_SALT || '').trim(),
+    hash: String(process.env.ADMIN_LOGIN_HASH || '').trim()
+  },
   trustProxy: /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || ''),
   pingme: {
     base: (process.env.PINGME_API_BASE || 'https://api.pingmeapp.net').trim().replace(/\/+$/, ''),
@@ -76,6 +81,9 @@ const CONFIG = {
 
 const SESSION_COOKIE = 'jm_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ADMIN_SESSION_COOKIE = 'jm_admin_session';
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const adminLoginFailures = new Map();
 const MAX_BODY = 64 * 1024;
 const MAX_CALLBACK_BODY = 256 * 1024;
 const MAX_MESSAGES_PER_OWNER = 200;
@@ -797,13 +805,236 @@ function escapeHtmlText(s) {
 }
 
 /* ------------------------------------------------------------------ *
- * 管理员接口（ADMIN_TOKEN）
+ * 管理员接口（管理员账号存数据库 jm_admins，兼容 ADMIN_TOKEN）
  * ------------------------------------------------------------------ */
+function adminLoginConfigured() {
+  return !!(CONFIG.adminLogin.email && CONFIG.adminLogin.salt && CONFIG.adminLogin.hash);
+}
+function adminAccountsCount() { return Array.isArray(db.admins) ? db.admins.length : 0; }
+function adminAuthAvailable() { return !!CONFIG.adminToken || adminAccountsCount() > 0; }
+
+/** 首次启动时把 .env 里的初始管理员写入数据库管理员表（仅当该邮箱不存在时） */
+function ensureAdminSeed() {
+  if (!adminLoginConfigured()) return;
+  if (db.admins.some((a) => a.email === CONFIG.adminLogin.email)) return;
+  const now = Date.now();
+  mutate((s) => {
+    if (s.admins.some((a) => a.email === CONFIG.adminLogin.email)) return;
+    s.admins.push({
+      id: 'adm_' + rand(6),
+      email: CONFIG.adminLogin.email,
+      passSalt: CONFIG.adminLogin.salt,
+      passHash: CONFIG.adminLogin.hash,
+      role: 'owner',
+      status: 'active',
+      createdAt: now, updatedAt: now, lastLoginAt: 0
+    });
+  });
+  const created = db.admins.find((a) => a.email === CONFIG.adminLogin.email);
+  if (created) audit(created.id, 'admin_seed', `从环境变量初始化管理员 ${created.email}`);
+  console.log(`[admin] 已将初始管理员 ${CONFIG.adminLogin.email} 写入数据库管理员表 jm_admins`);
+}
+function adminSessionCookie(token, req, maxAgeSec) {
+  const parts = [
+    `${ADMIN_SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSec}`
+  ];
+  if (isHttps(req) || CONFIG.publicBaseUrl.startsWith('https://')) parts.push('Secure');
+  return parts.join('; ');
+}
+function publicAdmin(a, selfId) {
+  return {
+    id: a.id, email: a.email, role: a.role || 'admin', status: a.status || 'active',
+    createdAt: a.createdAt || 0, updatedAt: a.updatedAt || 0, lastLoginAt: a.lastLoginAt || 0,
+    self: !!selfId && a.id === selfId
+  };
+}
+function getAdminSession(req) {
+  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
+  if (!token) return null;
+  const key = sha(token);
+  const rec = db.adminSessions[key];
+  if (!rec || typeof rec.expiresAt !== 'number' || rec.expiresAt <= Date.now()) {
+    if (rec) mutate((s) => { delete s.adminSessions[key]; });
+    return null;
+  }
+  const admin = db.admins.find((a) => a.id === rec.adminId) || db.admins.find((a) => a.email === rec.email);
+  if (!admin || admin.status !== 'active') {
+    mutate((s) => { delete s.adminSessions[key]; });
+    return null;
+  }
+  return { key, email: admin.email, adminId: admin.id, admin, expiresAt: rec.expiresAt };
+}
 function requireAdmin(req) {
-  if (!CONFIG.adminToken) throw new ApiError(503, 'admin_disabled', '管理接口未启用：请配置 ADMIN_TOKEN');
+  if (!adminAuthAvailable()) {
+    throw new ApiError(503, 'admin_disabled', '管理接口未启用：请配置 ADMIN_TOKEN 或管理员账号');
+  }
   const given = String(req.headers['x-admin-token'] || '');
-  if (given !== CONFIG.adminToken) throw new ApiError(401, 'unauthorized', '管理员口令不正确');
-  return true;
+  if (CONFIG.adminToken && given === CONFIG.adminToken) return { via: 'token' };
+  const sess = getAdminSession(req);
+  if (sess) return { via: 'session', email: sess.email, adminId: sess.adminId, admin: sess.admin, key: sess.key };
+  throw new ApiError(401, 'unauthorized', '管理员未登录或口令不正确');
+}
+function requireAdminAccount(req) {
+  const auth = requireAdmin(req);
+  if (auth.via !== 'session') throw new ApiError(403, 'admin_session_required', '该操作需要管理员账号登录后执行');
+  return auth;
+}
+function isAdminLoginBlocked(key) {
+  const rec = adminLoginFailures.get(key);
+  if (!rec) return false;
+  if (rec.resetAt <= Date.now()) { adminLoginFailures.delete(key); return false; }
+  return rec.count >= 8;
+}
+function recordAdminLoginFailure(key) {
+  const now = Date.now();
+  const rec = adminLoginFailures.get(key);
+  if (!rec || rec.resetAt <= now) adminLoginFailures.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 });
+  else rec.count += 1;
+}
+async function handleAdminLogin(req, res) {
+  if (adminAccountsCount() === 0) {
+    throw new ApiError(503, 'admin_disabled', '管理员账号尚未初始化：请在 .env 配置 ADMIN_LOGIN_EMAIL / SALT / HASH 后重启，系统会自动写入数据库管理员表');
+  }
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || '');
+  const key = `${clientIp(req)}|${email}`;
+  if (isAdminLoginBlocked(key)) {
+    throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请 15 分钟后再试');
+  }
+  const admin = db.admins.find((a) => a.email === email) || null;
+  const matched = !!admin && !!password && verifyPassword(password, admin.passSalt, admin.passHash);
+  if (!matched) {
+    recordAdminLoginFailure(key);
+    throw new ApiError(401, 'unauthorized', '账号或密码不正确');
+  }
+  if (admin.status !== 'active') throw new ApiError(403, 'admin_suspended', '管理员账号已停用，请联系其他管理员');
+  adminLoginFailures.delete(key);
+  const token = rand(32);
+  const tokenHash = sha(token);
+  mutate((s) => {
+    const now = Date.now();
+    for (const [k, v] of Object.entries(s.adminSessions)) {
+      if (!v || typeof v.expiresAt !== 'number' || v.expiresAt <= now) delete s.adminSessions[k];
+    }
+    s.adminSessions[tokenHash] = { adminId: admin.id, email: admin.email, expiresAt: now + ADMIN_SESSION_TTL_MS };
+    const a = s.admins.find((x) => x.id === admin.id);
+    if (a) { a.lastLoginAt = now; a.updatedAt = now; }
+  });
+  audit(admin.id, 'admin_login', `管理员 ${email} 登录`, req);
+  const fresh = db.admins.find((a) => a.id === admin.id) || admin;
+  sendJson(res, 200, { ok: true, email: admin.email, admin: publicAdmin(fresh, admin.id) }, {
+    'Set-Cookie': adminSessionCookie(token, req, Math.floor(ADMIN_SESSION_TTL_MS / 1000))
+  });
+}
+function handleAdminSession(req, res) {
+  const s = getAdminSession(req);
+  if (!s) throw new ApiError(401, 'unauthorized', '管理员未登录');
+  sendJson(res, 200, { ok: true, email: s.email, admin: publicAdmin(s.admin, s.adminId) });
+}
+function handleAdminLogout(req, res) {
+  const token = parseCookies(req)[ADMIN_SESSION_COOKIE];
+  if (token) {
+    const key = sha(token);
+    if (db.adminSessions[key]) mutate((s) => { delete s.adminSessions[key]; });
+  }
+  sendJson(res, 200, { ok: true }, { 'Set-Cookie': `${ADMIN_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
+}
+async function handleAdminChangePassword(req, res) {
+  const auth = requireAdminAccount(req);
+  const body = await readJsonBody(req);
+  const current = String(body.currentPassword || '');
+  const next = String(body.newPassword || '');
+  if (!verifyPassword(current, auth.admin.passSalt, auth.admin.passHash)) {
+    throw new ApiError(400, 'wrong_password', '当前密码不正确');
+  }
+  if (next.length < 8 || next.length > 128) throw new ApiError(400, 'invalid_password', '新密码长度需为 8-128 位');
+  if (next === current) throw new ApiError(400, 'same_password', '新密码不能与当前密码相同');
+  const salt = rand(16);
+  const hash = hashPassword(next, salt);
+  mutate((s) => {
+    const a = s.admins.find((x) => x.id === auth.adminId);
+    if (!a) throw new ApiError(404, 'admin_not_found', '管理员不存在');
+    a.passSalt = salt;
+    a.passHash = hash;
+    a.updatedAt = Date.now();
+    for (const [k, ses] of Object.entries(s.adminSessions)) {
+      if ((ses.adminId === a.id || ses.email === a.email) && k !== auth.key) delete s.adminSessions[k];
+    }
+  });
+  audit(auth.adminId, 'admin_password_change', '管理员修改自己的登录密码', req);
+  sendJson(res, 200, { ok: true });
+}
+function handleAdminAdmins(req, res) {
+  const auth = requireAdmin(req);
+  const selfId = auth.adminId || '';
+  sendJson(res, 200, { ok: true, admins: db.admins.map((a) => publicAdmin(a, selfId)) });
+}
+async function handleAdminCreateAdmin(req, res) {
+  const auth = requireAdminAccount(req);
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
+  if (db.admins.some((a) => a.email === email)) throw new ApiError(409, 'admin_exists', '该邮箱已经是管理员');
+  const password = String(body.password || rand(9));
+  if (password.length < 8 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 8-128 位');
+  const salt = rand(16);
+  const now = Date.now();
+  const admin = {
+    id: 'adm_' + rand(6), email, passSalt: salt, passHash: hashPassword(password, salt),
+    role: 'admin', status: 'active', createdAt: now, updatedAt: now, lastLoginAt: 0
+  };
+  mutate((s) => { s.admins.push(admin); });
+  audit(auth.adminId, 'admin_create', `新增管理员 ${email}`, req);
+  sendJson(res, 201, { ok: true, admin: publicAdmin(admin, auth.adminId), initialPassword: password });
+}
+async function handleAdminResetAdminPassword(req, res) {
+  const auth = requireAdminAccount(req);
+  const body = await readJsonBody(req);
+  const target = db.admins.find((a) => a.id === body.adminId) ||
+    db.admins.find((a) => a.email === normalizeEmail(body.email));
+  if (!target) throw new ApiError(404, 'admin_not_found', '管理员不存在');
+  const password = String(body.password || rand(9));
+  if (password.length < 8 || password.length > 128) throw new ApiError(400, 'invalid_password', '密码长度需为 8-128 位');
+  const salt = rand(16);
+  const hash = hashPassword(password, salt);
+  const isSelf = target.id === auth.adminId;
+  mutate((s) => {
+    const a = s.admins.find((x) => x.id === target.id);
+    if (!a) throw new ApiError(404, 'admin_not_found', '管理员不存在');
+    a.passSalt = salt;
+    a.passHash = hash;
+    a.updatedAt = Date.now();
+    for (const [k, ses] of Object.entries(s.adminSessions)) {
+      if ((ses.adminId === a.id || ses.email === a.email) && !(isSelf && k === auth.key)) delete s.adminSessions[k];
+    }
+  });
+  audit(auth.adminId, 'admin_reset_password', `重置管理员 ${target.email} 的密码`, req);
+  sendJson(res, 200, { ok: true, password });
+}
+async function handleAdminSetAdminStatus(req, res) {
+  const auth = requireAdminAccount(req);
+  const body = await readJsonBody(req);
+  const target = db.admins.find((a) => a.id === body.adminId);
+  if (!target) throw new ApiError(404, 'admin_not_found', '管理员不存在');
+  if (target.id === auth.adminId) throw new ApiError(400, 'cannot_disable_self', '不能停用当前登录的管理员账号');
+  const status = body.action === 'suspend' ? 'suspended' : 'active';
+  if (status === 'suspended' && db.admins.filter((a) => (a.status || 'active') === 'active').length <= 1) {
+    throw new ApiError(400, 'last_admin', '至少需要保留一个可用管理员');
+  }
+  mutate((s) => {
+    const a = s.admins.find((x) => x.id === target.id);
+    if (!a) return;
+    a.status = status;
+    a.updatedAt = Date.now();
+    if (status === 'suspended') {
+      for (const [k, ses] of Object.entries(s.adminSessions)) {
+        if (ses.adminId === a.id || ses.email === a.email) delete s.adminSessions[k];
+      }
+    }
+  });
+  audit(auth.adminId, status === 'suspended' ? 'admin_suspend' : 'admin_activate', `${status === 'suspended' ? '停用' : '启用'}管理员 ${target.email}`, req);
+  sendJson(res, 200, { ok: true });
 }
 function handleAdminOverview(req, res) {
   requireAdmin(req);
@@ -1479,6 +1710,9 @@ async function handleApi(req, res, url) {
     'POST /api/alipay/notify': () => handleAlipayNotify(req, res),
     'GET /api/alipay/return': () => handleAlipayReturn(req, res, url),
 
+    'POST /api/admin/login': async () => handleAdminLogin(req, res),
+    'GET /api/admin/session': () => handleAdminSession(req, res),
+    'POST /api/admin/logout': () => handleAdminLogout(req, res),
     'GET /api/admin/overview': () => handleAdminOverview(req, res),
     'GET /api/admin/config': () => handleAdminConfig(req, res),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
@@ -1502,6 +1736,11 @@ async function handleApi(req, res, url) {
     'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),
     'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
+    'POST /api/admin/password': async () => handleAdminChangePassword(req, res),
+    'GET /api/admin/admins': () => handleAdminAdmins(req, res),
+    'POST /api/admin/admins': async () => handleAdminCreateAdmin(req, res),
+    'POST /api/admin/admins/reset-password': async () => handleAdminResetAdminPassword(req, res),
+    'POST /api/admin/admins/status': async () => handleAdminSetAdminStatus(req, res),
 
     'GET /api/pingme/status': () => handleStatus(req, res),
     'POST /api/pingme/apps': () => handleApps(req, res),
@@ -1566,9 +1805,9 @@ function listenOn(port, attempt) {
     console.log('  JM 网站服务已启动');
     console.log(`  页面地址:      ${base}/`);
     console.log(`  管理后台:      ${base}/admin.html`);
-    console.log(`  存储引擎:      ${store.kind === 'sqlite' ? 'SQLite (WAL)' : 'JSON 文件（建议升级 SQLite）'}`);
+    console.log(`  存储引擎:      ${store.kind === 'supabase' ? 'Supabase PostgreSQL（分表：jm_admins / jm_users / jm_orders / jm_ledger 等）' : store.kind === 'sqlite' ? 'SQLite (WAL)' : 'JSON 文件（建议切换 Supabase）'}`);
     console.log(`  验证码接口 Key: ${pingmeConfigured() ? '已配置（来自环境变量）' : '未配置（请在 .env 填写 PINGME_APP_KEY / PINGME_USER_ID）'}`);
-    console.log(`  管理接口:      ${CONFIG.adminToken ? '已启用 (ADMIN_TOKEN)' : '未启用（请配置 ADMIN_TOKEN）'}`);
+    console.log(`  管理后台:      ${adminAccountsCount() ? '管理员 ' + adminAccountsCount() + ' 个（存储于数据库 jm_admins 表）' : '无管理员账号（请配置 ADMIN_LOGIN_* 作为初始管理员）'}${CONFIG.adminToken ? '，兼容 ADMIN_TOKEN' : ''}`);
     console.log(`  邮件发送:      ${mailer.CONFIG.driver}${mailer.CONFIG.driver === 'console' ? '（验证码打印在控制台）' : ''}`);
     console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + alipay.configStatus().gateway + '）' : '未配置（请在 .env 填写 ALIPAY_*）'}`);
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
@@ -1576,6 +1815,7 @@ function listenOn(port, attempt) {
     console.log('');
   });
 }
+ensureAdminSeed();
 listenOn(CONFIG.port, 0);
 
 process.on('SIGINT', () => { try { saveDb(); } catch { /* ignore */ } process.exit(0); });

@@ -1,16 +1,16 @@
 # JM 在线短信接码网站
 
-单页官网 + 轻量 Node 后端（零第三方依赖，Node.js 18+；SQLite 存储需 Node 22.5+，旧版自动回退 JSON 文件）。
+单页官网 + 轻量 Node 后端（零第三方依赖，Node.js 18+；生产数据存放在 Supabase PostgreSQL 独立表，也可用内置 SQLite / JSON 文件做本地开发）。
 
 ## 启动
 
 ```bash
-copy .env.example .env   # 首次运行，填写 PingMe 凭证、ADMIN_TOKEN、邮件发送等
+copy .env.example .env   # 首次运行，填写 PingMe 凭证、Supabase、初始管理员、邮件发送等
 node server.js           # 默认 http://127.0.0.1:3000
 ```
 
 - 用户前台：`http://127.0.0.1:3000/`
-- 管理后台：`http://127.0.0.1:3000/admin.html`（输入 `.env` 中的 `ADMIN_TOKEN`）
+- 管理后台：`http://127.0.0.1:3000/admin.html`（管理员账号密码存数据库 `jm_admins` 表；`.env` 中的 `ADMIN_LOGIN_*` 只用于首次初始化）
 
 必须在由 `server.js` 提供的地址访问（不能直接双击 `index.html`）。
 
@@ -25,9 +25,12 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `PINGME_API_BASE` | `https://api.pingmeapp.net`（境内）/ `https://api.pingme.tel`（境外） |
 | `PINGME_CALLBACK_TOKEN` | 短信回调 URL 校验口令，公网务必设置 |
 | `PINGME_TIMEOUT_MS` | 上游请求超时，默认 15000 |
-| `JM_STORE` | `auto`（默认，优先 SQLite）/ `sqlite` / `json` |
-| `JM_DATA_DIR` | 数据目录，默认项目下 `data/` |
-| `ADMIN_TOKEN` | 管理端接口口令，启用对账/充值确认/实名审核 |
+| `JM_STORE` | `auto`（默认：填了 Supabase 配置则用 Supabase，否则优先 SQLite）/ `supabase` / `sqlite` / `json` |
+| `SUPABASE_URL` / `SUPABASE_SECRET_KEY` | Supabase 项目地址与服务端专用密钥（`sb_secret_` 开头），只保存在服务端 |
+| `SUPABASE_TIMEOUT_MS` | Supabase 单次请求超时，默认 20000 |
+| `JM_DATA_DIR` | 数据目录，默认项目下 `data/`；使用 Supabase 时不需要 |
+| `ADMIN_LOGIN_EMAIL` / `ADMIN_LOGIN_SALT` / `ADMIN_LOGIN_HASH` | 初始管理员种子：首次启动若 `jm_admins` 无此邮箱则写入一次；之后以数据库为准（后台可改密/新增/停用） |
+| `ADMIN_TOKEN` | 旧版管理端接口口令，仍兼容（Header `x-admin-token`） |
 | `REQUIRE_EMAIL_VERIFY` | 是否强制邮箱验证，默认 1 |
 | `CAPTCHA_REQUIRED` | 是否启用图形验证码，默认 1 |
 | `KYC_REQUIRED` | 是否强制实名后才能接码，默认 0 |
@@ -57,10 +60,32 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 价格与额度可由管理员在运行时调整，无需改代码。
 
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单、实名审核、流水对账与 CSV 导出、审计日志、资费额度设置、邮件与支付宝配置状态。管理口令只保存在浏览器标签会话中，所有请求带 `x-admin-token`。
+`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单、实名审核、流水对账与 CSV 导出、审计日志、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件与支付宝配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+
+### Supabase 分表数据库（生产使用）
+1. 在 Supabase 控制台 **SQL Editor** 执行 `supabase/schema.sql`（可重复执行），创建所有业务表并开启 RLS（无策略，公开密钥无法读写）。
+2. 数据按记录存进独立表：
+
+| 表 | 内容 |
+| --- | --- |
+| `jm_admins` | 管理员（邮箱、scrypt 密码哈希、角色、状态、最后登录） |
+| `jm_admin_sessions` | 管理员登录会话 |
+| `jm_users` | 注册用户（含余额、密码哈希、状态） |
+| `jm_sessions` | 用户登录会话 |
+| `jm_orders` | 充值订单 |
+| `jm_ledger` | 余额流水（充值/扣费/调整） |
+| `jm_numbers` / `jm_messages` | 号码归属 / 短信验证码记录 |
+| `jm_codelog` / `jm_kyc` / `jm_audit` | 邮箱验证码 / 实名资料 / 审计日志 |
+| `jm_settings` | 资费与额度配置 |
+
+3. 在 **Settings → API** 取得 Project URL（`https://xxx.supabase.co`）与 `sb_secret_` 开头的 secret key，填到 `.env` 的 `SUPABASE_URL` / `SUPABASE_SECRET_KEY`，重启服务；`JM_STORE=auto` 会自动切换到 Supabase，也可显式设 `supabase`。
+4. 校验：`GET /api/health` 返回 `"store":"supabase"`；管理后台「总览」显示存储引擎；在 Supabase Table Editor 可直接看到上述表的数据行。
+5. 启动时会自动把旧 `jm_state` 单行数据迁移到新表（仅当新表为空且旧数据非空）；之后只读写新表。
+6. SQLite / JSON 仅用于本地开发与测试（如无 Supabase 凭证），管理员与所有业务数据同样保存在本地存储文件中。
+7. secret key 绕过 RLS、权限等同管理员，**只能放服务端 `.env`**，不得写入前端、截图或提交仓库；如已泄露请在 Supabase 后台轮换。连接失败时服务直接报错，不会静默写回本地文件。
 
 ### 生产部署
-- `node:sqlite` 存储（WAL + 跨进程文件锁），老版本 Node 自动回退 JSON 文件。
+- `node:sqlite` 存储（WAL + 跨进程文件锁），老版本 Node 自动回退 JSON 文件；配置 Supabase 后由外部 PostgreSQL 分表接管。
 - 反向代理后支持 `X-Forwarded-Proto` Secure Cookie、真实 IP、HSTS。
 - 短信回调支持 token 校验；公网部署必须配置 `PINGME_CALLBACK_TOKEN` 与 `PUBLIC_BASE_URL`。
 - 邮件、实名资料、余额流水全部服务端保存；敏感文件（`server.js`/`.env`/`data/`）不对外暴露。
@@ -81,7 +106,10 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 支付宝异步通知：`POST https://你的域名/api/alipay/notify`（必须让支付宝直接访问，不能被前端跳转替代）
 - 支付宝同步返回：`GET https://你的域名/api/alipay/return`（只展示结果，不作为到账依据）
 
-### 管理接口（Header `x-admin-token: ADMIN_TOKEN`）
+### 管理接口（管理员会话 Cookie，或 Header `x-admin-token: ADMIN_TOKEN`）
+- `POST /api/admin/login`（body `{email,password}`）、`GET /api/admin/session`、`POST /api/admin/logout`
+- `POST /api/admin/password`（body `{currentPassword,newPassword}`，修改当前登录管理员密码并使其他设备会话失效）
+- `GET /api/admin/admins`、`POST /api/admin/admins`（新增管理员）、`POST /api/admin/admins/reset-password`、`POST /api/admin/admins/status`（启用/停用）
 - `GET /api/admin/overview`、`GET /api/admin/config`（邮件/支付/PingMe 配置状态，密钥不下发）
 - `GET /api/admin/users`、`/orders`、`/ledger`、`/kyc`、`/audit`
 - `POST /api/admin/order/confirm`、`/order/reject`（仅人工订单，body `{orderId}`）
@@ -116,10 +144,11 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 - `admin.html` / `admin.js` 管理后台
 - `helper.js` 用户端逻辑（含支付宝充值与到账轮询）
 - `server.js` 后端服务（静态托管、认证、计费、支付宝、PingMe 代理、回调、管理接口）
-- `lib/alipay.js` 支付宝官方网关（RSA2 签名/验签/查单）；`lib/store.js` SQLite/JSON 存储；`lib/captcha.js` 图形验证码；`lib/mailer.js` 邮件发送
+- `lib/alipay.js` 支付宝官方网关（RSA2 签名/验签/查单）；`lib/store.js` 存储调度；`lib/supabase-store.js` Supabase 分表驱动（按变化行增量 upsert/delete，自动迁移旧 `jm_state`）；`lib/captcha.js` 图形验证码；`lib/mailer.js` 邮件发送
 - `terms.html` / `privacy.html` 用户协议与隐私政策
 - `assets/` 图片与图标
-- `data/` 运行时数据（SQLite 或 JSON，不提交）
+- `supabase/schema.sql` Supabase 建表脚本（SQL Editor 执行一次）
+- `data/` 运行时数据（SQLite 或 JSON，不提交；使用 Supabase 时不存业务数据）
 
 ## 仍需运营方确认（非代码可解决）
 
@@ -128,4 +157,4 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 - 邮件发送渠道：生产环境请配置 `MAIL_DRIVER=webhook` 或 `smtp`，不要使用 `console`；邮箱用授权码而非登录密码。
 - 退款：目前未实现支付宝退款接口；如需退款需补充 `alipay.trade.refund` 与对应流水。
 - 经营资质、实名/反诈/内容合规要求以当地法规与平台政策为准。
-- 超大规模部署时，建议将 `lib/store.js` 替换为 PostgreSQL/MySQL + Redis；当前 SQLite + 文件锁适合单实例/小规模多实例共享磁盘。
+- 多实例水平扩展时，当前「内存缓存 + 增量写库」适合单实例部署；多实例并发写需要改为无状态直连数据库或加分布式锁（Redis）。SQLite + 文件锁适合单实例/小规模多实例共享磁盘。
