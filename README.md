@@ -185,6 +185,7 @@ server {
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
 - `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码）
 - `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账；前端支付弹窗每 3 秒自动轮询到账并刷新余额）
+- `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，已付款会自动入账并拒绝删除，未付款则尝试关闭交易后删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）
 - `GET /api/pingme/status`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
 
 ### 回调
@@ -200,6 +201,7 @@ server {
 - `GET /api/admin/users`、`/orders`、`/ledger`、`/audit`
 - `POST /api/admin/order/confirm`、`/order/reject`（仅人工订单，body `{orderId}`）
 - `POST /api/admin/order/query`（支付宝官方查单，body `{orderId}`）
+- `POST /api/admin/order/delete`（管理员删除未完成订单；用户端订单列表同步移除，用户再点旧订单会提示已失效并刷新，无法继续付款）
 - `POST /api/admin/alipay/test`（实际调用支付宝网关校验签名：返回 `valid`/`key_mismatch`、网关原文，以及由已存应用私钥推导出的应用公钥 `derivedPublicKey`，用于核对开放平台登记的应用公钥；后台「邮件与支付」页面已提供「验证签名」按钮）
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
 - `GET /api/admin/user/detail?userId=...`

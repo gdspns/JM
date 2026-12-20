@@ -731,11 +731,25 @@ button{font-family:inherit}
 .wallet-metric{padding:11px 13px;border-radius:10px;background:rgba(0,0,0,.25);border:1px solid rgba(230,152,74,.16)}
 .wallet-metric strong{display:block;font-size:16px;color:var(--ink)}
 .wallet-metric span{font-size:11px;color:var(--muted)}
-.ledger-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 13px;border-radius:9px;background:rgba(0,0,0,.22);border:1px solid rgba(230,152,74,.12);font-size:12.5px}
+.ledger-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 13px;border-radius:9px;background:rgba(0,0,0,.22);border:1px solid rgba(230,152,74,.12);font-size:12.5px}
 .ledger-row + .ledger-row{margin-top:7px}
+.ledger-row .ledger-main{flex:1 1 160px;min-width:0;word-break:break-word}
 .ledger-row .amount{font-weight:800;font-variant-numeric:tabular-nums}
 .ledger-row .amount.is-in{color:#8ef2f6}
 .ledger-row .amount.is-out{color:#f6c992}
+.wallet-row-side{display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px}
+.h-btn-ghost.h-btn-sm.is-danger{color:#ffb4a6;border-color:rgba(220,90,70,.36)}
+.h-btn-ghost.h-btn-sm.is-danger:hover{background:rgba(220,90,70,.16);border-color:rgba(220,90,70,.6)}
+.wallet-fold{margin-top:18px}
+.wallet-fold + .wallet-fold{margin-top:12px}
+.wallet-fold-head{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:11px;border:1px solid rgba(230,152,74,.2);background:rgba(0,0,0,.2);color:var(--ink);font-family:inherit;font-size:14px;font-weight:800;cursor:pointer;text-align:left;transition:background .18s,border-color .18s}
+.wallet-fold-head:hover{background:rgba(230,152,74,.08);border-color:rgba(230,152,74,.42)}
+.wallet-fold-head:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.wallet-fold-title{display:inline-flex;align-items:center;gap:8px}
+.wallet-fold-count{font-style:normal;font-size:11px;font-weight:700;color:#f0c98c;background:rgba(230,152,74,.16);border-radius:999px;padding:1px 8px;line-height:1.6}
+.wallet-fold-arrow{display:inline-flex;color:var(--muted);transition:transform .2s}
+.wallet-fold.is-open .wallet-fold-arrow{transform:rotate(180deg)}
+.wallet-fold-body{margin-top:9px}
 .inline-form{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;flex-wrap:wrap;margin-top:12px}
 .inline-form .h-field{margin:0}
 
@@ -1465,6 +1479,6 @@ function renderSphere(now){
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
 <script src="assets/qrcode.js"></script>
-<script src="helper.js?v=20261221a"></script>
+<script src="helper.js?v=20261221b"></script>
 </body>
 </html>

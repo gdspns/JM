@@ -235,6 +235,10 @@
       walletEmptyOrders: '暂无充值订单',
       walletEmptyLedger: '暂无流水记录',
       walletOrderStatus: { pending: '待确认', paid: '已到账', rejected: '已拒绝' },
+      walletDeleteOrder: '删除',
+      walletDeleteConfirm: '确定删除这条未完成的充值订单吗？删除后不再显示。',
+      walletDeleteDone: '订单已删除',
+      walletOrderGone: '该订单已失效或被取消',
       walletType: { recharge: '充值', lock: '获取号码', sub: '订阅号码', sms: '短信', adjust: '管理员调整' },
       walletRefresh: '刷新账单'
     },
@@ -467,6 +471,10 @@
       walletEmptyOrders: 'No recharge orders yet',
       walletEmptyLedger: 'No transactions yet',
       walletOrderStatus: { pending: 'Pending', paid: 'Paid', rejected: 'Rejected' },
+      walletDeleteOrder: 'Delete',
+      walletDeleteConfirm: 'Delete this unfinished recharge order? It will be removed from the list.',
+      walletDeleteDone: 'Order deleted',
+      walletOrderGone: 'This order is no longer available or has been cancelled.',
       walletType: { recharge: 'Recharge', lock: 'Number', sub: 'Subscription', sms: 'SMS', adjust: 'Admin adjustment' },
       walletRefresh: 'Refresh billing'
     }
@@ -514,7 +522,11 @@
     number_not_owned: 'This number is not on your account (it may have expired or been released)',
     number_taken: 'This number is already in use by another user. Please get a new number.',
     app_mismatch: 'The number does not match the selected project/app',
-    upstream_no_number: 'The API did not return a number. Please try again.'
+    upstream_no_number: 'The API did not return a number. Please try again.',
+    order_not_found: 'Order not found',
+    order_cannot_delete: 'This order is already paid and cannot be deleted',
+    order_already_paid: 'This order has been paid and credited automatically. No need to delete it.',
+    order_delete_failed: 'Unable to confirm this Alipay order status right now. Please try again later.'
   };
 
   const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -523,6 +535,7 @@
   const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const ICON_PHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg>';
   const ICON_WALLET = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><path d="M15 14.5h2"/></svg>';
+  const ICON_CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   const RC_PRESETS = [10, 50, 100];
   const PAY_TTL_MS = 15 * 60 * 1000;
 
@@ -1053,6 +1066,10 @@
     payCheckOrderId: '',
     payChecks: 0,
     payPollTimer: null,
+    fold: { orders: true, ledger: true },
+    orderDeleting: false,
+    walletSyncing: false,
+    pollTick: 0,
     verifyBusy: false,
     codeSending: ''
   };
@@ -1866,6 +1883,36 @@
     }
   }
 
+  /** 静默同步订单/流水（管理员删除未完成订单后，用户端列表自动消失；不动输入框） */
+  async function syncWalletSilently() {
+    if (state.walletSyncing || state.billingLoading || state.tab !== 'wallet' || !state.user) return;
+    if (document.activeElement && document.activeElement.id === 'rechargeAmount') return;
+    state.walletSyncing = true;
+    try {
+      const [orders, ledger] = await Promise.all([
+        api('/api/billing/orders'),
+        api('/api/billing/ledger?limit=50')
+      ]);
+      const nextOrders = Array.isArray(orders.orders) ? orders.orders : [];
+      const nextLedger = Array.isArray(ledger.ledger) ? ledger.ledger : [];
+      const changed = JSON.stringify(nextOrders) !== JSON.stringify(state.orders || []) ||
+        JSON.stringify(nextLedger) !== JSON.stringify(state.ledger || []);
+      if (!changed) return;
+      state.orders = nextOrders;
+      state.ledger = nextLedger;
+      if (state.payModal && state.payModal.orderId && !nextOrders.some((o) => o.id === state.payModal.orderId)) {
+        stopPayTimers();
+        closePayModal();
+        toast(t('walletOrderGone'), true);
+      }
+      if (state.tab === 'wallet' && !state.payModal) renderPanel();
+    } catch (err) {
+      if (err.status === 401) onSessionExpired();
+    } finally {
+      state.walletSyncing = false;
+    }
+  }
+
   function loadTabData(tab, force) {
     const useForce = force !== false;
     if (tab === 'numbers') {
@@ -1886,9 +1933,11 @@
     stopPolling();
     state.pollTimer = setInterval(() => {
       if (!state.user || !isConfigured() || document.hidden) return;
+      state.pollTick = (state.pollTick || 0) + 1;
       if (state.tab === 'inbox') loadMessages(true);
       else if (state.tab === 'get' && state.lockResult && state.lockResult.number) loadLockMessages(true);
       else if (state.tab === 'get' && state.lockResult && state.lockResult.id) loadLockStatus(true);
+      else if (state.tab === 'wallet' && state.pollTick % 2 === 0) syncWalletSilently();
     }, 5000);
   }
 
@@ -2437,27 +2486,39 @@
     const orders = (state.orders || []).map((o) => {
       const statusText = (t('walletOrderStatus')[o.status]) || o.status;
       const canCheck = o.method === 'alipay' && o.status === 'pending';
+      const canDelete = o.status !== 'paid';
+      const delBtn = canDelete
+        ? '<button class="h-btn-ghost h-btn-sm is-danger" type="button" data-action="order-delete" data-id="' + esc(o.id) + '">' + esc(t('walletDeleteOrder')) + '</button>'
+        : '';
       const extra = canCheck
         ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="order-check" data-id="' + esc(o.id) + '">' + esc(t('walletPayCheck')) + '</button>' +
           ((o.qrCode || o.payUrl) ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t(o.qrCode ? 'walletPayQr' : 'walletPayJump')) + '</button>' : '')
-        : (o.tradeNo ? ' <span class="h-hint">' + esc(t('walletTradeNo')) + ': ' + esc(o.tradeNo) + '</span>' : '');
+        : (o.tradeNo ? '<span class="h-hint">' + esc(t('walletTradeNo')) + ': ' + esc(o.tradeNo) + '</span>' : '');
       const methodLabel = o.method === 'alipay' ? t('walletMethodAlipay') : (o.method === 'manual' ? t('walletMethodManual') : (o.method || 'manual'));
-      return '<div class="ledger-row"><span>' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(methodLabel) + '</span>' +
-        '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span><span>' + esc(statusText) + ' ' + extra + '</span></div>';
+      return '<div class="ledger-row"><span class="ledger-main">' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(methodLabel) + '</span>' +
+        '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span>' +
+        '<span class="wallet-row-side">' + esc(statusText) + ' ' + extra + ' ' + delBtn + '</span></div>';
     }).join('');
     const ledger = (state.ledger || []).map((l) => {
       const typeText = (t('walletType')[l.type]) || l.type;
-      return '<div class="ledger-row"><span>' + esc(fmtTime(l.createdAt)) + ' · ' + esc(typeText) + (l.note ? ' · ' + esc(l.note) : '') + '</span>' +
+      return '<div class="ledger-row"><span class="ledger-main">' + esc(fmtTime(l.createdAt)) + ' · ' + esc(typeText) + (l.note ? ' · ' + esc(l.note) : '') + '</span>' +
         '<span class="amount ' + (l.direction === 'in' ? 'is-in' : 'is-out') + '">' + (l.direction === 'in' ? '+' : '−') + esc(l.amountText) + '</span></div>';
     }).join('');
+    const foldOpen = (key) => !state.fold || state.fold[key] !== false;
+    const foldSection = (key, title, count, body) =>
+      '<div class="wallet-fold' + (foldOpen(key) ? ' is-open' : '') + '">' +
+        '<button class="wallet-fold-head" type="button" data-action="toggle-fold" data-fold="' + key + '" aria-expanded="' + (foldOpen(key) ? 'true' : 'false') + '">' +
+          '<span class="wallet-fold-title">' + esc(title) + '<em class="wallet-fold-count">' + esc(count) + '</em></span>' +
+          '<span class="wallet-fold-arrow" aria-hidden="true">' + ICON_CHEVRON + '</span>' +
+        '</button>' +
+        (foldOpen(key) ? '<div class="wallet-fold-body">' + body + '</div>' : '') +
+      '</div>';
     return '' +
       '<div class="h-toolbar"><p class="h-panel-desc">' + esc(t('walletDesc')) + '</p>' +
         '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-billing">' + ICON_REFRESH + '<span>' + esc(t('walletRefresh')) + '</span></button></div>' +
       card + recharge +
-      '<h3 style="font-size:14px;margin:20px 0 8px">' + esc(t('walletOrders')) + '</h3>' +
-      (orders || '<div class="h-state">' + esc(t('walletEmptyOrders')) + '</div>') +
-      '<h3 style="font-size:14px;margin:22px 0 8px">' + esc(t('walletLedger')) + '</h3>' +
-      (ledger || '<div class="h-state">' + esc(t('walletEmptyLedger')) + '</div>');
+      foldSection('orders', t('walletOrders'), (state.orders || []).length, orders || '<div class="h-state">' + esc(t('walletEmptyOrders')) + '</div>') +
+      foldSection('ledger', t('walletLedger'), (state.ledger || []).length, ledger || '<div class="h-state">' + esc(t('walletEmptyLedger')) + '</div>');
   }
 
   /* ------------------------------------------------------------------ *
@@ -2833,6 +2894,30 @@
     updatePayCountdown();
   }
 
+  async function deleteOrder(orderId) {
+    if (!orderId || state.orderDeleting) return;
+    const order = (state.orders || []).find((o) => o.id === orderId);
+    if (!order) return;
+    if (order.status === 'paid') { toast(t('order_cannot_delete'), true); return; }
+    if (!window.confirm(t('walletDeleteConfirm'))) return;
+    state.orderDeleting = true;
+    try {
+      await api('/api/billing/orders/delete', { method: 'POST', body: { orderId: orderId } });
+      if (state.payModal && state.payModal.orderId === orderId) closePayModal();
+      toast(t('walletDeleteDone'));
+      await loadBilling(true);
+    } catch (err) {
+      if (err.status === 401) { onSessionExpired(); return; }
+      toast(err.message, true);
+      if (err.code === 'order_already_paid') {
+        if (state.payModal && state.payModal.orderId === orderId) closePayModal();
+        await loadBilling(true);
+      }
+    } finally {
+      state.orderDeleting = false;
+    }
+  }
+
   async function checkAlipayOrder(orderId, silent) {
     if (!orderId) return false;
     const m = state.payModal && state.payModal.orderId === orderId ? state.payModal : null;
@@ -2859,6 +2944,14 @@
       return false;
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return false; }
+      if (err.code === 'order_not_found' || err.status === 404) {
+        // 订单已被删除（例如管理员在后台删除了未完成订单）：关闭支付弹窗并刷新账单
+        stopPayTimers();
+        if (m && state.payModal === m) closePayModal();
+        toast(t('walletOrderGone'), true);
+        await loadBilling(true);
+        return false;
+      }
       if (m) {
         m.checking = false;
         m.error = err.message;
@@ -3071,6 +3164,15 @@
         if (action === 'refresh-apps') { state.appsQuery = ''; loadApps(true); return; }
         if (action === 'more-apps') { state.appsLimit = (state.appsLimit || 120) + 180; renderAppsGrid(); return; }
         if (action === 'refresh-billing') { loadBilling(true); return; }
+        if (action === 'toggle-fold') {
+          const key = btn.dataset.fold || '';
+          if (!key) return;
+          if (!state.fold) state.fold = { orders: true, ledger: true };
+          state.fold[key] = state.fold[key] === false;
+          renderPanel();
+          return;
+        }
+        if (action === 'order-delete') { deleteOrder(btn.dataset.id || ''); return; }
         if (action === 'pick-amount') {
           const v = Number(btn.dataset.amount);
           state.rcPreset = RC_PRESETS.includes(v) ? v : 10;
@@ -3086,8 +3188,27 @@
         }
         if (action === 'order-check') { checkAlipayOrder(btn.dataset.id || '', false); return; }
         if (action === 'reopen-pay') {
-          const order = (state.orders || []).find((o) => o.id === btn.dataset.id);
-          if (!order) return;
+          const id = btn.dataset.id || '';
+          // 先与服务端核对订单是否仍然存在（管理员删除后，用户端点击旧订单不会打开付款码）
+          try {
+            const fresh = await api('/api/billing/orders');
+            state.orders = Array.isArray(fresh.orders) ? fresh.orders : [];
+          } catch (err) {
+            if (err.status === 401) { onSessionExpired(); return; }
+          }
+          const order = (state.orders || []).find((o) => o.id === id);
+          if (!order) {
+            toast(t('walletOrderGone'), true);
+            renderPanel();
+            loadBilling(true);
+            return;
+          }
+          if (order.status === 'paid') {
+            toast(t('walletPayPaid'));
+            renderPanel();
+            loadBilling(true);
+            return;
+          }
           if (order.qrCode) {
             const created = Number(order.createdAt) || Date.now();
             openPayModal({

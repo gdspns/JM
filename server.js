@@ -831,6 +831,59 @@ async function handleOrderQuery(req, res, body) {
   sendJson(res, 200, { ok: true, paid, tradeStatus: result.trade_status || '', order: fresh });
 }
 
+/**
+ * 删除未完成的充值订单（用户端/管理后台共用核心逻辑）。
+ * 仅允许删除未到账订单；支付宝待支付订单先向官方查单，若已付款则立即入账并拒绝删除，
+ * 未付款则尽力关闭支付宝交易后再从数据库移除（用户端与管理端看到的是同一条记录）。
+ */
+async function removeUnfinishedOrder(order) {
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.status === 'paid') throw new ApiError(400, 'order_cannot_delete', '该订单已到账，无法删除');
+  if (order.method === 'alipay' && order.status === 'pending' && alipay.configured()) {
+    let result = null;
+    try {
+      result = await alipay.query(order.id);
+    } catch (err) {
+      const msg = String(err.message || '');
+      if (!/TRADE_NOT_EXIST|交易不存在/i.test(msg)) {
+        throw new ApiError(502, 'order_delete_failed', '暂时无法确认该支付宝订单状态，请稍后再试');
+      }
+    }
+    if (result) {
+      const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
+      if (alipay.isPaid(result) && amountOk) {
+        settleAlipayOrder(order, String(result.trade_no || ''));
+        throw new ApiError(409, 'order_already_paid', '该订单已支付，余额已自动到账，无需删除');
+      }
+      try { await alipay.close(order.id); } catch (_) { /* 订单未创建或已关闭，忽略 */ }
+    }
+  }
+  const snap = { id: order.id, userId: order.userId, amountFen: order.amountFen, method: order.method };
+  mutate((s) => { s.orders = s.orders.filter((o) => !(o.id === snap.id && o.userId === snap.userId)); });
+  return snap;
+}
+
+/** 用户删除自己未完成的充值订单 */
+async function handleDeleteOrder(req, res, body) {
+  const user = requireUser(req);
+  const order = db.orders.find((o) => o.id === String(body.orderId || '') && o.userId === user.id);
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  const removed = await removeUnfinishedOrder(order);
+  audit(user.id, 'recharge_order_delete', `删除未完成充值订单 ${removed.id} ${fenYuan(removed.amountFen)}（${removed.method}）`, req);
+  sendJson(res, 200, { ok: true, deleted: removed.id });
+}
+
+/** 管理员删除未完成充值订单：删除的是同一条订单记录，用户端订单列表随即消失且无法再对该订单付款 */
+async function handleAdminDeleteOrder(req, res, body) {
+  const auth = requireAdmin(req);
+  const order = db.orders.find((o) => o.id === String(body.orderId || ''));
+  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  const removed = await removeUnfinishedOrder(order);
+  const actor = auth.email || 'admin-token';
+  audit(removed.userId, 'recharge_order_delete_admin', `管理员 ${actor} 删除未完成充值订单 ${removed.id} ${fenYuan(removed.amountFen)}（${removed.method}）`, req);
+  sendJson(res, 200, { ok: true, deleted: removed.id, userId: removed.userId });
+}
+
 /** 支付宝异步通知：必须用原始 body 验签，校验金额并二次查单后入账 */
 async function handleAlipayNotify(req, res) {
   const raw = await readBody(req, MAX_CALLBACK_BODY);
@@ -2204,6 +2257,7 @@ async function handleApi(req, res, url) {
     'POST /api/billing/orders': () => handleCreateOrder(req, res),
     'GET /api/billing/pay-methods': () => handlePayMethods(req, res),
     'POST /api/billing/order/query': async () => handleOrderQuery(req, res, await bodyFor()),
+    'POST /api/billing/orders/delete': async () => handleDeleteOrder(req, res, await bodyFor()),
 
     'POST /api/alipay/notify': () => handleAlipayNotify(req, res),
     'GET /api/alipay/return': () => handleAlipayReturn(req, res, url),
@@ -2220,6 +2274,7 @@ async function handleApi(req, res, url) {
     'GET /api/admin/reconcile': () => handleAdminReconcile(req, res, url),
     'POST /api/admin/order/confirm': async () => handleAdminOrder(req, res, await bodyFor(), 'confirm'),
     'POST /api/admin/order/reject': async () => handleAdminOrder(req, res, await bodyFor(), 'reject'),
+    'POST /api/admin/order/delete': async () => handleAdminDeleteOrder(req, res, await bodyFor()),
     'POST /api/admin/user/suspend': async () => handleAdminUser(req, res, await bodyFor(), 'suspend'),
     'POST /api/admin/user/activate': async () => handleAdminUser(req, res, await bodyFor(), 'activate'),
     'POST /api/admin/user/adjust': async () => handleAdminUser(req, res, await bodyFor(), 'adjust'),

@@ -192,18 +192,25 @@
     const [o, u] = await Promise.all([api('/api/admin/orders?limit=300'), api('/api/admin/users?limit=500')]);
     const emails = {};
     u.users.forEach((x) => { emails[x.id] = x.email; });
-    const rows = o.orders.map((x) => `<tr>
+    const rows = o.orders.map((x) => {
+      const acts = [];
+      if (x.method === 'alipay') {
+        acts.push(`<button class="btn sm" data-action="order-query" data-id="${esc(x.id)}">支付宝查单</button>`);
+      } else if (x.status === 'pending') {
+        acts.push(`<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button>`);
+        acts.push(`<button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`);
+      }
+      if (x.status !== 'paid') {
+        acts.push(`<button class="btn sm danger" data-action="order-delete" data-id="${esc(x.id)}">删除</button>`);
+      }
+      return `<tr>
       <td class="mono">${esc(x.id)}</td><td>${esc(emails[x.userId] || x.userId)}</td>
       <td>${yuan(x.amountFen)}</td><td>${esc(x.method)}</td><td>${statusTag(x.status)}</td>
       <td class="mono">${esc(x.tradeNo || '—')}</td><td>${fmtTime(x.createdAt)}</td>
-      <td>${x.method === 'alipay'
-        ? `<button class="btn sm" data-action="order-query" data-id="${esc(x.id)}">支付宝查单</button>`
-        : (x.status === 'pending'
-          ? `<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button><button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`
-          : '—')}
-      </td></tr>`).join('');
+      <td>${acts.length ? acts.join('') : '—'}</td></tr>`;
+    }).join('');
     $('#content').innerHTML = `
-      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账</span></h2>
+      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账；未完成订单可删除，删除后用户端同步消失</span></h2>
         <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
       </div>`;
@@ -456,6 +463,10 @@
         const d = await api('/api/admin/order/query', { method: 'POST', body: { orderId: id } });
         toast(d.paid ? '官方确认已到账，余额已入账' : '未到账（' + (d.tradeStatus || '未知') + '）', d.paid ? 'good' : 'bad');
         render();
+      } else if (action === 'order-delete') {
+        if (!window.confirm('确定删除这条未完成的充值订单吗？\n删除后用户端订单也会同步消失，且无法再对该订单付款。')) return;
+        await api('/api/admin/order/delete', { method: 'POST', body: { orderId: id } });
+        toast('订单已删除，用户端已同步移除', 'good'); render();
       } else if (action === 'export-csv') {
         const resp = await fetch('/api/admin/reconcile?format=csv', { credentials: 'same-origin' });
         if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
