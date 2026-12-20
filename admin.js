@@ -269,22 +269,48 @@
     const ready = (ok) => ok ? tag('可用', 'ok') : tag('不可用', 'bad');
     $('#content').innerHTML = `
       <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
-        <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：${esc(c.mail.from)}<br>
+        <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：<b>${esc(c.mail.from)}</b>　配置来源：${c.mail.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
         ${c.mail.driver === 'console'
-          ? '开发模式：验证码打印在服务终端，不会真的发到邮箱。生产请按下方配置。'
-          : (c.mail.driver === 'smtp' ? `SMTP：${esc(c.mail.smtpHost)}:${c.mail.smtpPort}${c.mail.smtpSecure ? ' (SSL)' : ' (STARTTLS)'}，账号密码已${c.mail.smtpConfigured ? '配置' : '缺失'}` : `Webhook：${c.mail.webhookConfigured ? '已配置' : '未配置'}`)}
+          ? '开发模式：验证码打印在服务终端，不会真的发到邮箱。正式上线请在下方切换为 SMTP 或 Webhook 并保存。'
+          : (c.mail.driver === 'smtp' ? `SMTP：${esc(c.mail.smtpHost || '未填写')}:${esc(String(c.mail.smtpPort || ''))}${c.mail.smtpSecure ? ' (SSL)' : ' (STARTTLS)'}，账号 ${esc(c.mail.smtpUser || '未填写')}，密码${c.mail.hasSmtpPass ? '已保存' : '未填写'}` : `Webhook：${c.mail.webhookConfigured ? esc(c.mail.webhookUrl) : '未填写地址'}${c.mail.hasWebhookToken ? '，Token 已保存' : ''}`)}
         </p>
+        <h3>邮件通道配置（保存后写入数据库，实时生效，无需重启）</h3>
+        <div class="grid2">
+          <div class="field"><label for="mlDriver">发送通道</label>
+            <select id="mlDriver" style="width:100%">
+              <option value="console" ${c.mail.driver === 'console' ? 'selected' : ''}>控制台输出（开发测试，不真实发信）</option>
+              <option value="smtp" ${c.mail.driver === 'smtp' ? 'selected' : ''}>SMTP 邮箱（推荐，如 QQ/163/企业邮箱）</option>
+              <option value="webhook" ${c.mail.driver === 'webhook' ? 'selected' : ''}>Webhook（Resend / SendGrid / 自建发信服务）</option>
+            </select></div>
+          <div class="field"><label for="mlFrom">发件人</label>
+            <input id="mlFrom" style="width:100%" value="${esc(c.mail.from || '')}" placeholder="JM &lt;no-reply@你的域名&gt;"></div>
+        </div>
+        <h3>SMTP 设置（通道选择 SMTP 时生效）</h3>
+        <div class="grid2">
+          <div class="field"><label for="mlHost">SMTP 服务器</label><input id="mlHost" style="width:100%" value="${esc(c.mail.smtpHost || '')}" placeholder="smtp.qq.com"></div>
+          <div class="field"><label for="mlPort">端口</label><input id="mlPort" type="number" min="1" max="65535" value="${Number(c.mail.smtpPort || 587)}" placeholder="587"></div>
+          <div class="field"><label for="mlSecure">加密方式</label>
+            <select id="mlSecure" style="width:100%">
+              <option value="0" ${c.mail.smtpSecure ? '' : 'selected'}>STARTTLS（常用端口 587）</option>
+              <option value="1" ${c.mail.smtpSecure ? 'selected' : ''}>SSL/TLS 直连（常用端口 465）</option>
+            </select></div>
+          <div class="field"><label for="mlUser">SMTP 账号</label><input id="mlUser" style="width:100%" value="${esc(c.mail.smtpUser || '')}" placeholder="你的邮箱地址"></div>
+          <div class="field"><label for="mlPass">SMTP 密码 / 授权码 ${c.mail.smtpPassFromDb ? tag('已存数据库', 'ok') : (c.mail.hasSmtpPass ? tag('来自 .env', 'ok') : '')}</label>
+            <input id="mlPass" type="password" autocomplete="new-password" style="width:100%" placeholder="${c.mail.hasSmtpPass ? '已保存，留空表示不修改' : '邮箱授权码（QQ/163 不是登录密码）'}">
+            ${c.mail.smtpPassFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearPass"> 清除已保存的 SMTP 密码</label>' : ''}</div>
+        </div>
+        <p class="hint">QQ 邮箱：smtp.qq.com + 端口 587 + STARTTLS（密码填「授权码」）；163 邮箱：smtp.163.com + 端口 465 + SSL/TLS；企业邮箱按服务商说明填写。</p>
+        <h3>Webhook 设置（通道选择 Webhook 时生效）</h3>
+        <div class="grid2">
+          <div class="field"><label for="mlWebhook">Webhook 地址</label><input id="mlWebhook" style="width:100%" value="${esc(c.mail.webhookUrl || '')}" placeholder="https://api.resend.com/emails"></div>
+          <div class="field"><label for="mlToken">Webhook Token（可选）${c.mail.webhookTokenFromDb ? tag('已存数据库', 'ok') : ''}</label>
+            <input id="mlToken" type="password" autocomplete="new-password" style="width:100%" placeholder="${c.mail.hasWebhookToken ? '已保存，留空表示不修改' : '请求头 Authorization: Bearer <token>'}">
+            ${c.mail.webhookTokenFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearToken"> 清除已保存的 Token</label>' : ''}</div>
+        </div>
+        <div class="toolbar"><button class="btn primary" data-action="save-mail">保存邮件配置</button></div>
         <h3>发送测试邮件</h3>
-        <div class="toolbar"><input id="testMailTo" type="email" placeholder="收件邮箱" style="width:220px"><button class="btn primary sm" data-action="mail-test">发送</button></div>
-        <h3>生产配置（写在 .env，重启服务生效）</h3>
-        <span class="code">MAIL_DRIVER=smtp
-MAIL_FROM=JM &lt;no-reply@你的域名&gt;
-SMTP_HOST=smtp.qq.com
-SMTP_PORT=587
-SMTP_SECURE=0
-SMTP_USER=你的邮箱
-SMTP_PASS=邮箱授权码（不是登录密码）</span>
-        <p class="hint">QQ 邮箱用 smtp.qq.com:587（STARTTLS）；163 用 smtp.163.com:465 且 SMTP_SECURE=1；企业邮箱按服务商提供的地址填写。Webhook 方式设置 MAIL_DRIVER=webhook、MAIL_WEBHOOK_URL 与可选 MAIL_WEBHOOK_TOKEN。</p>
+        <div class="toolbar"><input id="testMailTo" type="email" placeholder="收件邮箱" style="width:220px"><button class="btn sm" data-action="mail-test">发送测试邮件</button></div>
+        <p class="hint">保存后立即用新通道发送；建议填自己的邮箱点一次「发送测试邮件」确认能收到。密钥字段留空表示不修改，且不会回传到浏览器。</p>
       </div>
       <div class="panel"><h2>支付宝官方支付 ${ready(c.pay.configured)}</h2>
         <p class="hint">签名算法：RSA2（SHA256withRSA）　当前状态：${c.pay.configured ? '可正常收款' : '等待填写完整商户参数'}　配置来源：${c.pay.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
@@ -456,6 +482,23 @@ SMTP_PASS=邮箱授权码（不是登录密码）</span>
         });
         await api('/api/admin/settings', { method: 'POST', body });
         toast('设置已保存', 'good'); render();
+      } else if (action === 'save-mail') {
+        const mail = {
+          driver: $('#mlDriver').value,
+          from: $('#mlFrom').value.trim(),
+          smtpHost: $('#mlHost').value.trim(),
+          smtpPort: $('#mlPort').value === '' ? '' : Number($('#mlPort').value),
+          smtpSecure: $('#mlSecure').value === '1',
+          smtpUser: $('#mlUser').value.trim(),
+          smtpPass: $('#mlPass').value.trim(),
+          webhookUrl: $('#mlWebhook').value.trim(),
+          webhookToken: $('#mlToken').value.trim(),
+          clearSmtpPass: Boolean($('#mlClearPass') && $('#mlClearPass').checked),
+          clearWebhookToken: Boolean($('#mlClearToken') && $('#mlClearToken').checked)
+        };
+        const d = await api('/api/admin/settings', { method: 'POST', body: { mail } });
+        toast(d.mail && d.mail.ready ? '邮件配置已保存到数据库，通道：' + d.mail.driver : '已保存到数据库，但当前通道配置不完整，请检查', d.mail && d.mail.ready ? 'good' : 'bad');
+        render();
       } else if (action === 'save-alipay') {
         const alipay = {
           appId: $('#apAppId').value.trim(),

@@ -194,10 +194,11 @@ function mutate(fn) {
   const out = store.mutate(fn);
   db = out.state;
   syncAlipayFromDb();
+  syncMailFromDb();
   return out.result;
 }
 function saveDb() { store.save(db); }
-function reloadDb() { db = store.load(); syncAlipayFromDb(); }
+function reloadDb() { db = store.load(); syncAlipayFromDb(); syncMailFromDb(); }
 
 /**
  * 把数据库里保存的支付宝商户配置注入网关模块。
@@ -219,7 +220,24 @@ function syncAlipayFromDb() {
   else if (CONFIG.publicBaseUrl && a.appId) patch.returnUrl = CONFIG.publicBaseUrl + '/api/alipay/return';
   alipay.configure(patch);
 }
+
+/** 把数据库里保存的邮件通道配置注入邮件模块；未填写的字段回退到 .env。 */
+function syncMailFromDb() {
+  const m = (db.settings && db.settings.mail && typeof db.settings.mail === 'object') ? db.settings.mail : {};
+  const patch = {};
+  if (m.driver) patch.driver = m.driver;
+  if (m.from) patch.from = m.from;
+  if (m.webhookUrl) patch.webhookUrl = m.webhookUrl;
+  if (m.webhookToken) patch.webhookToken = m.webhookToken;
+  if (m.smtpHost) patch.smtpHost = m.smtpHost;
+  if (m.smtpPort) patch.smtpPort = m.smtpPort;
+  if (typeof m.smtpSecure === 'boolean') patch.smtpSecure = m.smtpSecure;
+  if (m.smtpUser) patch.smtpUser = m.smtpUser;
+  if (m.smtpPass) patch.smtpPass = m.smtpPass;
+  mailer.configure(patch);
+}
 syncAlipayFromDb();
+syncMailFromDb();
 
 function emptyDb() { return store.load(); }
 
@@ -485,7 +503,7 @@ async function handleSendCode(req, res) {
     if (!ctx) throw new ApiError(401, 'unauthorized', '请先登录');
     if (ctx.user.email !== email) throw new ApiError(400, 'invalid_email', '邮箱与当前账号不一致');
     await issueCode(email, 'verify', req);
-    return sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+    return sendJson(res, 200, { ok: true, dev: mailer.getConfig().driver === 'console' });
   }
   await requireCaptcha(body, req);
   if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入有效的邮箱地址');
@@ -493,10 +511,10 @@ async function handleSendCode(req, res) {
     throw new ApiError(409, 'email_taken', '该邮箱已注册，请直接登录');
   }
   if (purpose === 'reset' && !db.users.some((u) => u.email === email)) {
-    return sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' }); // 不泄露邮箱是否存在
+    return sendJson(res, 200, { ok: true, dev: mailer.getConfig().driver === 'console' }); // 不泄露邮箱是否存在
   }
   await issueCode(email, purpose, req);
-  sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+  sendJson(res, 200, { ok: true, dev: mailer.getConfig().driver === 'console' });
 }
 
 async function handleVerifyEmail(req, res) {
@@ -1198,6 +1216,60 @@ function normalizeAlipayInput(input) {
   return next;
 }
 
+function normalizeMailInput(input) {
+  if (!input || typeof input !== 'object') throw new ApiError(400, 'invalid_mail', '邮件配置格式错误');
+  const cur = (db.settings.mail && typeof db.settings.mail === 'object') ? db.settings.mail : {};
+  const next = Object.assign({}, cur);
+  const cleanUrl = (value, label) => {
+    const s = String(value || '').trim().slice(0, 500);
+    if (!s) return '';
+    let parsed;
+    try { parsed = new URL(s); } catch { throw new ApiError(400, 'invalid_url', `${label}格式不正确，需以 http:// 或 https:// 开头`); }
+    if (!/^https?:$/.test(parsed.protocol)) throw new ApiError(400, 'invalid_url', `${label}仅支持 http/https 地址`);
+    return s;
+  };
+
+  if (input.driver !== undefined) {
+    const v = String(input.driver || '').trim().toLowerCase();
+    if (!['console', 'smtp', 'webhook'].includes(v)) throw new ApiError(400, 'invalid_driver', '邮件通道只支持 console / smtp / webhook');
+    next.driver = v;
+  }
+  if (input.from !== undefined) {
+    const v = String(input.from || '').trim().slice(0, 200);
+    if (v && !/^[^\s@<>]+@[^\s@<>]+$/.test((v.match(/<([^>]+)>/) || [null, v])[1])) {
+      throw new ApiError(400, 'invalid_from', '发件人格式不正确，例如：JM <no-reply@example.com>');
+    }
+    if (v) next.from = v; else delete next.from;
+  }
+  if (input.smtpHost !== undefined) {
+    const v = String(input.smtpHost || '').trim().slice(0, 200);
+    if (v && /\s/.test(v)) throw new ApiError(400, 'invalid_smtp_host', 'SMTP 服务器地址不能包含空格');
+    if (v) next.smtpHost = v; else delete next.smtpHost;
+  }
+  if (input.smtpPort !== undefined) {
+    if (input.smtpPort === '' || input.smtpPort === null) delete next.smtpPort;
+    else {
+      const v = Math.round(Number(input.smtpPort));
+      if (!Number.isFinite(v) || v < 1 || v > 65535) throw new ApiError(400, 'invalid_smtp_port', 'SMTP 端口需为 1-65535');
+      next.smtpPort = v;
+    }
+  }
+  if (input.smtpSecure !== undefined) next.smtpSecure = Boolean(input.smtpSecure);
+  if (input.smtpUser !== undefined) {
+    const v = String(input.smtpUser || '').trim().slice(0, 200);
+    if (v) next.smtpUser = v; else delete next.smtpUser;
+  }
+  if (input.smtpPass) next.smtpPass = String(input.smtpPass).trim().slice(0, 500);
+  if (input.clearSmtpPass) delete next.smtpPass;
+  if (input.webhookUrl !== undefined) {
+    const v = cleanUrl(input.webhookUrl, 'Webhook 地址');
+    if (v) next.webhookUrl = v; else delete next.webhookUrl;
+  }
+  if (input.webhookToken) next.webhookToken = String(input.webhookToken).trim().slice(0, 500);
+  if (input.clearWebhookToken) delete next.webhookToken;
+  return next;
+}
+
 function handleAdminSettings(req, res, body) {
   requireAdmin(req);
   const allowed = ['priceLock', 'priceSub', 'priceSms', 'quotaDailyLock', 'quotaMaxNumbers', 'arrearsLimit'];
@@ -1211,6 +1283,8 @@ function handleAdminSettings(req, res, body) {
   }
   let alipayNext = null;
   if (body.alipay !== undefined) alipayNext = normalizeAlipayInput(body.alipay);
+  let mailNext = null;
+  if (body.mail !== undefined) mailNext = normalizeMailInput(body.mail);
   mutate((s) => {
     s.settings = Object.assign(s.settings, patch);
     if (alipayNext) {
@@ -1220,15 +1294,18 @@ function handleAdminSettings(req, res, body) {
       if (!alipayNext.returnUrl && origin) alipayNext.returnUrl = origin + '/api/alipay/return';
       s.settings.alipay = alipayNext;
     }
+    if (mailNext) s.settings.mail = mailNext;
   });
   if (alipayNext) audit('', 'alipay_config', '更新支付宝商户配置（存数据库 jm_settings）', req);
-  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus() });
+  if (mailNext) audit('', 'mail_config', `更新邮件通道配置为 ${mailNext.driver || '未指定'}（存数据库 jm_settings）`, req);
+  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus(), mail: mailConfigStatus() });
 }
 
-/** 前台/接口可见的设置（剔除支付密钥等敏感字段） */
+/** 前台/接口可见的设置（剔除支付、邮件密钥等敏感字段） */
 function publicSettings(settings) {
   const s = Object.assign({}, settings);
   delete s.alipay;
+  delete s.mail;
   return s;
 }
 
@@ -1256,16 +1333,13 @@ function adminAlipayStatus() {
 }
 /* -------- 管理端：账号 / 邮件 / 支付配置 / 支付宝查单 -------- */
 function mailConfigStatus() {
-  const c = mailer.CONFIG;
-  const ready = c.driver === 'console' ||
-    (c.driver === 'webhook' && Boolean(c.webhookUrl)) ||
-    (c.driver === 'smtp' && Boolean(c.smtpHost && c.smtpUser && c.smtpPass));
-  return {
-    driver: c.driver, from: c.from, ready,
-    webhookConfigured: Boolean(c.webhookUrl),
-    smtpConfigured: Boolean(c.smtpHost && c.smtpUser && c.smtpPass),
-    smtpHost: c.smtpHost, smtpPort: c.smtpPort, smtpSecure: c.smtpSecure
-  };
+  const st = mailer.configStatus();
+  const saved = (db.settings && db.settings.mail && typeof db.settings.mail === 'object') ? db.settings.mail : {};
+  return Object.assign({}, st, {
+    savedInDatabase: Boolean(saved && (saved.driver || saved.smtpHost || saved.webhookUrl || saved.from)),
+    smtpPassFromDb: Boolean(saved.smtpPass),
+    webhookTokenFromDb: Boolean(saved.webhookToken)
+  });
 }
 function handleAdminConfig(req, res) {
   requireAdmin(req);
@@ -1303,7 +1377,7 @@ async function handleAdminMailTest(req, res, body) {
     throw new ApiError(502, 'mail_failed', `发送失败：${err.message}`);
   }
   audit('', 'mail_test', `测试邮件发送至 ${email}`, req);
-  sendJson(res, 200, { ok: true, dev: mailer.CONFIG.driver === 'console' });
+  sendJson(res, 200, { ok: true, dev: mailer.getConfig().driver === 'console' });
 }
 async function handleAdminUserCreate(req, res, body) {
   requireAdmin(req);
@@ -1338,7 +1412,7 @@ async function handleAdminUserCreate(req, res, body) {
       mailSent = true;
     } catch (err) { console.error('[mail] 欢迎邮件发送失败：', err.message); }
   }
-  sendJson(res, 201, { ok: true, user: publicUser(user), initialPassword: password, mailSent, dev: mailer.CONFIG.driver === 'console' });
+  sendJson(res, 201, { ok: true, user: publicUser(user), initialPassword: password, mailSent, dev: mailer.getConfig().driver === 'console' });
 }
 function handleAdminUserDetail(req, res, url) {
   requireAdmin(req);
@@ -1379,7 +1453,7 @@ async function handleAdminUserResetPassword(req, res, body) {
       mailSent = true;
     } catch (err) { console.error('[mail] 重置通知发送失败：', err.message); }
   }
-  sendJson(res, 200, { ok: true, password, mailSent, dev: mailer.CONFIG.driver === 'console' });
+  sendJson(res, 200, { ok: true, password, mailSent, dev: mailer.getConfig().driver === 'console' });
 }
 async function handleAdminOrderQuery(req, res, body) {
   requireAdmin(req);
@@ -1641,7 +1715,7 @@ function handleStatus(req, res) {
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
     kycRequired: CONFIG.compliance.kycRequired,
-    mailDriver: mailer.CONFIG.driver,
+    mailDriver: mailer.getConfig().driver,
     prices: {
       lockText: fenYuan(db.settings.priceLock), subText: fenYuan(db.settings.priceSub), smsText: fenYuan(db.settings.priceSms)
     }
@@ -1932,7 +2006,7 @@ function listenOn(port, attempt) {
     console.log(`  存储引擎:      ${store.kind === 'supabase' ? 'Supabase PostgreSQL（分表：jm_admins / jm_users / jm_orders / jm_ledger 等）' : store.kind === 'sqlite' ? 'SQLite (WAL)' : 'JSON 文件（建议切换 Supabase）'}`);
     console.log(`  验证码接口 Key: ${pingmeConfigured() ? '已配置（来自环境变量）' : '未配置（请在 .env 填写 PINGME_APP_KEY / PINGME_USER_ID）'}`);
     console.log(`  管理后台:      ${adminAccountsCount() ? '管理员 ' + adminAccountsCount() + ' 个（存储于数据库 jm_admins 表）' : '无管理员账号（请配置 ADMIN_LOGIN_* 作为初始管理员）'}${CONFIG.adminToken ? '，兼容 ADMIN_TOKEN' : ''}`);
-    console.log(`  邮件发送:      ${mailer.CONFIG.driver}${mailer.CONFIG.driver === 'console' ? '（验证码打印在控制台）' : ''}`);
+    console.log(`  邮件发送:      ${mailer.getConfig().driver}${mailer.getConfig().driver === 'console' ? '（验证码打印在控制台）' : ''}，来源：${mailer.configStatus().source === 'database' ? '后台数据库' : '环境变量'}`);
     console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + (alipay.configStatus().source === 'database' ? '后台数据库' : '环境变量') + '，' + alipay.getConfig().gateway + '）' : '未配置（可在管理后台「邮件与支付」填写并保存）'}`);
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
     console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
