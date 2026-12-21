@@ -8,7 +8,12 @@
     section: 'overview',
     modalAction: null,
     pollTimer: null,
-    alipayTest: null
+    alipayTest: null,
+    pricesQuery: '',
+    pricesPage: 0,
+    pricesChangedOnly: false,
+    pricesPollTimer: null,
+    pricesStatus: null
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
@@ -17,6 +22,7 @@
     ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
     audit: ['审计日志', '关键操作记录'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
+    prices: ['平台原价', 'PingMe 平台原价库，每周一 04:00 自动更新'],
     account: ['账号安全', '管理员账号存数据库，支持后台修改密码与多管理员'],
     channels: ['邮件与支付', '验证码邮件通道与支付宝官方网关配置状态']
   };
@@ -32,6 +38,11 @@
     return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString('zh-CN', { hour12: false });
   }
   function yuan(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
+  function usdText(v) {
+    if (v === null || v === undefined || v === '') return '—';
+    const n = Number(v);
+    return Number.isFinite(n) ? '$' + n.toFixed(2) : '—';
+  }
   function toast(msg, kind) {
     const el = $('#toast');
     el.textContent = msg;
@@ -257,8 +268,112 @@
           ${y('arrearsLimit', '欠费阈值（元）', '余额低于该值视为欠费停用')}
         </div>
         <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
-        <p class="hint">收费公式：站内售价 = PingMe 原价（美元 × 汇率）+ 这里填写的加价（元）。PingMe 原价按每个号码自动读取（短信费率 codeRate 与订阅月租 subRent），不同平台原价不同则售价随之不同；若上游暂未返回某号码的原价，先按 $0.10/条、$0.50/月 估算，等待下次读取后自动修正。金额按「元」填写，支持两位小数。获取号码固定免费；短信按条按号码计费；余额低于该号码一条短信费用时，只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。修改后立即对新扣费生效。</p>
+        <p class="hint">收费公式：站内售价 = PingMe 原价（美元 × 汇率）+ 这里填写的加价（元）。PingMe 原价按每个号码自动读取（短信费率 codeRate 与订阅月租 subRent），不同平台原价不同则售价随之不同；若上游暂未返回某号码的原价，先按 $0.10/条、$0.50/月 估算，等待下次读取后自动修正。金额按「元」填写，支持两位小数。获取号码固定免费；短信按条按号码计费；余额低于该号码一条短信费用时，只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。修改后立即对新扣费生效。PingMe 平台原价由系统每周一 04:00 自动同步到数据库（后台「平台原价」可查看、搜索并手动同步），前台报价与计费优先读取库里的原价，加价规则不变。</p>
       </div>`;
+  }
+
+  function pricesStatusHtml(d) {
+    const st = d.status || {};
+    const pr = st.progress || {};
+    const last = st.last || {};
+    const nextText = st.nextAt ? fmtTime(st.nextAt) : '—';
+    if (st.disabled) return '<span class="tag bad">已禁用</span> 自动同步已通过环境变量 JM_PRICE_SYNC_DISABLED 关闭，可手动点击「立即同步」之外的接口不受影响。';
+    if (st.running) {
+      if (pr.stage === 'remote') {
+        return `<span class="tag warn">同步中</span> 另一个服务实例正在同步平台原价（共享数据库），完成后会自动刷新。<br><span class="hint" style="margin:0;display:inline-block">下次自动同步：${esc(nextText)}</span>`;
+      }
+      const pct = Math.max(0, Math.min(100, Number(pr.percent || 0)));
+      const stageText = pr.stage === 'fetch_apps' ? '正在读取 PingMe 平台列表' : '正在逐个读取 PingMe 官网资费（只查价，不锁号）';
+      return `<span class="tag warn">同步中 ${pct}%</span> 已完成 ${Number(pr.done || 0)} / ${Number(pr.total || 0)} 条 · 收录 ${Number(pr.saved || 0)} · 调价 ${Number(pr.changed || 0)} · 无报价 ${Number(pr.empty || 0)} · 失败 ${Number(pr.failed || 0)}${pr.currentApp ? ' · 当前：<span class="mono">' + esc(pr.currentApp) + '</span>' : ''}<br><span class="hint" style="margin:0;display:inline-block">${stageText}；下次自动同步：${esc(nextText)}</span>`;
+    }
+    if (!last.lastAt) return `<span class="tag warn">尚未同步</span> 服务启动或每周一 04:00 会自动执行；下次自动：${esc(nextText)}`;
+    const kind = last.lastStatus === 'ok' ? 'ok' : last.lastStatus === 'partial' ? 'warn' : 'bad';
+    const label = last.lastStatus === 'ok' ? '上次成功' : last.lastStatus === 'partial' ? '上次部分成功' : '上次失败';
+    return `<span class="tag ${kind}">${label}</span> 上次同步：${fmtTime(last.lastAt)} · 耗时 ${Math.max(1, Math.round((Number(last.durationMs) || 0) / 1000))} 秒 · 收录 ${Number(last.saved || 0)} 条 · 调价 ${Number(last.changed || 0)} 条 · 无报价 ${Number(last.empty || 0)} 条 · 失败 ${Number(last.failed || 0)} 条<br><span class="hint" style="margin:0;display:inline-block">下次自动同步：${esc(nextText)}（${esc(st.rule || '每周一 04:00')}）${last.lastError ? '　上次错误：' + esc(last.lastError) : ''}</span>`;
+  }
+
+  function priceChangeHtml(c) {
+    const labels = { firstUsd: '首条短信', smsUsd: '后续每条', subUsd: '订阅月租', oneTimeMinUsd: '一次性最低', oneTimeMaxUsd: '一次性最高' };
+    const parts = (c.fields || []).map((f) => `${labels[f] || f}: ${usdText(c.prev && c.prev[f])} → ${usdText(c.next && c.next[f])}`).join('；');
+    return `<tr><td>${fmtTime(c.at)}</td><td><b>${esc(c.name || c.app)}</b> <span class="mono" style="color:var(--muted)">${esc(c.app)}</span></td><td>${esc(c.countryCode)}</td><td>${esc(parts)}</td></tr>`;
+  }
+
+  function schedulePricesPoll() {
+    clearTimeout(state.pricesPollTimer);
+    state.pricesPollTimer = setTimeout(async () => {
+      if (state.section !== 'prices') return;
+      try {
+        const s = await api('/api/admin/prices/status');
+        if (state.section !== 'prices') return;
+        if (s.running) {
+          const el = $('#pricesStatus');
+          if (el) el.innerHTML = pricesStatusHtml({ status: s });
+          const btn = document.querySelector('[data-action="prices-sync"]');
+          if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+          schedulePricesPoll();
+        } else {
+          render();
+        }
+      } catch (err) {
+        schedulePricesPoll();
+      }
+    }, 2500);
+  }
+
+  async function renderPrices() {
+    const limit = 120;
+    const q = state.pricesQuery || '';
+    const page = Math.max(0, state.pricesPage || 0);
+    const d = await api('/api/admin/prices?limit=' + limit + '&offset=' + (page * limit) + '&q=' + encodeURIComponent(q) + (state.pricesChangedOnly ? '&changedOnly=1' : ''));
+    state.pricesStatus = d;
+    const st = d.status || {};
+    const maxPage = Math.max(0, Math.ceil(d.total / limit) - 1);
+    if (page > maxPage) { state.pricesPage = maxPage; return renderPrices(); }
+    const rows = d.items.map((r) => {
+      const rawCell = `<div>首条 ${usdText(r.firstUsd)}${r.oneTimeMinUsd !== null && r.oneTimeMinUsd !== undefined ? '　一次性 ' + usdText(r.oneTimeMinUsd) + (r.oneTimeMaxUsd !== null && r.oneTimeMaxUsd !== undefined && r.oneTimeMaxUsd !== r.oneTimeMinUsd ? '~' + usdText(r.oneTimeMaxUsd) : '') : ''}</div><div>后续 ${usdText(r.smsUsd)}/条 · 月租 ${usdText(r.subUsd)}/月</div>`;
+      const priceCell = `<div>首条 <b>${r.firstSmsText ? esc(r.firstSmsText) : '—'}</b>${r.oneTimeMinText ? '　一次性 <b>' + esc(r.oneTimeMinText) + (r.oneTimeMaxText && r.oneTimeMaxText !== r.oneTimeMinText ? '~' + esc(r.oneTimeMaxText) : '') + '</b>' : ''}</div><div>后续 ${r.smsText ? esc(r.smsText) + '/条' : '—'} · 月租 ${r.subText ? esc(r.subText) + '/月' : '—'}</div>`;
+      const changed = Number(r.changedCount || 0) > 0;
+      const changeCell = changed ? tag('调价 ' + r.changedCount + ' 次', 'warn') + `<div class="hint" style="margin:2px 0 0">${fmtTime(r.lastChangedAt)}</div>` : '—';
+      return `<tr>
+        <td><b>${esc(r.name || r.app)}</b><div class="mono" style="color:var(--muted)">${esc(r.app)}</div></td>
+        <td>${esc(r.countryCode)}</td>
+        <td>${rawCell}</td>
+        <td>${priceCell}</td>
+        <td>${changeCell}</td>
+        <td>${fmtTime(r.syncedAt)}</td>
+      </tr>`;
+    }).join('');
+    const changeRows = (d.changes || []).map(priceChangeHtml).join('');
+    $('#content').innerHTML = `
+      <div class="panel">
+        <h2>同步状态 <button class="btn primary sm" data-action="prices-sync" ${st.running || st.disabled ? 'disabled' : ''}>${st.running ? '同步中…' : '立即同步'}</button></h2>
+        <div id="pricesStatus">${pricesStatusHtml(d)}</div>
+        <p class="hint">价格来源：PingMe 官网资费接口（与官网选定项目后显示的价格一致），仅查询价格，不锁号、不扣 PingMe 余额。系统每周一 04:00（北京时间）自动更新全部有效平台的美国/英国价格并写入数据库；数据库已有价格时，前台「获取号码前资费预览」和号码计费直接读取库里的价格，未收录或同步失败时才实时回查官网。站内售价仍按「PingMe 原价 × 美元汇率 + 后台加价」实时计算（当前汇率 ${esc(d.settings.usdRate)}，短信加价 ${yuan(d.settings.priceSms)}，月租加价 ${yuan(d.settings.priceSub)}，可在「资费与额度」修改，加价规则不变）。</p>
+      </div>
+      <div class="panel">
+        <h2>平台原价库 <span class="hint" style="margin:0">共 ${d.allCount} 条 · ${d.apps} 个平台 · 当前筛选 ${d.total} 条</span></h2>
+        <div class="toolbar">
+          <input id="pricesQuery" placeholder="搜索平台名称或 app 标识，如 paypal / 贝宝" value="${esc(q)}" style="width:260px">
+          <button class="btn sm" data-action="prices-search">搜索</button>
+          ${q ? '<button class="btn sm" data-action="prices-clear">清空</button>' : ''}
+          <button class="btn sm ${state.pricesChangedOnly ? 'primary' : ''}" data-action="prices-toggle-changed">只看调过价的</button>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>平台</th><th>国家</th><th>PingMe 原价（美元）</th><th>站内售价（原价×汇率+加价）</th><th>调价标记</th><th>最近同步</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="6">${empty(q || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
+        <div class="toolbar" style="margin-top:10px;justify-content:space-between">
+          <span class="hint" style="margin:0">第 ${page + 1} / ${maxPage + 1} 页</span>
+          <span>
+            <button class="btn sm" data-action="prices-prev" ${page <= 0 ? 'disabled' : ''}>上一页</button>
+            <button class="btn sm" data-action="prices-next" ${page >= maxPage ? 'disabled' : ''}>下一页</button>
+          </span>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>最近调价记录 <span class="hint" style="margin:0">同步时与上次价格对比，发现变化自动记录（最多保留 600 条）</span></h2>
+        <div class="table-wrap"><table><thead><tr><th>发现时间</th><th>平台</th><th>国家</th><th>变化</th></tr></thead>
+        <tbody>${changeRows || `<tr><td colspan="4">${empty('暂无调价记录')}</td></tr>`}</tbody></table></div>
+      </div>`;
+    if (st.running) schedulePricesPoll();
   }
 
   async function renderChannels() {
@@ -386,6 +501,8 @@
   }
 
   async function render() {
+    clearTimeout(state.pricesPollTimer);
+    state.pricesPollTimer = null;
     const [title, sub] = TITLES[state.section] || TITLES.overview;
     $('#sectionTitle').textContent = title;
     $('#sectionSub').textContent = sub;
@@ -397,6 +514,7 @@
       else if (state.section === 'ledger') await renderLedger();
       else if (state.section === 'audit') await renderAudit();
       else if (state.section === 'settings') await renderSettings();
+      else if (state.section === 'prices') await renderPrices();
       else if (state.section === 'account') await renderAccount();
       else if (state.section === 'channels') await renderChannels();
     } catch (err) {
@@ -568,6 +686,25 @@
         toast(next === 'suspend' ? '管理员已停用' : '管理员已启用', 'good'); render();
       } else if (action === 'goto-channels') {
         state.section = 'channels'; render();
+      } else if (action === 'prices-sync') {
+        const d = await api('/api/admin/prices/sync', { method: 'POST', body: {} });
+        toast(d.alreadyRunning ? '同步正在进行中' : '已开始同步，预计 15~30 分钟完成', 'good');
+        await render();
+      } else if (action === 'prices-search') {
+        const input = $('#pricesQuery');
+        state.pricesQuery = input ? input.value.trim() : '';
+        state.pricesPage = 0;
+        await render();
+        const el = $('#pricesQuery');
+        if (el) el.focus();
+      } else if (action === 'prices-clear') {
+        state.pricesQuery = ''; state.pricesPage = 0; await render();
+      } else if (action === 'prices-toggle-changed') {
+        state.pricesChangedOnly = !state.pricesChangedOnly; state.pricesPage = 0; await render();
+      } else if (action === 'prices-prev') {
+        state.pricesPage = Math.max(0, (state.pricesPage || 0) - 1); await render();
+      } else if (action === 'prices-next') {
+        state.pricesPage = (state.pricesPage || 0) + 1; await render();
       } else if (action === 'close-drawer') { closeDrawer(); }
     } catch (err) { toast(err.message, 'bad'); }
   }
@@ -595,7 +732,13 @@
   $('#drawer').addEventListener('click', (e) => {
     if (e.target === $('#drawer')) closeDrawer();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeDrawer(); } });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target && e.target.id === 'pricesQuery') {
+      onAction('prices-search', e.target);
+      return;
+    }
+    if (e.key === 'Escape') { closeModal(); closeDrawer(); }
+  });
 
   api('/api/admin/session').then((d) => {
     state.authed = true;

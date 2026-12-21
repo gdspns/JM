@@ -79,7 +79,9 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `jm_ledger` | 余额流水（充值/扣费/调整） |
 | `jm_numbers` / `jm_messages` | 号码归属 / 短信验证码记录 |
 | `jm_codelog` / `jm_audit` | 邮箱验证码 / 审计日志 |
-| `jm_settings` | 资费与额度配置 |
+| `jm_app_prices` | PingMe 平台原价库（按平台 + 国家，每周自动同步） |
+| `jm_price_changes` | 平台调价记录（同步时对比旧价发现变化后写入） |
+| `jm_settings` | 资费与额度配置（含平台原价同步摘要） |
 
 3. 在 **Settings → API** 取得 Project URL（`https://xxx.supabase.co`）与 `sb_secret_` 开头的 secret key，填到 `.env` 的 `SUPABASE_URL` / `SUPABASE_SECRET_KEY`，重启服务；`JM_STORE=auto` 会自动切换到 Supabase，也可显式设 `supabase`。
 4. 校验：`GET /api/health` 返回 `"store":"supabase"`；管理后台「总览」显示存储引擎；在 Supabase Table Editor 可直接看到上述表的数据行。
@@ -207,6 +209,7 @@ server {
 - `GET /api/admin/user/detail?userId=...`
 - `POST /api/admin/mail/test`（body `{email}`）
 - `POST /api/admin/settings`（body 可含 `usdRate/priceSub/priceSms/quotaDailyLock/quotaMaxNumbers/arrearsLimit`；`priceSub`、`priceSms` 为「在 PingMe 原价基础上的加价」，单位分；`usdRate` 为 1 美元兑人民币汇率，默认 7.2；`priceLock` 已废弃，获取号码固定免费）
+- `GET /api/admin/prices?q=&changedOnly=&limit=&offset=`（平台原价库列表、当前站内售价、最近调价记录与同步状态）、`GET /api/admin/prices/status`、`POST /api/admin/prices/sync`（手动立即同步，后台执行，只查价不锁号）
 - `GET /api/admin/reconcile?from=...&to=...&format=csv`（CSV 对账导出）
 
 ### 健康检查
@@ -224,8 +227,9 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 ## 计费说明（v3：PingMe 原价 × 汇率 + 后台加价）
 
 - **售价公式**：首条短信 = 该号码的 PingMe 首条原价 `lockPriceUsd`（`lockNumber` 返回的 `price`，美元）× `usdRate` + `priceSms` 加价；后续每条短信 = `codeRate`（美元）× `usdRate` + `priceSms` 加价；订阅月租 = `subRent`（美元）× `usdRate` + `priceSub` 加价。`priceSms` 默认 80 分（加价 ¥0.80）、`priceSub` 默认 500 分（加价 ¥5.00）、`usdRate` 默认 7.2。
-- **PingMe 原价来源**：锁号成功时把 `lockNumber.price` 记为 `lockPriceUsd`（首条短信原价，复用旧号码保留首次记录）；随后回查 `getNumberList` 并把 `codeRate / subRent / monthRent` 写入号码记录，刚锁号列表可能延迟，未拿到时后台 1.2 秒后自动重试最多 3 次；每次拉取「我的号码」也会同步。若回查仍缺字段，会用 PingMe 官网实时资费补齐。上游暂未返回时按首条 `$0.50`、后续 `$0.10/条`、月租 `$0.50/月` 兜底估算，下次同步后自动修正。不同平台原价不同，售价也随之不同。
-- **获取号码前的资费预览**：前端选定项目/国家后即调用 `GET /api/pingme/quote`（无需等获取号码），展示「获取号码 免费 / 首条短信 / 后续每条 / 订阅月租」。后端优先调用 PingMe 官网网页端同一资费接口 `GET {PINGME_API_BASE}/web/getCodeNumberFeeByAppV2?app=&code=`（带网页端 `Origin/Referer` 请求头，解析「一个月时长，可续订」文案里的首条短信/后续每条/月租，按项目 + 国家缓存 10 分钟），拿到即返回 `source: "official"`（前端徽标「PingMe 官方价」）；接口失败时依次回落到该项目历史同步价（`exact` / `app`）和基础参考价（`default`），再套「原价 × 汇率 + 后台加价」返回 `firstSmsText / smsText / subText / source`。锁号成功后前端会重新拉取一次报价，结果与号码实际单价一致。项目报价已有缓存/请求中时前端直接复用，不会重复防抖导致一直转圈。`PINGME_WEB_VERSION` 可覆盖网页端版本号参数（默认 `202612211000`）。
+- **PingMe 原价来源**：锁号成功时把 `lockNumber.price` 记为 `lockPriceUsd`（首条短信原价，复用旧号码保留首次记录）；随后回查 `getNumberList` 并把 `codeRate / subRent / monthRent` 写入号码记录，刚锁号列表可能延迟，未拿到时后台 1.2 秒后自动重试最多 3 次；每次拉取「我的号码」也会同步。若回查仍缺字段，会优先用平台原价库（未收录时实时回查 PingMe 官网）补齐。上游暂未返回时按首条 `$0.50`、后续 `$0.10/条`、月租 `$0.50/月` 兜底估算，下次同步后自动修正。不同平台原价不同，售价也随之不同。
+- **平台原价库（每周自动更新）**：服务端每周一 04:00（北京时间，不依赖服务器时区）自动读取 PingMe 官网项目列表 `/web/getAppList`（全部有效平台，排除停用项）与各平台在美国/英国的价格 `/web/getCodeNumberFeeByAppV2?app=&code=`，写入 `jm_app_prices`；只查询价格，不调用 `lockNumber`，不锁号、不消耗 PingMe 余额。默认 2 并发、每请求间隔 250ms，一轮约 15~30 分钟；同步时与上次价格对比，发现变化写入 `jm_price_changes` 并在后台标记调价次数。启动时若价格库为空或超过 7 天未同步会自动补跑一轮；后台「平台原价」页可查看、搜索、只看调价并手动「立即同步」。可选环境变量：`JM_PRICE_SYNC_DISABLED=1` 关闭自动同步（测试用）、`PRICE_SYNC_CONCURRENCY`、`PRICE_SYNC_DELAY_MS`、`PRICE_SYNC_LIMIT`（调试用限制平台数）。
+- **获取号码前的资费预览**：前端选定项目/国家后即调用 `GET /api/pingme/quote`（无需等获取号码），展示「获取号码 免费 / 首条短信 / 后续每条 / 订阅月租」。后端优先读取平台原价库中该项目 + 国家的价格（`source: "official"`，前端徽标「PingMe 官方价」）；库中未收录（如新增平台）时才实时调用 PingMe 官网同一接口 `GET {PINGME_API_BASE}/web/getCodeNumberFeeByAppV2?app=&code=`；都失败时依次回落到该项目历史同步价（`exact` / `app`）和基础参考价（`default`），再套「原价 × 汇率 + 后台加价」返回 `firstSmsText / smsText / subText / source`。锁号成功后前端会重新拉取一次报价，结果与号码实际单价一致。项目报价已有缓存/请求中时前端直接复用，不会重复防抖导致一直转圈。`PINGME_WEB_VERSION` 可覆盖网页端版本号参数（默认 `202612211000`）。
 - **获取号码免费**：`POST /api/pingme/lock` 不收锁号费，号码不好用可免费重新获取；同一项目重新获取会释放并替换旧号码。每日获取上限/同时持有上限仍生效（首次升级为 20 次/天、10 个）。
 - **短信按条按号码计费**：按时间顺序，该号码的第一条短信按「首条短信」售价、之后每条按「后续每条」售价；余额足够下一条短信（还没收到过短信按首条价，否则按后续价）时下发完整号码与短信；短信在真正展示时由服务端按条扣费，重复刷新不会重复扣费。
 - **余额不足只给打码号码**：余额低于该号码下一条短信售价时，服务端只返回 `maskedNumber`（如 `+1 ******2836`，仅保留后 4 位）和充值提示，`number` 为 `null`，`/numbers`、`/messages`、`/lock-status` 也不会下发完整号码或短信内容；充值到账后轮询 `/api/pingme/lock-status` 自动解锁并补扣未付费短信。

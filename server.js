@@ -107,6 +107,18 @@ const OFFICIAL_QUOTE_TTL_MS = 10 * 60 * 1000;
 const OFFICIAL_QUOTE_FAIL_TTL_MS = 60 * 1000;
 const officialQuoteCache = new Map();
 const officialQuoteInflight = new Map();
+// 平台原价库：每周一 04:00（北京时间）自动从 PingMe 官网同步全部有效平台 × 美国/英国价格
+const PRICE_SYNC_COUNTRIES = ['US', 'GB'];
+const PRICE_SYNC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const PRICE_SYNC_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.PRICE_SYNC_CONCURRENCY) || 2));
+const PRICE_SYNC_DELAY_MS = Math.max(0, Number(process.env.PRICE_SYNC_DELAY_MS) || 250);
+const PRICE_SYNC_LIMIT = Math.max(0, Number(process.env.PRICE_SYNC_LIMIT) || 0); // 仅调试用：限制同步平台数量
+const PRICE_CHANGES_MAX = 600;
+const PRICE_SYNC_STALE_MS = 60 * 60 * 1000; // 数据库里的「同步中」标记超过 1 小时视为上次异常中断
+const PRICE_SYNC_DISABLED = /^(1|true|yes)$/i.test(process.env.JM_PRICE_SYNC_DISABLED || '');
+let priceSyncRunning = false;
+let priceSyncTimer = null;
+let priceSyncProgress = { running: false, stage: 'idle', trigger: '', startedAt: 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, percent: 0, currentApp: '', lastError: '' };
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -876,6 +888,31 @@ function parseOfficialMonthlyTip(tip) {
   return { firstUsd, smsUsd, subUsd };
 }
 
+/** 解析 PingMe 官网价格接口返回的 numbers 数组（月度订阅 + 一次性号码） */
+function parseOfficialAppNumbers(numbers) {
+  const list = Array.isArray(numbers) ? numbers : [];
+  const monthly = list.find((n) => Number(n && n.numberType) === 1)
+    || list.find((n) => /续订|Renewable/i.test(String(n && n.phone || '')))
+    || null;
+  const parsed = parseOfficialMonthlyTip(monthly && monthly.tip);
+  if (!parsed) return null;
+  const oneTime = list.find((n) => Number(n && n.numberType) === 2) || null;
+  let oneTimeMinUsd = null;
+  let oneTimeMaxUsd = null;
+  if (oneTime && oneTime.canGetNumber !== false) {
+    const m = String(oneTime.tip || '').match(/\$([0-9]+(?:\.[0-9]+)?)(?:\s*~\s*\$?([0-9]+(?:\.[0-9]+)?))?/);
+    if (m) {
+      oneTimeMinUsd = Number(m[1]);
+      oneTimeMaxUsd = m[2] !== undefined ? Number(m[2]) : oneTimeMinUsd;
+    }
+  }
+  return Object.assign({}, parsed, {
+    rawTip: String(monthly.tip || ''),
+    oneTimeMinUsd: Number.isFinite(oneTimeMinUsd) ? oneTimeMinUsd : null,
+    oneTimeMaxUsd: Number.isFinite(oneTimeMaxUsd) ? oneTimeMaxUsd : null
+  });
+}
+
 /** 读取 PingMe 官网某个项目/国家的实时资费（带缓存；失败时短缓存并回落历史价/基础价） */
 async function fetchOfficialAppQuote(app, countryCode) {
   const appKey = String(app || '').trim();
@@ -888,26 +925,7 @@ async function fetchOfficialAppQuote(app, countryCode) {
   const task = (async () => {
     try {
       const data = await pingmeWebRequest('/getCodeNumberFeeByAppV2', { app: appKey, code: cc });
-      const numbers = data && Array.isArray(data.numbers) ? data.numbers : [];
-      const monthly = numbers.find((n) => Number(n && n.numberType) === 1)
-        || numbers.find((n) => /续订|Renewable/i.test(String(n && n.phone || '')))
-        || null;
-      const parsed = parseOfficialMonthlyTip(monthly && monthly.tip);
-      const oneTime = numbers.find((n) => Number(n && n.numberType) === 2) || null;
-      let oneTimeMinUsd = null;
-      let oneTimeMaxUsd = null;
-      if (oneTime && oneTime.canGetNumber !== false) {
-        const m = String(oneTime.tip || '').match(/\$([0-9]+(?:\.[0-9]+)?)(?:\s*~\s*\$?([0-9]+(?:\.[0-9]+)?))?/);
-        if (m) {
-          oneTimeMinUsd = Number(m[1]);
-          oneTimeMaxUsd = m[2] !== undefined ? Number(m[2]) : oneTimeMinUsd;
-        }
-      }
-      const out = parsed ? Object.assign({}, parsed, {
-        rawTip: String(monthly.tip || ''),
-        oneTimeMinUsd: Number.isFinite(oneTimeMinUsd) ? oneTimeMinUsd : null,
-        oneTimeMaxUsd: Number.isFinite(oneTimeMaxUsd) ? oneTimeMaxUsd : null
-      }) : null;
+      const out = parseOfficialAppNumbers(data && data.numbers);
       if (officialQuoteCache.size > 500) officialQuoteCache.clear();
       officialQuoteCache.set(key, { at: Date.now(), data: out });
       return out;
@@ -924,10 +942,304 @@ async function fetchOfficialAppQuote(app, countryCode) {
   return task;
 }
 
+function priceUsdOrNull(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 10000) / 10000 : null;
+}
+
+/** 从平台原价库读取某项目/国家的最新原价（同步任务写入 jm_app_prices） */
+function lookupStoredAppPrice(app, countryCode) {
+  const key = String(app || '').trim().toLowerCase();
+  const cc = String(countryCode || 'US').trim().toUpperCase();
+  if (!key || !Array.isArray(db.appPrices)) return null;
+  const rec = db.appPrices.find((r) => r && r.id === key + '|' + cc);
+  if (!rec) return null;
+  const out = {
+    firstUsd: priceUsdOrNull(rec.firstUsd),
+    smsUsd: priceUsdOrNull(rec.smsUsd),
+    subUsd: priceUsdOrNull(rec.subUsd),
+    oneTimeMinUsd: priceUsdOrNull(rec.oneTimeMinUsd),
+    oneTimeMaxUsd: priceUsdOrNull(rec.oneTimeMaxUsd),
+    rawTip: String(rec.rawTip || ''),
+    syncedAt: Number(rec.syncedAt || 0),
+    fromDb: true
+  };
+  if (out.firstUsd === null && out.smsUsd === null && out.subUsd === null) return null;
+  return out;
+}
+
+/** 官方报价统一入口：优先用每周同步到数据库的价格；库里没有时才实时回查官网 */
+async function getOfficialQuote(app, countryCode) {
+  return lookupStoredAppPrice(app, countryCode) || fetchOfficialAppQuote(app, countryCode);
+}
+
+/* ------------------------- 平台原价库：每周同步 PingMe 官网资费 ------------------------- */
+function priceSyncSleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+/** 拉取 PingMe 官网全部有效平台（排除停用/下线条目） */
+async function fetchOfficialAppList() {
+  const data = await pingmeWebRequest('/getAppList', {});
+  const list = data && Array.isArray(data.appList) ? data.appList : [];
+  const seen = new Set();
+  const out = [];
+  for (const a of list) {
+    const app = String((a && a.app) || '').trim().toLowerCase();
+    if (!app || seen.has(app)) continue;
+    const st = a && a.status;
+    if (st !== undefined && st !== null && Number(st) !== 0) continue;
+    seen.add(app);
+    out.push({ app, name: String((a && a.name) || app).trim() });
+  }
+  return out;
+}
+
+/** 把一批同步得到的原价写入数据库：新平台直接收录，已有平台对比价格并记录调价 */
+function applyPriceResults(items) {
+  let saved = 0;
+  let changed = 0;
+  const now = Date.now();
+  mutate((s) => {
+    if (!Array.isArray(s.appPrices)) s.appPrices = [];
+    if (!Array.isArray(s.priceChanges)) s.priceChanges = [];
+    const idx = new Map();
+    s.appPrices.forEach((r, i) => { if (r && r.id) idx.set(r.id, i); });
+    const newChanges = [];
+    for (const item of items) {
+      if (!item || !item.id) continue;
+      const existing = idx.has(item.id) ? s.appPrices[idx.get(item.id)] : null;
+      const next = {
+        id: item.id,
+        app: item.app,
+        name: item.name || (existing && existing.name) || item.app,
+        countryCode: item.countryCode,
+        firstUsd: priceUsdOrNull(item.firstUsd),
+        smsUsd: priceUsdOrNull(item.smsUsd),
+        subUsd: priceUsdOrNull(item.subUsd),
+        oneTimeMinUsd: priceUsdOrNull(item.oneTimeMinUsd),
+        oneTimeMaxUsd: priceUsdOrNull(item.oneTimeMaxUsd),
+        rawTip: String(item.rawTip || ''),
+        syncedAt: Number(item.syncedAt) || now,
+        lastChangedAt: 0,
+        changedCount: 0
+      };
+      if (existing) {
+        next.lastChangedAt = Number(existing.lastChangedAt) || 0;
+        next.changedCount = Number(existing.changedCount) || 0;
+        const fields = ['firstUsd', 'smsUsd', 'subUsd', 'oneTimeMinUsd', 'oneTimeMaxUsd'];
+        const diffs = fields.filter((f) => priceUsdOrNull(existing[f]) !== next[f]);
+        if (diffs.length) {
+          const prev = {};
+          const changedNow = {};
+          for (const f of diffs) { prev[f] = priceUsdOrNull(existing[f]); changedNow[f] = next[f]; }
+          next.lastChangedAt = now;
+          next.changedCount += 1;
+          newChanges.push({
+            id: 'pc_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+            app: next.app, name: next.name, countryCode: next.countryCode,
+            at: now, fields: diffs, prev, next: changedNow
+          });
+          changed++;
+        }
+        s.appPrices[idx.get(item.id)] = next;
+      } else {
+        idx.set(item.id, s.appPrices.length);
+        s.appPrices.push(next);
+      }
+      saved++;
+    }
+    if (newChanges.length) {
+      s.priceChanges = s.priceChanges.concat(newChanges).slice(-PRICE_CHANGES_MAX);
+    }
+  });
+  return { saved, changed };
+}
+
+function priceSyncStatusView() {
+  const last = (db.settings && db.settings.priceSync && typeof db.settings.priceSync === 'object') ? db.settings.priceSync : {};
+  const dbActive = !!(last.running && Number(last.activeStartedAt) > 0 && Date.now() - Number(last.activeStartedAt) < PRICE_SYNC_STALE_MS);
+  const running = priceSyncRunning || dbActive;
+  const progress = priceSyncRunning
+    ? Object.assign({}, priceSyncProgress)
+    : (dbActive ? { running: true, stage: 'remote', trigger: last.activeTrigger || '', startedAt: Number(last.activeStartedAt) || 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, percent: 0, currentApp: '', lastError: '' } : Object.assign({}, priceSyncProgress, { running: false }));
+  return {
+    running,
+    disabled: PRICE_SYNC_DISABLED,
+    progress,
+    last,
+    nextAt: PRICE_SYNC_DISABLED ? 0 : nextPriceSyncAt(Date.now()),
+    countries: PRICE_SYNC_COUNTRIES.slice(),
+    rule: '每周一 04:00（北京时间）自动更新'
+  };
+}
+
+/** 计算下一次「周一 04:00（北京时间）」的时间戳（UTC 周日 20:00，不依赖服务器时区） */
+function nextPriceSyncAt(nowMs) {
+  const BJ_OFFSET = 8 * 60 * 60 * 1000;
+  const now = Number(nowMs) || Date.now();
+  const bj = new Date(now + BJ_OFFSET);
+  let daysAhead = (1 - bj.getUTCDay() + 7) % 7; // 周一 = 1
+  const targetFor = (extraDays) => Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate() + extraDays, 4, 0, 0, 0) - BJ_OFFSET;
+  let target = targetFor(daysAhead);
+  if (target <= now) target = targetFor(daysAhead + 7);
+  return target;
+}
+
+/**
+ * 执行一轮平台原价同步：平台列表 × 美国/英国，逐个读取 PingMe 官网资费并写入数据库。
+ * 不调用 lockNumber，不锁号、不消耗 PingMe 余额；并发固定为 2 且带间隔。
+ */
+async function runPriceSync(trigger) {
+  if (priceSyncRunning) return priceSyncProgress;
+  if (PRICE_SYNC_DISABLED) return priceSyncProgress;
+  priceSyncRunning = true;
+  const startedAt = Date.now();
+  priceSyncProgress = {
+    running: true, stage: 'fetch_apps', trigger: trigger || 'manual',
+    startedAt, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0,
+    percent: 0, currentApp: '', lastError: ''
+  };
+  // 在数据库写入「同步中」标记，避免其他实例（如本地与线上共用同一个库）重复启动全量同步
+  try {
+    mutate((s) => {
+      s.settings.priceSync = Object.assign({}, s.settings.priceSync || {}, {
+        running: true, activeStartedAt: startedAt, activeTrigger: trigger || 'manual'
+      });
+    });
+  } catch (err) {
+    console.warn('[price-sync] 写入同步标记失败：', err && err.message ? err.message : err);
+  }
+  let summary = { ok: false, error: '' };
+  try {
+    const apps = await fetchOfficialAppList();
+    if (!apps.length) throw new Error('PingMe 项目列表为空');
+    if (PRICE_SYNC_LIMIT > 0) apps.splice(PRICE_SYNC_LIMIT);
+    const tasks = [];
+    for (const a of apps) for (const cc of PRICE_SYNC_COUNTRIES) tasks.push({ app: a.app, name: a.name, cc });
+    priceSyncProgress.total = tasks.length;
+    priceSyncProgress.stage = 'fetch_prices';
+    let cursor = 0;
+    const pending = [];
+    const flush = () => {
+      if (!pending.length) return;
+      const batch = pending.splice(0, pending.length);
+      const res = applyPriceResults(batch);
+      priceSyncProgress.saved += res.saved;
+      priceSyncProgress.changed += res.changed;
+    };
+    const worker = async () => {
+      while (true) {
+        const i = cursor++;
+        if (i >= tasks.length) break;
+        const task = tasks[i];
+        priceSyncProgress.currentApp = task.app + ' ' + task.cc;
+        let attempt = 0;
+        while (attempt < 2) {
+          try {
+            const data = await pingmeWebRequest('/getCodeNumberFeeByAppV2', { app: task.app, code: task.cc });
+            const parsed = parseOfficialAppNumbers(data && data.numbers);
+            if (parsed && (parsed.firstUsd !== null || parsed.smsUsd !== null || parsed.subUsd !== null)) {
+              pending.push({
+                id: task.app + '|' + task.cc, app: task.app, name: task.name, countryCode: task.cc,
+                firstUsd: parsed.firstUsd, smsUsd: parsed.smsUsd, subUsd: parsed.subUsd,
+                oneTimeMinUsd: parsed.oneTimeMinUsd, oneTimeMaxUsd: parsed.oneTimeMaxUsd,
+                rawTip: parsed.rawTip, syncedAt: Date.now()
+              });
+            } else {
+              priceSyncProgress.empty++;
+            }
+            break;
+          } catch (err) {
+            attempt++;
+            if (attempt < 2) { await priceSyncSleep(1200); continue; }
+            priceSyncProgress.failed++;
+            if (!priceSyncProgress.lastError) {
+              priceSyncProgress.lastError = task.app + ' ' + task.cc + ': ' + (err && err.message ? err.message : String(err));
+            }
+          }
+        }
+        priceSyncProgress.done++;
+        priceSyncProgress.percent = priceSyncProgress.total ? Math.min(100, Math.round(priceSyncProgress.done * 100 / priceSyncProgress.total)) : 100;
+        if (pending.length >= 150) flush();
+        if (PRICE_SYNC_DELAY_MS > 0) await priceSyncSleep(PRICE_SYNC_DELAY_MS);
+      }
+    };
+    await Promise.all(Array.from({ length: PRICE_SYNC_CONCURRENCY }, () => worker()));
+    flush();
+    summary.ok = true;
+  } catch (err) {
+    summary.error = err && err.message ? err.message : String(err);
+    priceSyncProgress.lastError = summary.error;
+    console.warn('[price-sync] 平台原价同步失败：', summary.error);
+  }
+  const finishedAt = Date.now();
+  const finals = {
+    running: false,
+    activeStartedAt: 0,
+    activeTrigger: '',
+    lastAt: startedAt,
+    lastFinishedAt: finishedAt,
+    lastStatus: summary.ok ? (priceSyncProgress.failed > 0 ? 'partial' : 'ok') : 'error',
+    lastError: summary.error || priceSyncProgress.lastError || '',
+    durationMs: finishedAt - startedAt,
+    total: priceSyncProgress.total,
+    done: priceSyncProgress.done,
+    saved: priceSyncProgress.saved,
+    changed: priceSyncProgress.changed,
+    failed: priceSyncProgress.failed,
+    empty: priceSyncProgress.empty,
+    trigger: priceSyncProgress.trigger
+  };
+  try {
+    mutate((s) => { s.settings.priceSync = finals; });
+  } catch (err) {
+    console.warn('[price-sync] 保存同步摘要失败：', err && err.message ? err.message : err);
+  }
+  priceSyncRunning = false;
+  priceSyncProgress = Object.assign({}, priceSyncProgress, { running: false, stage: 'done', percent: 100, currentApp: '', finishedAt });
+  if (summary.ok) console.log(`[price-sync] 同步完成：收录 ${finals.saved} 条，调价 ${finals.changed} 条，无报价 ${finals.empty} 条，失败 ${finals.failed} 条，耗时 ${Math.round(finals.durationMs / 1000)} 秒`);
+  return finals;
+}
+
+function scheduleNextPriceSync() {
+  if (PRICE_SYNC_DISABLED) return 0;
+  if (priceSyncTimer) { clearTimeout(priceSyncTimer); priceSyncTimer = null; }
+  const next = nextPriceSyncAt(Date.now());
+  const delay = Math.max(1000, Math.min(next - Date.now(), 2147000000));
+  priceSyncTimer = setTimeout(() => {
+    priceSyncTimer = null;
+    Promise.resolve(runPriceSync('schedule')).catch((err) => {
+      console.warn('[price-sync] 定时同步异常：', err && err.message ? err.message : err);
+    }).finally(() => { scheduleNextPriceSync(); });
+  }, delay);
+  if (priceSyncTimer.unref) priceSyncTimer.unref();
+  return next;
+}
+
+/** 启动时调用：安排下一次周一 04:00；若从未同步/库为空/超过 7 天未同步则立即补跑一轮 */
+function initPriceScheduler() {
+  if (PRICE_SYNC_DISABLED) {
+    console.log('  平台原价同步:  已禁用（JM_PRICE_SYNC_DISABLED）');
+    return;
+  }
+  const next = scheduleNextPriceSync();
+  const last = (db.settings && db.settings.priceSync) || {};
+  const otherActive = !priceSyncRunning && !!(last.running && Number(last.activeStartedAt) > 0 && Date.now() - Number(last.activeStartedAt) < PRICE_SYNC_STALE_MS);
+  const due = !otherActive && (!Array.isArray(db.appPrices) || db.appPrices.length === 0 || !last.lastAt || (Date.now() - Number(last.lastAt) > PRICE_SYNC_INTERVAL_MS));
+  console.log(`  平台原价同步:  ${PRICE_SYNC_COUNTRIES.join('/')} 全部平台，每周一 04:00（北京时间）自动更新，下次 ${new Date(next).toLocaleString('zh-CN', { hour12: false })}${otherActive ? '；检测到另一实例正在同步，本次跳过启动补跑' : (due ? '；当前启动将先执行一次初始化同步' : '')}`);
+  if (due) {
+    setTimeout(() => {
+      Promise.resolve(runPriceSync('startup')).catch((err) => {
+        console.warn('[price-sync] 启动同步异常：', err && err.message ? err.message : err);
+      });
+    }, 2500);
+  }
+}
+
 /** 锁号后用官方实时资费补齐记录里缺失的原价（getNumberList 延迟或尚未返回时兜底） */
 async function seedPricingFromOfficial(rec, app, countryCode) {
   if (!rec || !pingmeConfigured()) return;
-  const official = await fetchOfficialAppQuote(app || rec.app, countryCode || inferCountryCode(rec) || 'US');
+  const official = await getOfficialQuote(app || rec.app, countryCode || inferCountryCode(rec) || 'US');
   if (!official) return;
   mutate((s) => {
     const r = s.numbers.find((n) => n.id === rec.id);
@@ -1755,6 +2067,82 @@ function mailConfigStatus() {
     webhookTokenFromDb: Boolean(saved.webhookToken)
   });
 }
+function handleAdminPrices(req, res, url) {
+  requireAdmin(req);
+  const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+  const changedOnly = /^(1|true|yes)$/i.test(url.searchParams.get('changedOnly') || '');
+  const limit = Math.max(1, Math.min(300, Number(url.searchParams.get('limit')) || 120));
+  const offset = Math.max(0, Math.round(Number(url.searchParams.get('offset')) || 0));
+  const all = Array.isArray(db.appPrices) ? db.appPrices : [];
+  const appsSet = new Set();
+  for (const r of all) if (r && r.app) appsSet.add(r.app);
+  const filtered = all.filter((r) => {
+    if (!r) return false;
+    if (changedOnly && !Number(r.changedCount)) return false;
+    if (!q) return true;
+    return String(r.app || '').toLowerCase().includes(q) || String(r.name || '').toLowerCase().includes(q);
+  }).sort((a, b) => String(a.app || '').localeCompare(String(b.app || '')) || String(a.countryCode || '').localeCompare(String(b.countryCode || '')));
+  const items = filtered.slice(offset, offset + limit).map((r) => {
+    const first = priceUsdOrNull(r.firstUsd);
+    const sms = priceUsdOrNull(r.smsUsd);
+    const sub = priceUsdOrNull(r.subUsd);
+    const rec = { lockPriceUsd: first === null ? undefined : first, codeRateUsd: sms === null ? undefined : sms, subRentUsd: sub === null ? undefined : sub };
+    const view = {
+      id: r.id, app: r.app, name: r.name || r.app, countryCode: r.countryCode,
+      firstUsd: first, smsUsd: sms, subUsd: sub,
+      oneTimeMinUsd: priceUsdOrNull(r.oneTimeMinUsd), oneTimeMaxUsd: priceUsdOrNull(r.oneTimeMaxUsd),
+      syncedAt: Number(r.syncedAt || 0), lastChangedAt: Number(r.lastChangedAt || 0), changedCount: Number(r.changedCount || 0),
+      firstSmsText: first === null ? null : fenYuan(firstSmsFeeForRecord(rec)),
+      smsText: sms === null ? null : fenYuan(smsFeeForRecord(rec)),
+      subText: sub === null ? null : fenYuan(subFeeForRecord(rec))
+    };
+    const oneMin = priceUsdOrNull(r.oneTimeMinUsd);
+    const oneMax = priceUsdOrNull(r.oneTimeMaxUsd);
+    if (oneMin !== null) {
+      const addon = Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
+      view.oneTimeMinText = fenYuan(usdToFen(oneMin) + addon);
+      view.oneTimeMaxText = fenYuan(usdToFen(oneMax === null ? oneMin : oneMax) + addon);
+    } else {
+      view.oneTimeMinText = null;
+      view.oneTimeMaxText = null;
+    }
+    return view;
+  });
+  const changes = (Array.isArray(db.priceChanges) ? db.priceChanges : []).slice(-40).reverse();
+  sendJson(res, 200, {
+    ok: true, total: filtered.length, allCount: all.length, apps: appsSet.size,
+    offset, limit, items, changes,
+    settings: {
+      usdRate: Number(db.settings.usdRate || DEFAULT_USD_RATE),
+      priceSms: Number(db.settings.priceSms || 0),
+      priceSub: Number(db.settings.priceSub || 0)
+    },
+    status: priceSyncStatusView()
+  });
+}
+
+function handleAdminPricesStatus(req, res) {
+  requireAdmin(req);
+  const all = Array.isArray(db.appPrices) ? db.appPrices : [];
+  const appsSet = new Set();
+  for (const r of all) if (r && r.app) appsSet.add(r.app);
+  sendJson(res, 200, Object.assign({ ok: true, savedTotal: all.length, apps: appsSet.size }, priceSyncStatusView()));
+}
+
+function handleAdminPricesSync(req, res) {
+  requireAdmin(req);
+  if (PRICE_SYNC_DISABLED) throw new ApiError(503, 'price_sync_disabled', '平台原价自动同步已通过 JM_PRICE_SYNC_DISABLED 禁用');
+  if (priceSyncStatusView().running) {
+    sendJson(res, 200, Object.assign({ ok: true, alreadyRunning: true }, priceSyncStatusView()));
+    return;
+  }
+  audit('', 'price_sync_start', '手动触发 PingMe 平台原价同步', req);
+  Promise.resolve(runPriceSync('manual')).catch((err) => {
+    console.warn('[price-sync] 手动同步异常：', err && err.message ? err.message : err);
+  });
+  sendJson(res, 200, Object.assign({ ok: true, started: true }, priceSyncStatusView()));
+}
+
 function handleAdminConfig(req, res) {
   requireAdmin(req);
   sendJson(res, 200, {
@@ -2099,7 +2487,7 @@ async function quoteForApp(app, countryCode) {
   const smsPick = pick(exact, ['codeRateUsd']) || pick(rest, ['codeRateUsd']);
   const subPick = pick(exact, ['subRentUsd', 'monthRentUsd']) || pick(rest, ['subRentUsd', 'monthRentUsd']);
   const picks = [firstPick, smsPick, subPick].filter(Boolean);
-  const official = await fetchOfficialAppQuote(key, cc);
+  const official = await getOfficialQuote(key, cc);
   const choose = (officialVal, histPick) => {
     if (officialVal !== null && officialVal !== undefined && Number.isFinite(Number(officialVal))) return Number(officialVal);
     return histPick ? histPick.v : undefined;
@@ -2127,7 +2515,8 @@ async function quoteForApp(app, countryCode) {
     smsFen, smsText: fenYuan(smsFen),
     subFen, subText: fenYuan(subFen),
     hasFirst: firstVal !== undefined, hasSms: smsVal !== undefined, hasSub: subVal !== undefined,
-    source, official: officialHas, pricedAt
+    source, official: officialHas, pricedAt,
+    priceUpdatedAt: official && official.syncedAt ? official.syncedAt : 0
   };
   if (official && official.oneTimeMinUsd !== null && official.oneTimeMinUsd !== undefined) {
     const oneMin = usdToFen(official.oneTimeMinUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
@@ -2778,6 +3167,9 @@ async function handleApi(req, res, url) {
     'POST /api/admin/logout': () => handleAdminLogout(req, res),
     'GET /api/admin/overview': () => handleAdminOverview(req, res),
     'GET /api/admin/config': () => handleAdminConfig(req, res),
+    'GET /api/admin/prices': () => handleAdminPrices(req, res, url),
+    'GET /api/admin/prices/status': () => handleAdminPricesStatus(req, res),
+    'POST /api/admin/prices/sync': () => handleAdminPricesSync(req, res),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
     'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
@@ -2881,6 +3273,7 @@ function listenOn(port, attempt) {
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
     console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
     console.log('');
+    initPriceScheduler();
   });
 }
 ensureAdminSeed();
