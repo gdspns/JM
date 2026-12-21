@@ -95,7 +95,7 @@
       phReuse: '留空 = 获取新号码；填写旧号码 = 继续使用该号码',
       reuseHint: '同一号码再次接码时填写完整号码；留空则获取新号码（同项目旧号码会被替换）。',
       quoteTitle: '资费预览',
-      quoteLoading: '正在获取该项目价格…',
+      quoteLoading: '正在获取 PingMe 官方资费…',
       quoteLock: '获取号码',
       quoteFree: '免费',
       quoteFirstSms: '首条短信',
@@ -104,11 +104,15 @@
       quoteSub: '订阅月租（可选）',
       quotePerSms: '/ 条',
       quotePerMonth: '/ 月',
-      quoteBadgeExact: '项目当前价',
-      quoteBadgeRef: '参考价',
-      quoteBadgeBase: '基础参考价',
-      quoteNoteExact: '按该项目已同步的首条/后续短信价与月租计算；最终以获取号码后显示的单价为准。',
-      quoteNoteRef: '该项目暂无历史成交价，首条短信、后续短信与月租按基础价估算；获取号码后按实际单价计费并显示。',
+      quoteBadgeOfficial: 'PingMe 官方价',
+      quoteBadgeExact: '历史同步价',
+      quoteBadgeRef: '项目参考价',
+      quoteBadgeBase: '获取后确认',
+      quoteAfterLock: '获取后显示',
+      quoteNoteOfficial: '按 PingMe 官网当前资费（首条短信、后续每条、续订月租）换算；最终以获取号码后显示的单价为准。',
+      quoteNoteExact: '按该项目上次同步到的 PingMe 价格计算；获取号码后以实际单价为准。',
+      quoteNoteRef: '暂未读取到官方价，按该项目历史参考价估算；获取号码后以实际单价为准。',
+      quoteNoteBase: '暂未读取到官方价，获取号码后按实际单价计费并显示。',
       quoteError: '暂时无法获取该项目价格，获取号码后会显示实际单价。',
       btnLock: '获取号码',
       btnLocking: '获取中…',
@@ -347,7 +351,7 @@
       phReuse: 'Empty = get a new number; fill in = keep using that number',
       reuseHint: 'Enter the full number when receiving another code on the same number; leave empty to get a new number (the old one for this project is replaced).',
       quoteTitle: 'Pricing preview',
-      quoteLoading: 'Loading price for this project…',
+      quoteLoading: 'Loading PingMe official rates…',
       quoteLock: 'Get number',
       quoteFree: 'Free',
       quoteFirstSms: 'First SMS',
@@ -356,11 +360,15 @@
       quoteSub: 'Monthly subscription (optional)',
       quotePerSms: '/ SMS',
       quotePerMonth: '/ month',
-      quoteBadgeExact: 'Current project price',
-      quoteBadgeRef: 'Reference price',
-      quoteBadgeBase: 'Base reference',
-      quoteNoteExact: 'Based on the synced first/additional SMS price and monthly fee for this project; the final rate shown after getting a number applies.',
-      quoteNoteRef: 'No recent price for this project yet; first SMS, additional SMS and monthly fee are estimated from base rates. The actual rates are shown and charged after getting a number.',
+      quoteBadgeOfficial: 'PingMe official',
+      quoteBadgeExact: 'Synced price',
+      quoteBadgeRef: 'Project reference',
+      quoteBadgeBase: 'Confirmed after lock',
+      quoteAfterLock: 'Shown after lock',
+      quoteNoteOfficial: 'Converted from PingMe’s current official rates (first SMS, additional SMS, monthly renewal); the final rate shown after getting a number applies.',
+      quoteNoteExact: 'Based on the last synced PingMe price for this project; the actual rate shown after getting a number applies.',
+      quoteNoteRef: 'Official rates could not be loaded; estimated from this project’s historical reference price. The actual rate applies after getting a number.',
+      quoteNoteBase: 'Official rates could not be loaded; the actual rates are shown and charged after getting a number.',
       quoteError: 'Unable to load the price right now; the actual rate will be shown after getting a number.',
       btnLock: 'Get Number',
       btnLocking: 'Getting…',
@@ -2051,18 +2059,20 @@
       return;
     }
     const d = q.data;
-    const badge = d.source === 'exact' ? t('quoteBadgeExact') : (d.source === 'app' ? t('quoteBadgeRef') : t('quoteBadgeBase'));
-    const note = d.source === 'exact' ? t('quoteNoteExact') : t('quoteNoteRef');
+    const src = d.source || 'default';
+    const badge = src === 'official' ? t('quoteBadgeOfficial') : (src === 'exact' ? t('quoteBadgeExact') : (src === 'app' ? t('quoteBadgeRef') : t('quoteBadgeBase')));
+    const note = src === 'official' ? t('quoteNoteOfficial') : (src === 'exact' ? t('quoteNoteExact') : (src === 'app' ? t('quoteNoteRef') : t('quoteNoteBase')));
+    const isOfficial = src === 'official' || src === 'exact';
     box.innerHTML =
       '<div class="lock-quote">' +
         '<div class="lock-quote-head">' +
           '<span>' + esc(t('quoteTitle')) + '</span>' +
-          '<span class="lock-quote-badge' + (d.source === 'exact' ? ' is-exact' : '') + '">' + esc(badge) + '</span>' +
+          '<span class="lock-quote-badge' + (isOfficial ? ' is-exact' : '') + '">' + esc(badge) + '</span>' +
         '</div>' +
         '<div class="lock-quote-item"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
-        '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.firstSmsText || '—') + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.smsText || '—') + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.subText || '—') + '<small>' + esc(t('quotePerMonth')) + '</small></strong></div>' +
+        '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.hasFirst ? (d.firstSmsText || '—') : t('quoteAfterLock')) + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.hasSms ? (d.smsText || '—') : t('quoteAfterLock')) + (d.hasSms ? '<small>' + esc(t('quotePerSms')) + '</small>' : '') + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.hasSub ? (d.subText || '—') : t('quoteAfterLock')) + (d.hasSub ? '<small>' + esc(t('quotePerMonth')) + '</small>' : '') + '</strong></div>' +
         '<p class="lock-quote-note">' + esc(note) + '</p>' +
       '</div>';
   }

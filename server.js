@@ -101,6 +101,12 @@ const DEFAULT_USD_RATE = 7.2;
 const DEFAULT_FIRST_SMS_USD = 0.5; // lockNumber 返回的首条短信价（未记录过时参考 PingMe 文档示例 0.5）
 const DEFAULT_CODE_RATE_USD = 0.1; // getNumberList.codeRate：后续每条短信价
 const DEFAULT_SUB_RENT_USD = 0.5;  // getNumberList.subRent：续订月费
+// PingMe 官网（messages.pingmeapp.net）选项目后展示的实时资费接口，用于锁号前报价
+const OFFICIAL_FEE_WEB_VERSION = (process.env.PINGME_WEB_VERSION || '202612211000').trim();
+const OFFICIAL_QUOTE_TTL_MS = 10 * 60 * 1000;
+const OFFICIAL_QUOTE_FAIL_TTL_MS = 60 * 1000;
+const officialQuoteCache = new Map();
+const officialQuoteInflight = new Map();
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -803,6 +809,141 @@ async function hydrateNumberPricing(rec, app, opts) {
     if (i < tries - 1 && delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
   return false;
+}
+
+/** 调用 PingMe 网页端接口（与 messages.pingmeapp.net 前端相同的请求方式），用于读取官方实时资费 */
+async function pingmeWebRequest(path, query) {
+  const { base, timeoutMs } = CONFIG.pingme;
+  const params = Object.assign({ t: Date.now(), webVersion: OFFICIAL_FEE_WEB_VERSION, languagecode: 'zh_cn' }, query || {});
+  const url = base + '/web' + path + '?' + new URLSearchParams(params).toString();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs || 15000, 8000));
+  let resp, raw;
+  try {
+    resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        'accept-language': 'zh-CN,zh;q=0.9',
+        origin: 'https://messages.pingmeapp.net',
+        referer: 'https://messages.pingmeapp.net/',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      },
+      signal: controller.signal
+    });
+    raw = await resp.text();
+  } catch (err) {
+    throw new Error(err && err.name === 'AbortError' ? 'web timeout' : 'web unreachable');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!resp.ok) throw new Error('web http ' + resp.status);
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { throw new Error('web bad json'); }
+  return data;
+}
+
+/** 解析 PingMe 官网「一个月时长，可续订」资费文案，如：新号码首条短信$3.5，后续$0.1/条。月租$0.5/月，首月免月租。 */
+function parseOfficialMonthlyTip(tip) {
+  const s = String(tip || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const grab = (patterns) => {
+    for (const re of patterns) {
+      const m = s.match(re);
+      if (!m) continue;
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+    return null;
+  };
+  const usd = '([0-9]+(?:\\.[0-9]+)?)';
+  const firstUsd = grab([
+    new RegExp('首条短信\\s*\\$?\\s*' + usd),
+    new RegExp('\\$' + usd + '\\s*for\\s*the\\s*1st\\s*SMS', 'i'),
+    new RegExp(usd + '\\s*for\\s*the\\s*1st\\s*SMS', 'i')
+  ]);
+  const smsUsd = grab([
+    new RegExp('后续(?:每条)?\\s*\\$?\\s*' + usd),
+    new RegExp('\\$?' + usd + '\\s*/\\s*SMS\\s*after', 'i'),
+    new RegExp('\\$' + usd + '\\s*per\\s*SMS\\s*after', 'i')
+  ]);
+  const subUsd = grab([
+    new RegExp('月租\\s*\\$?\\s*' + usd),
+    new RegExp('\\$' + usd + '\\s*/\\s*month\\s*after', 'i'),
+    new RegExp('\\$' + usd + '\\s*per\\s*month\\s*after', 'i')
+  ]);
+  if (firstUsd === null && smsUsd === null && subUsd === null) return null;
+  return { firstUsd, smsUsd, subUsd };
+}
+
+/** 读取 PingMe 官网某个项目/国家的实时资费（带缓存；失败时短缓存并回落历史价/基础价） */
+async function fetchOfficialAppQuote(app, countryCode) {
+  const appKey = String(app || '').trim();
+  const cc = String(countryCode || 'US').trim().toUpperCase();
+  if (!appKey || !pingmeConfigured()) return null;
+  const key = appKey.toLowerCase() + '|' + cc;
+  const hit = officialQuoteCache.get(key);
+  if (hit && Date.now() - hit.at < (hit.data ? OFFICIAL_QUOTE_TTL_MS : OFFICIAL_QUOTE_FAIL_TTL_MS)) return hit.data;
+  if (officialQuoteInflight.has(key)) return officialQuoteInflight.get(key);
+  const task = (async () => {
+    try {
+      const data = await pingmeWebRequest('/getCodeNumberFeeByAppV2', { app: appKey, code: cc });
+      const numbers = data && Array.isArray(data.numbers) ? data.numbers : [];
+      const monthly = numbers.find((n) => Number(n && n.numberType) === 1)
+        || numbers.find((n) => /续订|Renewable/i.test(String(n && n.phone || '')))
+        || null;
+      const parsed = parseOfficialMonthlyTip(monthly && monthly.tip);
+      const oneTime = numbers.find((n) => Number(n && n.numberType) === 2) || null;
+      let oneTimeMinUsd = null;
+      let oneTimeMaxUsd = null;
+      if (oneTime && oneTime.canGetNumber !== false) {
+        const m = String(oneTime.tip || '').match(/\$([0-9]+(?:\.[0-9]+)?)(?:\s*~\s*\$?([0-9]+(?:\.[0-9]+)?))?/);
+        if (m) {
+          oneTimeMinUsd = Number(m[1]);
+          oneTimeMaxUsd = m[2] !== undefined ? Number(m[2]) : oneTimeMinUsd;
+        }
+      }
+      const out = parsed ? Object.assign({}, parsed, {
+        rawTip: String(monthly.tip || ''),
+        oneTimeMinUsd: Number.isFinite(oneTimeMinUsd) ? oneTimeMinUsd : null,
+        oneTimeMaxUsd: Number.isFinite(oneTimeMaxUsd) ? oneTimeMaxUsd : null
+      }) : null;
+      if (officialQuoteCache.size > 500) officialQuoteCache.clear();
+      officialQuoteCache.set(key, { at: Date.now(), data: out });
+      return out;
+    } catch (err) {
+      console.warn('[pricing] 读取 PingMe 官方资费失败：', err && err.message ? err.message : err);
+      if (officialQuoteCache.size > 500) officialQuoteCache.clear();
+      officialQuoteCache.set(key, { at: Date.now(), data: null });
+      return null;
+    } finally {
+      officialQuoteInflight.delete(key);
+    }
+  })();
+  officialQuoteInflight.set(key, task);
+  return task;
+}
+
+/** 锁号后用官方实时资费补齐记录里缺失的原价（getNumberList 延迟或尚未返回时兜底） */
+async function seedPricingFromOfficial(rec, app, countryCode) {
+  if (!rec || !pingmeConfigured()) return;
+  const official = await fetchOfficialAppQuote(app || rec.app, countryCode || inferCountryCode(rec) || 'US');
+  if (!official) return;
+  mutate((s) => {
+    const r = s.numbers.find((n) => n.id === rec.id);
+    if (!r) return;
+    let changed = false;
+    if ((r.lockPriceUsd === undefined || r.lockPriceUsd === null) && official.firstUsd !== null) {
+      r.lockPriceUsd = official.firstUsd; r.lockPriceText = '$' + official.firstUsd; changed = true;
+    }
+    if ((r.codeRateUsd === undefined || r.codeRateUsd === null) && official.smsUsd !== null) {
+      r.codeRateUsd = official.smsUsd; r.codeRateText = '$' + official.smsUsd; changed = true;
+    }
+    if ((r.subRentUsd === undefined || r.subRentUsd === null) && official.subUsd !== null) {
+      r.subRentUsd = official.subUsd; r.subRentText = '$' + official.subUsd; changed = true;
+    }
+    if (changed) r.pricingAt = Date.now();
+  });
 }
 
 function handleBillingSummary(req, res) {
@@ -1926,11 +2067,11 @@ function inferCountryCode(rec) {
   return '';
 }
 /**
- * 获取号码前的资费报价：按 app（优先同国家）从历史号码记录里取最近一次同步到的
- * PingMe 原价（codeRate / subRent），再套用「原价 × 汇率 + 后台加价」；
- * 该项目还没有任何历史原价时使用基础参考价。
+ * 获取号码前的资费报价：优先读取 PingMe 官网实时资费（按项目 + 国家），
+ * 失败时回落到历史号码记录里同步到的原价（codeRate / lockPriceUsd / subRent），
+ * 都没有时按基础参考价估算，再套用「原价 × 汇率 + 后台加价」。
  */
-function quoteForApp(app, countryCode) {
+async function quoteForApp(app, countryCode) {
   const key = String(app || '').trim().toLowerCase();
   const cc = String(countryCode || '').trim().toUpperCase();
   const hasPricing = (n) => n && (
@@ -1958,34 +2099,53 @@ function quoteForApp(app, countryCode) {
   const smsPick = pick(exact, ['codeRateUsd']) || pick(rest, ['codeRateUsd']);
   const subPick = pick(exact, ['subRentUsd', 'monthRentUsd']) || pick(rest, ['subRentUsd', 'monthRentUsd']);
   const picks = [firstPick, smsPick, subPick].filter(Boolean);
+  const official = await fetchOfficialAppQuote(key, cc);
+  const choose = (officialVal, histPick) => {
+    if (officialVal !== null && officialVal !== undefined && Number.isFinite(Number(officialVal))) return Number(officialVal);
+    return histPick ? histPick.v : undefined;
+  };
+  const firstVal = choose(official && official.firstUsd, firstPick);
+  const smsVal = choose(official && official.smsUsd, smsPick);
+  const subVal = choose(official && official.subUsd, subPick);
   const merged = {};
-  if (firstPick) merged.lockPriceUsd = firstPick.v;
-  if (smsPick) merged.codeRateUsd = smsPick.v;
-  if (subPick) merged.subRentUsd = subPick.v;
+  if (firstVal !== undefined) merged.lockPriceUsd = firstVal;
+  if (smsVal !== undefined) merged.codeRateUsd = smsVal;
+  if (subVal !== undefined) merged.subRentUsd = subVal;
   const firstSmsFen = firstSmsFeeForRecord(merged);
   const smsFen = smsFeeForRecord(merged);
   const subFen = subFeeForRecord(merged);
+  const officialHas = !!(official && (official.firstUsd !== null || official.smsUsd !== null || official.subUsd !== null));
   let source = 'default';
   if (picks.length) source = 'app';
   if (picks.some((p) => exact.includes(p.n))) source = 'exact';
+  if (officialHas) source = 'official';
   const pricedAt = Math.max.apply(null, [0].concat(picks.map((p) => Number(p.n.pricingAt || p.n.from || 0))));
-  return {
+  const out = {
     ok: true, app: String(app || '').trim(), countryCode: cc,
     lockFen: 0, lockText: fenYuan(0),
     firstSmsFen, firstSmsText: fenYuan(firstSmsFen),
     smsFen, smsText: fenYuan(smsFen),
     subFen, subText: fenYuan(subFen),
-    hasFirst: !!firstPick, hasSms: !!smsPick, hasSub: !!subPick,
-    source, pricedAt
+    hasFirst: firstVal !== undefined, hasSms: smsVal !== undefined, hasSub: subVal !== undefined,
+    source, official: officialHas, pricedAt
   };
+  if (official && official.oneTimeMinUsd !== null && official.oneTimeMinUsd !== undefined) {
+    const oneMin = usdToFen(official.oneTimeMinUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
+    const oneMax = usdToFen(official.oneTimeMaxUsd !== null && official.oneTimeMaxUsd !== undefined ? official.oneTimeMaxUsd : official.oneTimeMinUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
+    out.oneTimeMinFen = oneMin;
+    out.oneTimeMaxFen = oneMax;
+    out.oneTimeMinText = fenYuan(oneMin);
+    out.oneTimeMaxText = fenYuan(oneMax);
+  }
+  return out;
 }
-function handleQuote(req, res, url) {
+async function handleQuote(req, res, url) {
   requireUser(req);
   const app = String(url.searchParams.get('app') || '').trim();
   const countryCode = String(url.searchParams.get('countryCode') || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
-  sendJson(res, 200, quoteForApp(app, countryCode));
+  sendJson(res, 200, await quoteForApp(app, countryCode));
 }
 function activeOwnerRecord(phone) {
   const p = normPhone(phone);
@@ -2309,6 +2469,10 @@ async function handleLock(req, res) {
   }
   // 回查该号码在 PingMe 的 codeRate / subRent，按号码计算最终售价；刚锁号列表可能延迟，后台再补查
   const pricedOk = await hydrateNumberPricing(rec, app);
+  const curPricing = db.numbers.find((n) => n.id === rec.id);
+  if (!curPricing || curPricing.lockPriceUsd == null || curPricing.codeRateUsd == null || curPricing.subRentUsd == null) {
+    await seedPricingFromOfficial(rec, app, inferCountryCode(rec) || countryCode || 'US');
+  }
   if (!pricedOk) {
     const timer = setTimeout(() => {
       const latest = db.numbers.find((n) => n.id === rec.id);
