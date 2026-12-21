@@ -94,6 +94,20 @@
       labelReuse: '复用旧号码（可选）',
       phReuse: '留空 = 获取新号码；填写旧号码 = 继续使用该号码',
       reuseHint: '同一号码再次接码时填写完整号码；留空则获取新号码（同项目旧号码会被替换）。',
+      quoteTitle: '资费预览',
+      quoteLoading: '正在获取该项目价格…',
+      quoteLock: '获取号码',
+      quoteFree: '免费',
+      quoteSms: '每条短信',
+      quoteSub: '订阅月租（可选）',
+      quotePerSms: '/ 条',
+      quotePerMonth: '/ 月',
+      quoteBadgeExact: '项目当前价',
+      quoteBadgeRef: '参考价',
+      quoteBadgeBase: '基础参考价',
+      quoteNoteExact: '按该项目已同步价格计算；最终以获取号码后显示的单价为准。',
+      quoteNoteRef: '该项目暂无历史成交价，按基础价估算；获取号码后会按实际单价计费并显示。',
+      quoteError: '暂时无法获取该项目价格，获取号码后会显示实际单价。',
       btnLock: '获取号码',
       btnLocking: '获取中…',
       lockPrice: '本次费用',
@@ -330,6 +344,20 @@
       labelReuse: 'Reuse an existing number (optional)',
       phReuse: 'Empty = get a new number; fill in = keep using that number',
       reuseHint: 'Enter the full number when receiving another code on the same number; leave empty to get a new number (the old one for this project is replaced).',
+      quoteTitle: 'Pricing preview',
+      quoteLoading: 'Loading price for this project…',
+      quoteLock: 'Get number',
+      quoteFree: 'Free',
+      quoteSms: 'Per SMS',
+      quoteSub: 'Monthly subscription (optional)',
+      quotePerSms: '/ SMS',
+      quotePerMonth: '/ month',
+      quoteBadgeExact: 'Current project price',
+      quoteBadgeRef: 'Reference price',
+      quoteBadgeBase: 'Base reference',
+      quoteNoteExact: 'Calculated from the latest synced price for this project; the final rate shown after getting a number applies.',
+      quoteNoteRef: 'No recent price for this project yet; estimated from the base rate. The actual rate is shown and charged after getting a number.',
+      quoteError: 'Unable to load the price right now; the actual rate will be shown after getting a number.',
       btnLock: 'Get Number',
       btnLocking: 'Getting…',
       lockPrice: 'Charge',
@@ -1041,6 +1069,9 @@
     lastApp: '',
     lastCountry: 'US',
     lastReuse: '',
+    quote: null,
+    quoteSeq: 0,
+    quoteTimer: null,
     busyAction: null,
     modalMode: 'login',
     authBusy: false,
@@ -1513,6 +1544,7 @@
     state.lockMessagesError = '';
     state.lockError = null;
     state.lastReuse = '';
+    resetQuote();
     state.tab = 'get';
     state.selectedKey = null;
     state.inboxFilterNumber = '';
@@ -1548,6 +1580,7 @@
     state.lockError = null;
     state.busyAction = null;
     state.inboxFilterNumber = '';
+    resetQuote();
     closeDrawer(true);
     closePayModal();
     stopPolling();
@@ -1571,6 +1604,7 @@
     state.lockMessagesError = '';
     state.busyAction = null;
     state.inboxFilterNumber = '';
+    resetQuote();
     closeDrawer(true);
     closePayModal();
     stopPolling();
@@ -1978,17 +2012,92 @@
     if (numberEl) state.lastReuse = numberEl.value.trim();
   }
 
+  /* ---------- 选好项目/国家后、获取号码前的资费预览 ---------- */
+  function resolveQuoteApp(value) {
+    const v = String(value || '').trim();
+    if (!v) return '';
+    const list = state.apps || [];
+    const exact = list.find((a) => String(a.app || '').toLowerCase() === v.toLowerCase());
+    if (exact) return exact.app;
+    const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === v.toLowerCase());
+    return zhHit ? zhHit.app : v;
+  }
+  function quoteKeyFor(app, country) {
+    return String(app || '').trim().toLowerCase() + '|' + String(country || 'US').trim().toUpperCase();
+  }
+  function resetQuote() {
+    state.quote = null;
+    state.quoteSeq = (state.quoteSeq || 0) + 1;
+    if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
+  }
+  function updateQuoteDom() {
+    const box = $('#lockQuote');
+    if (!box) return;
+    const app = resolveQuoteApp(state.lastApp || '');
+    if (!app || !isConfigured()) { box.innerHTML = ''; return; }
+    const key = quoteKeyFor(app, state.lastCountry || 'US');
+    const q = state.quote && state.quote.key === key ? state.quote : null;
+    if (!q) { box.innerHTML = ''; return; }
+    if (q.loading) {
+      box.innerHTML = '<div class="lock-quote is-loading" role="status"><span class="h-loading"><span class="h-spinner"></span>' + esc(t('quoteLoading')) + '</span></div>';
+      return;
+    }
+    if (q.error || !q.data) {
+      box.innerHTML = '<div class="lock-quote is-error">' + esc(t('quoteError')) + '</div>';
+      return;
+    }
+    const d = q.data;
+    const badge = d.source === 'exact' ? t('quoteBadgeExact') : (d.source === 'app' ? t('quoteBadgeRef') : t('quoteBadgeBase'));
+    const note = d.source === 'exact' ? t('quoteNoteExact') : t('quoteNoteRef');
+    box.innerHTML =
+      '<div class="lock-quote">' +
+        '<div class="lock-quote-head">' +
+          '<span>' + esc(t('quoteTitle')) + '</span>' +
+          '<span class="lock-quote-badge' + (d.source === 'exact' ? ' is-exact' : '') + '">' + esc(badge) + '</span>' +
+        '</div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteSms')) + '</span><strong>' + esc(d.smsText || '—') + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.subText || '—') + '<small>' + esc(t('quotePerMonth')) + '</small></strong></div>' +
+        '<p class="lock-quote-note">' + esc(note) + '</p>' +
+      '</div>';
+  }
+  function ensureQuote(force) {
+    if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
+    if (!isConfigured()) { updateQuoteDom(); return; }
+    const app = resolveQuoteApp(state.lastApp || '');
+    const country = state.lastCountry || 'US';
+    if (!app) { state.quote = null; updateQuoteDom(); return; }
+    const key = quoteKeyFor(app, country);
+    if (!force && state.quote && state.quote.key === key) { updateQuoteDom(); return; }
+    const seq = ++state.quoteSeq;
+    state.quote = { key: key, loading: true };
+    updateQuoteDom();
+    state.quoteTimer = setTimeout(async () => {
+      state.quoteTimer = null;
+      try {
+        const d = await api('/api/pingme/quote?app=' + encodeURIComponent(app) + '&countryCode=' + encodeURIComponent(country));
+        if (seq !== state.quoteSeq) return;
+        state.quote = { key: key, loading: false, data: d };
+      } catch (err) {
+        if (seq !== state.quoteSeq) return;
+        if (err.status === 401) { onSessionExpired(); return; }
+        state.quote = { key: key, loading: false, error: err.message };
+      }
+      updateQuoteDom();
+    }, 180);
+  }
+
   function renderPanel() {
     const panel = $('#helperPanel');
     if (!panel) return;
     if (!state.user) { panel.innerHTML = ''; renderDrawer(); return; }
     syncLockInputs();
-    if (state.tab === 'get') panel.innerHTML = viewGet();
+    if (state.tab === 'get') { panel.innerHTML = viewGet(); ensureQuote(false); }
     else if (state.tab === 'numbers') panel.innerHTML = viewNumbers();
     else if (state.tab === 'inbox') panel.innerHTML = viewInbox();
     else if (state.tab === 'apps') { panel.innerHTML = viewApps(); renderAppsGrid(); }
     else if (state.tab === 'wallet') panel.innerHTML = viewWallet();
-    else panel.innerHTML = viewGet();
+    else { panel.innerHTML = viewGet(); ensureQuote(false); }
     renderDrawer();
   }
 
@@ -2065,6 +2174,12 @@
       if (!masked && Number(r.lockFeeFen) > 0 && r.lockFeeText) {
         meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>' + esc(r.lockFeeText) + '</strong></span>';
       }
+      if (!masked && r.smsFeeText) {
+        meta += '<span>' + esc(t('quoteSms')) + sep() + '<strong>' + esc(r.smsFeeText) + ' ' + esc(t('quotePerSms')) + '</strong></span>';
+      }
+      if (!masked && r.subFeeText) {
+        meta += '<span>' + esc(t('walletPriceSub')) + sep() + '<strong>' + esc(r.subFeeText) + ' ' + esc(t('quotePerMonth')) + '</strong></span>';
+      }
       if (masked) {
         const feeText = r.smsFeeText || (state.status && state.status.prices && state.status.prices.smsText) || '';
         const balText = '¥' + (Number(r.balanceFen || 0) / 100).toFixed(2);
@@ -2126,6 +2241,7 @@
         '</div>' +
         '<button class="h-btn h-submit" id="lockSubmit" type="submit"' + (state.lockBusy ? ' disabled' : '') + '>' + esc(state.lockBusy ? t('btnLocking') : t('btnLock')) + '</button>' +
       '</form>' +
+      '<div id="lockQuote" class="lock-quote-slot" aria-live="polite"></div>' +
       resultHtml;
   }
 
@@ -2676,6 +2792,7 @@
       });
       applyLockResult(d, app);
       state.numbers = null; // 下次进入「我的号码」重新拉取
+      resetQuote();
     } catch (err) {
       state.lockBusy = false;
       if (err.status === 401) { onSessionExpired(); return; }
@@ -2702,6 +2819,8 @@
       canReceive: d.canReceive !== false,
       smsFeeFen: d.smsFeeFen,
       smsFeeText: d.smsFeeText,
+      subFeeFen: d.subFeeFen,
+      subFeeText: d.subFeeText,
       balanceFen: d.balanceFen,
       lockFeeFen: d.lockFeeFen,
       lockFeeText: d.lockFeeText,
@@ -2738,6 +2857,7 @@
       });
       applyLockResult(d, app);
       state.numbers = null;
+      resetQuote();
     } catch (err) {
       state.lockBusy = false;
       if (err.status === 401) { onSessionExpired(); return; }
@@ -3247,6 +3367,11 @@
           syncRechargeUI();
           return;
         }
+        if (e.target && e.target.id === 'lockApp') {
+          state.lastApp = e.target.value.trim();
+          ensureQuote(false);
+          return;
+        }
         if (!e.target || e.target.id !== 'appsSearch') return;
         state.appsQuery = e.target.value || '';
         state.appsLimit = 120;
@@ -3254,7 +3379,13 @@
       });
       // 选了带「推荐英国 +44」标注的项目（如 chatgpt）时自动切到英国
       panel.addEventListener('change', (e) => {
-        if (!e.target || e.target.id !== 'lockApp') return;
+        if (!e.target) return;
+        if (e.target.id === 'lockCountry') {
+          state.lastCountry = e.target.value || 'US';
+          ensureQuote(false);
+          return;
+        }
+        if (e.target.id !== 'lockApp') return;
         const resolved = resolveAppInput(e.target.value);
         state.lastApp = resolved;
         const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
@@ -3263,6 +3394,7 @@
           if (sel) sel.value = 'GB';
           state.lastCountry = 'GB';
         }
+        ensureQuote(false);
       });
       panel.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;

@@ -1894,6 +1894,69 @@ function recordGuessFailure(userId) {
   }
 }
 
+/** 推断号码所属国家：记录有 countryCode 时直接用，否则按区号（+44 / +1）判断 */
+function inferCountryCode(rec) {
+  if (rec && rec.countryCode) return String(rec.countryCode).trim().toUpperCase();
+  const d = normPhone(rec && rec.phone);
+  if (d.startsWith('44')) return 'GB';
+  if (d.startsWith('1')) return 'US';
+  return '';
+}
+/**
+ * 获取号码前的资费报价：按 app（优先同国家）从历史号码记录里取最近一次同步到的
+ * PingMe 原价（codeRate / subRent），再套用「原价 × 汇率 + 后台加价」；
+ * 该项目还没有任何历史原价时使用基础参考价。
+ */
+function quoteForApp(app, countryCode) {
+  const key = String(app || '').trim().toLowerCase();
+  const cc = String(countryCode || '').trim().toUpperCase();
+  const hasPricing = (n) => n && (
+    (n.codeRateUsd !== undefined && n.codeRateUsd !== null) ||
+    (n.subRentUsd !== undefined && n.subRentUsd !== null) ||
+    (n.monthRentUsd !== undefined && n.monthRentUsd !== null)
+  );
+  const byRecent = (arr) => arr.slice().sort((a, b) => Number(b.pricingAt || b.from || 0) - Number(a.pricingAt || a.from || 0));
+  const mine = db.numbers.filter((n) => String(n.app || '').trim().toLowerCase() === key && hasPricing(n));
+  const exact = cc ? byRecent(mine.filter((n) => inferCountryCode(n) === cc)) : [];
+  const rest = byRecent(mine);
+  const pick = (list, keys) => {
+    for (const n of list) {
+      for (const k of keys) {
+        const v = n[k];
+        if (v === undefined || v === null || v === '') continue;
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0) return { v: num, n };
+      }
+    }
+    return null;
+  };
+  const smsPick = pick(exact, ['codeRateUsd']) || pick(rest, ['codeRateUsd']);
+  const subPick = pick(exact, ['subRentUsd', 'monthRentUsd']) || pick(rest, ['subRentUsd', 'monthRentUsd']);
+  const merged = {};
+  if (smsPick) merged.codeRateUsd = smsPick.v;
+  if (subPick) merged.subRentUsd = subPick.v;
+  const smsFen = smsFeeForRecord(merged);
+  const subFen = subFeeForRecord(merged);
+  let source = 'default';
+  if (smsPick || subPick) source = 'app';
+  if ((smsPick && exact.includes(smsPick.n)) || (subPick && exact.includes(subPick.n))) source = 'exact';
+  const pricedAt = Math.max(smsPick ? Number(smsPick.n.pricingAt || smsPick.n.from || 0) : 0, subPick ? Number(subPick.n.pricingAt || subPick.n.from || 0) : 0);
+  return {
+    ok: true, app: String(app || '').trim(), countryCode: cc,
+    lockFen: 0, lockText: fenYuan(0),
+    smsFen, smsText: fenYuan(smsFen),
+    subFen, subText: fenYuan(subFen),
+    source, pricedAt
+  };
+}
+function handleQuote(req, res, url) {
+  requireUser(req);
+  const app = String(url.searchParams.get('app') || '').trim();
+  const countryCode = String(url.searchParams.get('countryCode') || 'US').trim().toUpperCase();
+  if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
+  if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
+  sendJson(res, 200, quoteForApp(app, countryCode));
+}
 function activeOwnerRecord(phone) {
   const p = normPhone(phone);
   return p ? db.numbers.find((n) => n.phone === p && n.to === null) || null : null;
@@ -1903,7 +1966,7 @@ function closeOwnerRecord(rec, at) {
   rec.to = typeof at === 'number' ? at : Date.now();
   return true;
 }
-function bindNumber(phone, app, ownerId) {
+function bindNumber(phone, app, ownerId, countryCode) {
   const p = normPhone(phone);
   if (!p) return null;
   let out = null;
@@ -1912,6 +1975,7 @@ function bindNumber(phone, app, ownerId) {
     if (active) {
       if (active.ownerId === ownerId) {
         if (app && active.app !== app) active.app = app;
+        if (countryCode && !active.countryCode) active.countryCode = countryCode;
         active.seenAt = Date.now();
         out = active;
         return;
@@ -1920,6 +1984,7 @@ function bindNumber(phone, app, ownerId) {
     }
     const now = Date.now();
     const rec = { id: 'n_' + rand(6), phone: p, app: String(app || ''), ownerId, from: now, to: null, seenAt: now };
+    if (countryCode) rec.countryCode = countryCode;
     s.numbers.push(rec);
     out = rec;
   });
@@ -1928,6 +1993,7 @@ function bindNumber(phone, app, ownerId) {
 /** 结合当前余额生成「获取号码」返回体：余额不足只给打码号码，绝不返回完整号码 */
 function buildLockView(rec, user, extra) {
   const gate = smsGate(user, smsFeeForRecord(rec));
+  const subFee = subFeeForRecord(rec);
   const lockFee = 0; // 获取号码固定免费（号码不好用可重新获取）
   const view = {
     ok: true,
@@ -1939,6 +2005,8 @@ function buildLockView(rec, user, extra) {
     number: gate.gated ? null : ('+' + rec.phone),
     smsFeeFen: gate.fee,
     smsFeeText: fenYuan(gate.fee),
+    subFeeFen: subFee,
+    subFeeText: fenYuan(subFee),
     balanceFen: gate.balance,
     lockFeeFen: lockFee,
     lockFeeText: fenYuan(lockFee),
@@ -2136,7 +2204,7 @@ async function handleLock(req, res) {
   const rawNumber = result && result.number !== undefined ? result.number : (number ? normPhone(number) : '');
   const phone = normPhone(rawNumber);
   if (!phone) throw new ApiError(502, 'upstream_no_number', '接口未返回号码，请稍后重试');
-  const rec = bindNumber(phone, app, user.id);
+  const rec = bindNumber(phone, app, user.id, number ? '' : countryCode);
   if (!number) {
     recordLockUse(rec && rec.id);
     releaseSupersededNumbers(user.id, app, phone);
@@ -2471,6 +2539,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/admins/status': async () => handleAdminSetAdminStatus(req, res),
 
     'GET /api/pingme/status': () => handleStatus(req, res),
+    'GET /api/pingme/quote': () => handleQuote(req, res, url),
     'POST /api/pingme/apps': () => handleApps(req, res),
     'POST /api/pingme/lock': () => handleLock(req, res),
     'GET /api/pingme/lock-status': () => handleLockStatus(req, res, url),

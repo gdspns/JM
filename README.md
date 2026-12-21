@@ -186,7 +186,7 @@ server {
 - `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码）
 - `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账；前端支付弹窗每 3 秒自动轮询到账并刷新余额）
 - `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，已付款会自动入账并拒绝删除，未付款则尝试关闭交易后删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）
-- `GET /api/pingme/status`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
+- `GET /api/pingme/status`、`GET /api/pingme/quote?app=&countryCode=`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
 
 ### 回调
 - PingMe 短信：`POST https://你的域名/api/pingme/callback?token=口令`
@@ -225,6 +225,7 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 
 - **售价公式**：短信每条售价 = 该号码的 PingMe `codeRate`（美元）× `usdRate` + `priceSms` 加价；订阅月租 = 该号码的 `subRent`（美元）× `usdRate` + `priceSub` 加价。`priceSms` 默认 80 分（加价 ¥0.80）、`priceSub` 默认 500 分（加价 ¥5.00）、`usdRate` 默认 7.2。
 - **PingMe 原价来源**：锁号成功回查一次 `getNumberList`，并在每次拉取「我的号码」时同步，把每个号码的 `codeRate / subRent / monthRent` 写入号码记录；上游暂未返回时按 `$0.10/条`、`$0.50/月` 兜底估算，下次同步后自动修正。不同平台原价不同，售价也随之不同。
+- **获取号码前的资费预览**：前端选定项目/国家后即调用 `GET /api/pingme/quote`（无需等获取号码）。后端优先取该项目同国家的历史号码最近同步到的 `codeRate / subRent`，其次取该项目任意国家的历史价，都没有时按 `$0.10/条`、`$0.50/月` 基础价估算，再套「原价 × 汇率 + 后台加价」返回 `smsText / subText / source`（`exact` / `app` / `default`）。新锁定的号码会记录 `countryCode`（旧记录按 +44 / +1 推断）；锁号成功后前端会重新拉取一次报价，结果与号码实际单价一致。
 - **获取号码免费**：`POST /api/pingme/lock` 不收锁号费，号码不好用可免费重新获取；同一项目重新获取会释放并替换旧号码。每日获取上限/同时持有上限仍生效（首次升级为 20 次/天、10 个）。
 - **短信按条按号码计费**：余额 ≥ 该号码一条短信售价时下发完整号码与短信；短信在真正展示时由服务端按条扣费，重复刷新不会重复扣费。
 - **余额不足只给打码号码**：余额低于该号码一条短信售价时，服务端只返回 `maskedNumber`（如 `+1 ******2836`，仅保留后 4 位）和充值提示，`number` 为 `null`，`/numbers`、`/messages`、`/lock-status` 也不会下发完整号码或短信内容；充值到账后轮询 `/api/pingme/lock-status` 自动解锁并补扣未付费短信。
