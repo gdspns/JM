@@ -3589,6 +3589,13 @@ async function handleSubHistory(req, res, url) {
   const user = requireUser(req);
   let ym = String(url.searchParams.get('ym') || '').trim();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) ym = currentMonthCN();
+  // 用户可能停留在「订阅记录」tab 而不请求 /api/numbers，此时若号码在 PingMe 网页端已恢复，
+  // 本地关闭记录不会被 reactivateUpstreamOwnedNumbers 激活，导致「我的号码」看不到、订阅记录
+  // 也因恢复记录被判有效而拿不到恢复按钮。这里先按上游有效列表同步激活一次再展示记录。
+  try {
+    const freshList = normalizeNumberList(await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } }));
+    if (freshList.length) reactivateUpstreamOwnedNumbers(freshList, user.id, '');
+  } catch (err) { /* 上游暂时不可用不影响订阅记录展示 */ }
   const hist = await pingmeSubHistoryList(ym);
   const ownedPhones = new Set();
   for (const n of db.numbers) {
