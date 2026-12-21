@@ -3672,7 +3672,7 @@ async function handleSubHistory(req, res, url) {
   }
   sendJson(res, 200, { ok: true, ym: ym, currentYm: currentMonthCN(), records: rows });
 }
-/** 从订阅记录恢复未到期的号码（PingMe 侧用 subNumber 重新订阅该号码） */
+/** 从订阅记录恢复未到期的号码（用官方 lockNumber 带原号码真正恢复，见下方说明） */
 async function handleRestore(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
@@ -3690,13 +3690,12 @@ async function handleRestore(req, res) {
     throw new ApiError(409, 'number_taken', '该号码正在被其他用户使用，无法恢复');
   }
   // 先回查上游：号码可能已在 PingMe 网页端/后台手动恢复为有效订阅。
-  // 第三方 subNumber 对已删除记录会生成过期日的订阅记录（无法真正恢复），
-  // 因此若上游已处于订阅中，直接重新激活本地记录，不再调用 subNumber。
+  // 若上游已处于订阅中，直接重新激活本地记录，无需再调用 lockNumber。
   let upstreamHit = null;
   try {
     const list = normalizeNumberList(await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } }));
     upstreamHit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone) || null;
-  } catch (err) { /* 回查失败则继续走 subNumber 流程 */ }
+  } catch (err) { /* 回查失败则继续走 lockNumber 恢复流程 */ }
   if (upstreamHit && Number(upstreamHit.subStatus) === 1) {
     const npdText = String(upstreamHit.nextPaymentDate || '');
     const npd = parseUpstreamDateMs(npdText);
@@ -3716,23 +3715,18 @@ async function handleRestore(req, res) {
   if (max > 0 && activeOwnerCount(user.id) + 1 > max) {
     throw new ApiError(429, 'quota_exceeded', `当前最多持有 ${max} 个号码，请先取消订阅/等待过期后再获取`);
   }
-  // 找到该号码对应的「删除号码」订阅记录：上游恢复必须携带 historyId（正文是记录 _id），否则会返回内部错误
-  let delRec = null;
-  for (const ym of [currentMonthCN(), shiftMonthCN(currentMonthCN(), -1)]) {
-    try {
-      const hist = await pingmeSubHistoryList(ym);
-      const hits = hist.list
-        .filter((h) => Number(h.type) === 100 && normPhone(h.phone) === phone && (!h.app || !appUse || String(h.app).toLowerCase() === appUse.toLowerCase()))
-        .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
-      if (hits.length) { delRec = hits[0]; break; }
-    } catch (err) { /* try previous month */ }
-  }
-  const histExpiry = delRec ? parseUpstreamDateMs(delRec.nextPaymentDate) : null;
-  if (histExpiry && histExpiry <= now) throw new ApiError(400, 'number_expired', '该号码已过期，无法恢复');
-  const subBody = { userId: CONFIG.pingme.userId, app: appUse, number: phone };
-  if (delRec && delRec._id) subBody.historyId = String(delRec._id);
+  // 真正的恢复方式：用官方第三方接口 lockNumber 并带上原号码。
+  // 官方文档明确：lockNumber 的 number 参数「有值表示是以前用过的」——即重新锁定该号码，
+  // 会把它真正恢复到有效订阅列表并续上原本的有效期；而 subNumber 对已删除记录只会生成
+  // 过期日垃圾订阅、号码实际不生效，因此恢复必须走 lockNumber。
+  // 复用旧号码前先做短信余额门槛校验，避免余额不足时误触发锁定。
+  const reuseRec = activeOwnerRecord(phone);
+  const gate = smsGate(user, nextSmsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
+  if (gate.gated) throw insufficientSmsError(gate);
   try {
-    await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: subBody });
+    await pingmeRequest('/thirdparty/lockNumber', {
+      method: 'POST', body: { userId: CONFIG.pingme.userId, app: appUse, number: phone }
+    });
   } catch (err) {
     if (err && (err.code === 'retcode_500002' || /过期|不存在/.test(String(err.message || '')))) {
       throw new ApiError(400, 'number_expired', '该号码已过期或无法恢复');
@@ -3740,10 +3734,10 @@ async function handleRestore(req, res) {
     if (err && err.code === 'retcode_100000') throw new ApiError(400, 'restore_failed', '恢复失败：上游暂时无法恢复该号码（可能已过期）');
     throw err;
   }
-  // 核对上游确已恢复生效（已过期的删除号码调用恢复会返回成功但不生效）。
-  // 注意：getNumberList 的 app 过滤不稳定（恢复后号码的 app 归属可能与本地记录不一致），
-  // 因此这里不带 app 参数查全部有效列表，只按号码匹配；上游只返回未过期的有效号码，
-  // 故「号码重新出现在列表中」即代表恢复生效，额外排除明确带过期日/Expiry 的条目即可。
+  // 核对 lockNumber 恢复确已生效：getNumberList 只返回未过期的有效号码。
+  // 注意：app 过滤不稳定（恢复后号码的 app 归属可能与本地记录不一致），
+  // 因此这里不带 app 参数查全部有效列表，只按号码匹配；「号码重新出现在列表中」即代表恢复生效，
+  // 额外排除明确带过期日/Expiry 的条目即可。
   let restoredItem = null;
   for (let i = 0; i < 5 && !restoredItem; i++) {
     if (i) await new Promise((resolve) => setTimeout(resolve, 800));
