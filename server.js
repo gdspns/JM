@@ -3146,6 +3146,47 @@ function syncOwnedNumbers(upstreamNumbers, appFilter) {
     }
   });
 }
+/**
+ * 上游号码已恢复为有效订阅（subStatus=1 且未过期）时，把本地该用户已关闭的同号记录重新激活。
+ * 典型场景：用户在 PingMe 网页端/后台手动恢复了号码，getNumberList 已能看到该号码，
+ * 但本地记录仍是关闭状态（to!=null），导致「我的号码」看不到、订阅记录误显示为过期。
+ * 只激活明确处于订阅中、非过期日，且当前未被任何活动记录占用的号码，避免误激活已释放/被他人占用的号码。
+ * 返回被重新激活的记录数。
+ */
+function reactivateUpstreamOwnedNumbers(numbers, ownerId, scope) {
+  if (!Array.isArray(numbers) || !numbers.length || !ownerId) return 0;
+  const now = Date.now();
+  const s_ = String(scope || '').trim().toLowerCase();
+  let changed = 0;
+  mutate((s) => {
+    for (const item of numbers) {
+      if (!item || typeof item !== 'object') continue;
+      if (Number(item.subStatus) !== 1) continue; // 只认上游明确处于订阅中
+      const npdText = String(item.nextPaymentDate || '');
+      const npd = parseUpstreamDateMs(npdText);
+      if (/\bexpir|expire|到期|过期/i.test(npdText) || (npd && npd <= now)) continue; // 跳过明确过期
+      const p = normPhone(item.phone !== undefined ? item.phone : item.number);
+      if (!p) continue;
+      if (s.numbers.some((n) => n.phone === p && n.to === null)) continue; // 已有活动记录（本人或他人）则不动
+      const cand = s.numbers
+        .filter((n) => n.phone === p && n.ownerId === ownerId && n.to !== null && (!s_ || String(n.app || '').toLowerCase() === s_))
+        .sort((a, b) => Number(b.to || b.from || 0) - Number(a.to || a.from || 0))[0];
+      if (!cand) continue;
+      cand.to = null;
+      cand.seenAt = now;
+      cand.restoredAt = now;
+      cand.subStatus = 1;
+      delete cand.expiresAt;
+      delete cand.expiresText;
+      delete cand.unsubscribedAt;
+      if (npdText) cand.nextPaymentDate = npdText;
+      if (npd) cand.nextPaymentAt = npd;
+      applyUpstreamMeta(cand, item);
+      changed++;
+    }
+  });
+  return changed;
+}
 function requireOwnedNumber(user, app, number) {
   const rec = activeOwnerRecord(number);
   if (!rec || rec.ownerId !== user.id) throw new ApiError(404, 'number_not_owned', '号码不可用或不属于你，请重新获取');
@@ -3393,6 +3434,9 @@ async function handleNumbers(req, res, url) {
   const app = String(url.searchParams.get('app') || '').trim();
   const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
   const numbers = normalizeNumberList(result);
+  // 上游已重新生效的号码（如用户在 PingMe 后台手动恢复）先重新激活本地关闭记录，
+  // 否则 activeOwnerRecord 找不到、前端「我的号码」看不到该号码
+  reactivateUpstreamOwnedNumbers(numbers, user.id, app);
   syncOwnedNumbers(numbers, app);
   // 同步 PingMe 当前的 codeRate / subRent / 订阅与到期信息到号码记录
   rememberUpstreamPricing(numbers, user.id, app);
@@ -3629,6 +3673,23 @@ async function handleRestore(req, res) {
   if (active) {
     if (active.ownerId === user.id) return sendJson(res, 200, { ok: true, alreadyActive: true, number: phone });
     throw new ApiError(409, 'number_taken', '该号码正在被其他用户使用，无法恢复');
+  }
+  // 先回查上游：号码可能已在 PingMe 网页端/后台手动恢复为有效订阅。
+  // 第三方 subNumber 对已删除记录会生成过期日的订阅记录（无法真正恢复），
+  // 因此若上游已处于订阅中，直接重新激活本地记录，不再调用 subNumber。
+  let upstreamHit = null;
+  try {
+    const list = normalizeNumberList(await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } }));
+    upstreamHit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone) || null;
+  } catch (err) { /* 回查失败则继续走 subNumber 流程 */ }
+  if (upstreamHit && Number(upstreamHit.subStatus) === 1) {
+    const npdText = String(upstreamHit.nextPaymentDate || '');
+    const npd = parseUpstreamDateMs(npdText);
+    if (!/\bexpir|expire|到期|过期/i.test(npdText) && !(npd && npd <= Date.now())) {
+      reactivateUpstreamOwnedNumbers([upstreamHit], user.id, '');
+      audit(user.id, 'restore', `恢复号码 ${phone}（上游已生效）`, req);
+      return sendJson(res, 200, { ok: true, number: phone, alreadyActive: true });
+    }
   }
   const latest = mine.slice().sort((a, b) => Number(b.unsubscribedAt || b.to || b.from || 0) - Number(a.unsubscribedAt || a.to || a.from || 0))[0];
   const appUse = String(latest.app || body.app || '').trim();
