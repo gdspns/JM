@@ -178,6 +178,11 @@
       subConfirmRent: '订阅号码 {number} 后，资费 {rent} 将按月自动续费扣款，确定订阅吗？',
       subConfirmNoRent: '订阅号码 {number} 后，将按月自动续费扣款，确定订阅吗？',
       confirmUnsub: '您确定想停止使用该号码 {number} 吗？\n如果选择取消订阅该号码，将无法收到来自该号码的验证码；号码会移入「订阅记录」，未到期前可在那里恢复。\n\n确定取消订阅吗？',
+      dialogTitleConfirm: '请确认',
+      dialogTitleSuccess: '操作成功',
+      dialogTitleError: '操作失败',
+      dialogOk: '确定',
+      dialogCancel: '取消',
       loading: '加载中…',
       retry: '重试',
 
@@ -485,6 +490,11 @@
       subConfirmRent: 'Subscribing {number} enables monthly auto-renewal at {rent}. Continue?',
       subConfirmNoRent: 'Subscribing {number} enables monthly auto-renewal. Continue?',
       confirmUnsub: 'Do you really want to stop using {number}?\nIf you cancel the subscription, you will no longer receive verification codes for this number. It will move to "Subscription Records" and can be restored there before it expires.\n\nCancel the subscription?',
+      dialogTitleConfirm: 'Please confirm',
+      dialogTitleSuccess: 'Success',
+      dialogTitleError: 'Something went wrong',
+      dialogOk: 'OK',
+      dialogCancel: 'Cancel',
       loading: 'Loading…',
       retry: 'Retry',
 
@@ -1345,6 +1355,61 @@
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
+
+  /* 网页居中的通用确认/提示弹窗（替代 window.confirm / window.alert）
+   * showDialog({ title, text, tone, okText, cancelText, onCancel })
+   *   → Promise.resolve(true)  点确定
+   *   → Promise.resolve(false) 点取消 / 关闭 / Esc
+   * cancelText 留空则只显示「确定」按钮（提示模式）。
+   */
+  function showDialog(opts) {
+    const o = opts || {};
+    const overlay = $('#hDialog');
+    if (!overlay) return Promise.resolve(typeof window.confirm === 'function' ? !!window.confirm(o.text || '') : true);
+    const icon = $('#hDialogIcon');
+    const titleEl = $('#hDialogTitle');
+    const textEl = $('#hDialogText');
+    const okBtn = $('#hDialogOk');
+    const cancelBtn = $('#hDialogCancel');
+    const tone = o.tone === 'error' || o.tone === 'warn' ? o.tone : 'info';
+    const isConfirm = !!o.cancelText;
+    if (icon) { icon.textContent = tone === 'error' ? '!' : (tone === 'warn' ? '!' : '✓'); icon.className = 'dialog-icon' + (tone === 'info' ? '' : ' is-' + tone); }
+    if (titleEl) titleEl.textContent = o.title || (isConfirm ? t('dialogTitleConfirm') : (tone === 'error' ? t('dialogTitleError') : t('dialogTitleSuccess')));
+    if (textEl) textEl.textContent = o.text || '';
+    if (okBtn) okBtn.textContent = o.okText || t('dialogOk');
+    if (cancelBtn) {
+      cancelBtn.textContent = o.cancelText || t('dialogCancel');
+      cancelBtn.hidden = !isConfirm;
+    }
+    overlay.hidden = false;
+    requestAnimationFrame(() => overlay.classList.add('open'));
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        state.dialogOpen = false;
+        overlay.classList.remove('open');
+        setTimeout(() => { if (!overlay.classList.contains('open')) overlay.hidden = true; }, 200);
+        if (okBtn) okBtn.onclick = null;
+        if (cancelBtn) cancelBtn.onclick = null;
+        overlay.onclick = null;
+        if (document.removeEventListener) document.removeEventListener('keydown', onKey, true);
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      };
+      state.dialogOpen = true;
+      if (okBtn) okBtn.onclick = () => finish(true);
+      if (cancelBtn) cancelBtn.onclick = () => finish(false);
+      overlay.onclick = (e) => { if (e.target === overlay) finish(false); };
+      if (document.addEventListener) document.addEventListener('keydown', onKey, true);
+      if (okBtn) setTimeout(() => { try { okBtn.focus(); } catch (e) {} }, 50);
+    });
+  }
+  const confirmDialog = (text, opts) => showDialog(Object.assign({}, opts || {}, { text: text, cancelText: (opts && opts.cancelText) || t('dialogCancel'), tone: (opts && opts.tone) || 'warn' }));
+  const alertDialog = (text, opts) => showDialog(Object.assign({}, opts || {}, { text: text, tone: (opts && opts.tone) || 'info' }));
 
   async function copyText(text) {
     const value = String(text || '');
@@ -3011,14 +3076,14 @@
     if (state.busyAction) return;
     const key = app + '|' + number;
     if (action === 'unsub') {
-      if (!window.confirm(t('confirmUnsub', { number: number }))) return;
+      if (!await confirmDialog(t('confirmUnsub', { number: number }))) return;
     } else {
       const n = findNumber(key);
       const rent = n ? (n.subFeeText || n.monthRent || n.subRent || '') : '';
       const msg = rent
         ? t('subConfirmRent', { number: number, rent: rent })
         : t('subConfirmNoRent', { number: number });
-      if (!window.confirm(msg)) return;
+      if (!await confirmDialog(msg)) return;
     }
     state.busyAction = key;
     renderPanel();
@@ -3029,7 +3094,7 @@
       if (state.lockResult && normDigits(state.lockResult.number) === normDigits(number)) {
         state.lockResult.subscribed = action === 'sub';
       }
-      toast(t(action === 'sub' ? 'subSuccess' : 'unsubSuccess'));
+      await alertDialog(t(action === 'sub' ? 'subSuccess' : 'unsubSuccess'));
       if (action === 'unsub') {
         // 取消订阅后号码移入「订阅记录」，直接切换到订阅记录便于恢复
         state.numbersView = 'history';
@@ -3045,7 +3110,7 @@
       state.busyAction = null;
       if (err.status === 401) { onSessionExpired(); return; }
       renderPanel();
-      toast(err.message, true);
+      await alertDialog(err.message, { tone: 'error' });
     }
   }
 
@@ -3054,7 +3119,7 @@
     const phone = String(rec && rec.phone || '');
     if (!phone) return;
     const display = phoneText(phone);
-    if (!window.confirm(t('historyRestoreConfirm', { number: display }))) return;
+    if (!await confirmDialog(t('historyRestoreConfirm', { number: display }))) return;
     state.restoreBusy = phone;
     renderPanel();
     try {
@@ -3062,14 +3127,14 @@
       state.restoreBusy = '';
       state.numbers = null;
       state.subHistory = null;
-      toast(d && d.alreadyActive ? t('historyRestoreAlready') : t('historyRestoreSuccess', { number: display }));
+      await alertDialog(d && d.alreadyActive ? t('historyRestoreAlready') : t('historyRestoreSuccess', { number: display }));
       if (state.lockResult && normDigits(state.lockResult.number) === normDigits(phone)) state.lockResult.subscribed = true;
       await loadSubHistory(true);
     } catch (err) {
       state.restoreBusy = '';
       if (err.status === 401) { onSessionExpired(); return; }
-      toast(err.message, true);
       renderPanel();
+      await alertDialog(err.message, { tone: 'error' });
     }
   }
 
@@ -3925,6 +3990,7 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      if (state.dialogOpen) return; // 通用弹窗自行处理 Esc
       const payOverlay = $('#payModal');
       if (payOverlay && !payOverlay.hidden) { closePayModal(); return; }
       const drawer = $('#numberDrawer');

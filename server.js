@@ -3664,20 +3664,29 @@ async function handleRestore(req, res) {
     if (err && err.code === 'retcode_100000') throw new ApiError(400, 'restore_failed', '恢复失败：上游暂时无法恢复该号码（可能已过期）');
     throw err;
   }
-  // 核对上游确已恢复生效（已过期的删除号码调用恢复会返回成功但不生效）
+  // 核对上游确已恢复生效（已过期的删除号码调用恢复会返回成功但不生效）。
+  // 注意：getNumberList 的 app 过滤不稳定（恢复后号码的 app 归属可能与本地记录不一致），
+  // 因此这里不带 app 参数查全部有效列表，只按号码匹配；上游只返回未过期的有效号码，
+  // 故「号码重新出现在列表中」即代表恢复生效，额外排除明确带过期日/Expiry 的条目即可。
   let restoredItem = null;
-  for (let i = 0; i < 3 && !restoredItem; i++) {
-    if (i) await new Promise((resolve) => setTimeout(resolve, 600));
+  for (let i = 0; i < 5 && !restoredItem; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 800));
     try {
-      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app: appUse } });
+      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } });
       const list = normalizeNumberList(result);
       const hit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone);
-      if (hit && Number(hit.subStatus) === 1) restoredItem = hit;
+      if (hit) {
+        const npdText = String(hit.nextPaymentDate || '');
+        const npd = parseUpstreamDateMs(npdText);
+        const looksExpired = /\bexpir/i.test(npdText) || (npd && npd <= now);
+        if (!looksExpired) restoredItem = hit;
+      }
     } catch (err) { /* retry */ }
   }
   if (!restoredItem) {
     audit(user.id, 'restore_failed', `恢复号码未生效 ${phone}`, req);
-    throw new ApiError(400, 'restore_failed', '该号码可能已过期，恢复未生效');
+    // 本地记录显示未到期却没查到，多半是上游同步延迟或 app 归属变化，而不是号码过期
+    throw new ApiError(400, 'restore_failed', '恢复请求已提交，但号码暂时未生效，请稍后刷新「我的号码」查看；若仍未出现请联系客服');
   }
   const rec = bindNumber(phone, appUse, user.id, latest.countryCode || '');
   mutate((s) => {

@@ -639,6 +639,17 @@ button{font-family:inherit}
 }
 .h-toast.show{opacity:1;transform:translate(-50%,0)}
 .h-toast.is-error{border-color:rgba(220,100,80,.55);color:#ffc2b6}
+
+/* ---------- 通用居中确认/提示弹窗 ---------- */
+.dialog-card{max-width:400px;padding:26px 24px 20px}
+.dialog-icon{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;margin-bottom:14px;
+  background:rgba(0,176,186,.12);border:1px solid rgba(0,176,186,.32);color:var(--teal-dark);font-size:22px;font-weight:900}
+.dialog-icon.is-error{background:rgba(220,100,80,.12);border-color:rgba(220,100,80,.4);color:#ffb4a6}
+.dialog-icon.is-warn{background:rgba(230,152,74,.12);border-color:rgba(230,152,74,.4);color:#f3c68f}
+.dialog-text{margin:0 0 20px;font-size:13.5px;line-height:1.8;color:#e8d8c4;white-space:pre-wrap;word-break:break-word}
+.dialog-actions{display:flex;gap:10px;justify-content:flex-end}
+.dialog-actions .h-btn,.dialog-actions .h-btn-ghost{min-width:88px}
+@media(max-width:520px){.dialog-actions{flex-direction:column-reverse}.dialog-actions .h-btn,.dialog-actions .h-btn-ghost{width:100%}}
 /* ---------- 号码详情侧边抽屉 ---------- */
 .h-filter{
   display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;
@@ -1536,7 +1547,20 @@ function renderSphere(now){
 
 <div class="h-toast" id="hToast" role="status" aria-live="polite"></div>
 
+<!-- ======== 通用居中确认/提示弹窗 ======== -->
+<div class="modal-overlay" id="hDialog" hidden>
+  <div class="modal-card dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="hDialogTitle" aria-describedby="hDialogText">
+    <div class="dialog-icon" id="hDialogIcon">!</div>
+    <h2 class="modal-title" id="hDialogTitle"></h2>
+    <p class="dialog-text" id="hDialogText"></p>
+    <div class="dialog-actions">
+      <button class="h-btn-ghost" type="button" id="hDialogCancel"></button>
+      <button class="h-btn" type="button" id="hDialogOk"></button>
+    </div>
+  </div>
+</div>
+
 <script src="assets/qrcode.js"></script>
-<script src="helper.js?v=20261222g"></script>
+<script src="helper.js?v=20261222h"></script>
 </body>
 </html>
