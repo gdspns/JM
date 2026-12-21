@@ -500,7 +500,7 @@
     server_error: 'Server internal error',
     retcode_100000: 'Internal API error, please try again later',
     retcode_100004: 'Missing required parameters',
-    retcode_300002: 'Insufficient account balance',
+    retcode_300002: 'Platform number service quota is insufficient (upstream account balance is low). Please contact the administrator.',
     retcode_500000: 'No numbers available right now',
     retcode_500001: 'Too many locked numbers, release some first',
     retcode_500002: 'Number does not exist or has expired',

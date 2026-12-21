@@ -1639,7 +1639,7 @@ function handleAdminReconcile(req, res, url) {
  * PingMe 验证码小助手 API 客户端（服务端代理，Key 绝不下发）
  * ------------------------------------------------------------------ */
 const RETCODE_MESSAGES = {
-  100000: '接口内部错误，请稍后重试', 100004: '缺少必要参数', 300002: '账户余额不足',
+  100000: '接口内部错误，请稍后重试', 100004: '缺少必要参数', 300002: '平台号码服务额度不足（接码平台账户余额不足），暂时无法获取号码，请联系管理员',
   500000: '暂时没有可用号码', 500001: '锁定号码过多，请先释放部分号码', 500002: '号码不存在或已过期'
 };
 function pingmeConfigured() { return Boolean(CONFIG.pingme.appKey && CONFIG.pingme.userId); }
@@ -1672,6 +1672,7 @@ async function pingmeRequest(endpoint, options) {
   if (!data || typeof data !== 'object') throw new ApiError(502, 'upstream_bad_response', '接口返回了无法解析的内容');
   if (data.retcode !== undefined && Number(data.retcode) !== 0) {
     const code = Number(data.retcode);
+    console.warn(`[pingme] ${endpoint} retcode=${data.retcode} retmsg=${String(data.retmsg || '').slice(0, 160)}`);
     const msg = RETCODE_MESSAGES[code] || (data.retmsg ? String(data.retmsg) : `接口错误（retcode ${data.retcode}）`);
     throw new ApiError(400, Number.isFinite(code) ? 'retcode_' + code : 'retcode_unknown', msg);
   }
