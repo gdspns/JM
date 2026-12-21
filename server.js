@@ -1342,12 +1342,14 @@ function cryptoMethodCfg(id) {
   const meta = cryptoPay.methodMeta(id);
   const raw = cryptoConfigRaw()[id];
   const r = (raw && typeof raw === 'object') ? raw : {};
+  const noFee = Boolean(meta && meta.noFee);
   return {
     enabled: Boolean(r.enabled),
     address: String(r.address || '').trim(),
     rateMode: String(r.rateMode || 'live').toLowerCase() === 'manual' ? 'manual' : 'live',
     manualRate: String(r.manualRate || '').trim(),
-    fee: String(r.fee === undefined || r.fee === null || r.fee === '' ? (meta ? meta.feeDefault : '0') : r.fee).trim(),
+    // TRX 网络费由波场从付款方钱包自动扣除，收款方全额到账，不参与提币数量计算
+    fee: noFee ? '0' : String(r.fee === undefined || r.fee === null || r.fee === '' ? (meta ? meta.feeDefault : '0') : r.fee).trim(),
     apiKey: String(r.apiKey || '').trim(),
     rpcUrl: String(r.rpcUrl || '').trim()
   };
@@ -1383,26 +1385,34 @@ function persistCryptoLastRates(live) {
   }
 }
 
-/** 生成订单的防撞单金额：人民币在分位随机加 0.01~0.09（x.xx），换算成币额并避开未完成订单已占用的金额 */
 function randomInt(n) {
   try { return crypto.randomInt(n); } catch { return Math.floor(Math.random() * n); }
 }
 
+/**
+ * 生成订单的防撞单金额：先按汇率把用户充值金额换算成 2 位小数的币额（XX.XX），
+ * 再在小数点后第 2 位随机加 0.01~0.09 个币（如 5.00 TRX → 5.07 TRX），换算回对应
+ * 人民币参考金额并避开未完成订单已占用的金额；用户余额仍按订单原人民币金额入账。
+ */
 function allocateCryptoAmount(method, baseFen, rateCny, decimals) {
+  const d = 2;
   const cutoff = Date.now() - 48 * 3600 * 1000;
   const active = (db.orders || []).filter((o) => o && o.method === 'crypto' && o.cryptoMethod === method && o.status === 'pending' && Number(o.createdAt || 0) > cutoff);
   const usedCoin = new Set(active.map((o) => String(o.coinAmount || '')));
   const usedFen = new Set(active.map((o) => Number(o.payableFen || 0)));
-  const tryOnce = (cents) => {
-    const payableFen = baseFen + cents;
-    const coinAmount = cryptoPay.fiatFenToCoin(payableFen, rateCny, decimals);
-    if (!coinAmount || coinAmount === '0.000000') return null;
+  const baseCoin = cryptoPay.fiatFenToCoin(baseFen, rateCny, d);
+  const baseUnits = cryptoPay.decToUnits(baseCoin || '', d);
+  if (baseUnits === null || baseUnits <= 0n) return null;
+  const tryOnce = (tailUnits) => {
+    const coinAmount = cryptoPay.unitsToFixed(baseUnits + BigInt(tailUnits), d);
+    const payableFen = cryptoPay.coinAmountToFiatFen(coinAmount, rateCny);
+    if (payableFen === null || payableFen <= 0) return null;
     if (usedCoin.has(coinAmount) || usedFen.has(payableFen)) return null;
     return { payableFen, coinAmount };
   };
-  for (let i = 0; i < 30; i++) { const r = tryOnce(1 + randomInt(9)); if (r) return r; }
-  for (let i = 0; i < 70; i++) { const r = tryOnce(10 + randomInt(90)); if (r) return r; }
-  for (let c = 1; c <= 999; c++) { const r = tryOnce(c); if (r) return r; }
+  for (let i = 0; i < 40; i++) { const r = tryOnce(1 + randomInt(9)); if (r) return r; }
+  for (let i = 0; i < 60; i++) { const r = tryOnce(10 + randomInt(90)); if (r) return r; }
+  for (let c = 100; c <= 999; c++) { const r = tryOnce(c); if (r) return r; }
   return null;
 }
 
@@ -1412,8 +1422,9 @@ function cryptoOrderView(order) {
   if (!meta) return null;
   const payableFen = Number(order.payableFen || order.amountFen || 0);
   const coinAmount = String(order.coinAmount || '');
-  const feeCoin = String(order.feeCoin === undefined || order.feeCoin === null ? meta.feeDefault : order.feeCoin);
-  const sendAmount = String(order.sendAmount || cryptoPay.addCoinAmount(coinAmount, feeCoin, 6));
+  const noFee = Boolean(meta.noFee);
+  const feeCoin = noFee ? '0' : String(order.feeCoin === undefined || order.feeCoin === null ? meta.feeDefault : order.feeCoin);
+  const sendAmount = noFee ? coinAmount : String(order.sendAmount || cryptoPay.addCoinAmount(coinAmount, feeCoin, 6));
   const rate = Number(order.rateCnyPerCoin || 0);
   return {
     method: order.cryptoMethod, id: order.cryptoMethod, coin: meta.coin, chain: meta.chain, chainLabel: meta.chainLabel,
@@ -1444,7 +1455,7 @@ function cryptoMethodStatus(id) {
     id, nameZh: meta.nameZh, nameEn: meta.nameEn, coin: meta.coin, networkLabel: meta.networkLabel,
     address: cfg.address, addressHint: meta.addressHint,
     enabled: cfg.enabled, rateMode: cfg.rateMode, manualRate: cfg.manualRate,
-    fee: cfg.fee, feeDefault: meta.feeDefault,
+    fee: cfg.fee, feeDefault: meta.feeDefault, noFee: Boolean(meta.noFee),
     apiKeySet: Boolean(cfg.apiKey), rpcUrl: cfg.rpcUrl,
     ready: cryptoMethodReady(id)
   };
@@ -1491,7 +1502,7 @@ function normalizeCryptoInput(input) {
           m.manualRate = norm;
         } else m.manualRate = '';
       }
-      if (raw.fee !== undefined) {
+      if (raw.fee !== undefined && !meta.noFee) {
         const s = String(raw.fee === null ? '' : raw.fee).trim();
         const norm = s ? cryptoPay.normalizeDecimalString(s, { max: 100000 }) : '';
         if (!norm) throw new ApiError(400, 'invalid_crypto_fee', `${meta.nameZh} 网络手续费格式不正确（例如 2 或 0.01）`);
@@ -1509,7 +1520,7 @@ function normalizeCryptoInput(input) {
       }
     }
     m.rateMode = m.rateMode === 'manual' ? 'manual' : 'live';
-    m.fee = String(m.fee === undefined || m.fee === null || m.fee === '' ? meta.feeDefault : m.fee).trim();
+    m.fee = meta.noFee ? '0' : String(m.fee === undefined || m.fee === null || m.fee === '' ? meta.feeDefault : m.fee).trim();
     // 兜底汇率留空时自动填入最后一次成功的实时汇率（1 币 = ? 元）
     if (!m.manualRate) {
       const last = cryptoLastRates();
@@ -1520,7 +1531,7 @@ function normalizeCryptoInput(input) {
     if (m.rateMode === 'manual' && !m.manualRate) throw new ApiError(400, 'invalid_crypto_rate', `${meta.nameZh} 选择了手动汇率，请填写兜底汇率`);
     next[id] = {
       enabled: Boolean(m.enabled), address: String(m.address || ''),
-      rateMode: m.rateMode, manualRate: String(m.manualRate || ''), fee: String(m.fee || meta.feeDefault),
+      rateMode: m.rateMode, manualRate: String(m.manualRate || ''), fee: meta.noFee ? '0' : String(m.fee || meta.feeDefault),
       apiKey: String(m.apiKey || ''), rpcUrl: String(m.rpcUrl || '')
     };
   }
@@ -1663,11 +1674,11 @@ async function handleCreateOrder(req, res) {
       throw new ApiError(503, 'crypto_rate_unavailable', '实时汇率暂时不可用，请稍后再试或选择其他支付方式');
     }
     if (rateRes.live) persistCryptoLastRates(rateRes.live);
-    const alloc = allocateCryptoAmount(cryptoMethod, amountFen, rateRes.coinCny, 6);
+  const alloc = allocateCryptoAmount(cryptoMethod, amountFen, rateRes.coinCny, 2);
     if (!alloc) throw new ApiError(500, 'crypto_amount_failed', '无法生成本次应付金额，请稍后重试');
     const cfg = cryptoMethodCfg(cryptoMethod);
-    const feeCoin = cryptoPay.normalizeDecimalString(cfg.fee || meta.feeDefault, { max: 100000 }) || meta.feeDefault;
-    const sendAmount = cryptoPay.addCoinAmount(alloc.coinAmount, feeCoin, 6);
+    const feeCoin = meta.noFee ? '0' : (cryptoPay.normalizeDecimalString(cfg.fee || meta.feeDefault, { max: 100000 }) || meta.feeDefault);
+    const sendAmount = meta.noFee ? alloc.coinAmount : cryptoPay.addCoinAmount(alloc.coinAmount, feeCoin, 6);
     payChannel = 'crypto';
     qrCode = cfg.address;
     cryptoFields = {

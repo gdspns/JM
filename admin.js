@@ -508,8 +508,9 @@
       const m = methods[id];
       if (!m) return '';
       const isBep = id === 'usdt_bep20';
+      const noFee = Boolean(m.noFee);
       return `
-        <h3>${esc(m.nameZh)} ${m.ready ? tag('已启用', 'ok') : tag('未启用', '')} <span class="hint" style="font-weight:400">网络：${esc(m.networkLabel)}　默认手续费 ${esc(m.feeDefault)} ${esc(m.coin)}</span></h3>
+        <h3>${esc(m.nameZh)} ${m.ready ? tag('已启用', 'ok') : tag('未启用', '')} <span class="hint" style="font-weight:400">网络：${esc(m.networkLabel)}　${noFee ? '网络费由付款方钱包自动扣除' : '默认手续费 ' + esc(m.feeDefault) + ' ' + esc(m.coin)}</span></h3>
         <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input type="checkbox" id="cr_${id}_enabled" ${m.enabled ? 'checked' : ''}> 启用 ${esc(m.nameZh)} 收款</label>
         <div class="grid2">
           <div class="field"><label for="cr_${id}_address">收款地址</label>
@@ -523,9 +524,11 @@
           <div class="field"><label for="cr_${id}_manualRate">手动兜底汇率（1 ${esc(m.coin)} = ? 元人民币）</label>
             <input id="cr_${id}_manualRate" type="number" min="0" step="0.0001" style="width:100%" value="${esc(m.manualRate || '')}" placeholder="${id === 'trx' ? '例如 2.10' : '例如 7.25'}">
             <div class="hint">留空保存时会自动填入最后一次成功的币安实时汇率；实时汇率全部获取失败时使用此汇率</div></div>
-          <div class="field"><label for="cr_${id}_fee">网络手续费（${esc(m.coin)}，计入用户提币数量）</label>
+          ${noFee
+            ? `<div class="field"><label>网络手续费</label><div class="hint" style="padding-top:6px">TRX 转账的带宽/能量费由波场从付款方钱包的 TRX 余额自动扣除，无需填写手续费；用户按应付 TRX 数量转账，收款方全额到账。</div></div>`
+            : `<div class="field"><label for="cr_${id}_fee">网络手续费（${esc(m.coin)}，计入用户提币数量）</label>
             <input id="cr_${id}_fee" type="number" min="0" step="0.0001" style="width:100%" value="${esc(m.fee)}">
-            <div class="hint">实际提币数量 = 应付币额 + 此手续费（BEP20 填 0.01 USDT，TRC20 填 2 USDT，TRX 填 2 TRX）</div></div>
+            <div class="hint">实际提币数量 = 应付币额 + 此手续费（BEP20 填 0.01 USDT，TRC20 填 2 USDT）</div></div>`}
           ${isBep
             ? `<div class="field"><label for="cr_${id}_rpcUrl">BSC RPC 节点（可选）</label><input id="cr_${id}_rpcUrl" style="width:100%" value="${esc(m.rpcUrl || '')}" placeholder="留空使用默认公共节点 https://bsc-dataseed.binance.org"><div class="hint">公共节点限流时可填自建或第三方 BSC RPC（需 https:// 开头）</div></div>`
             : `<div class="field"><label for="cr_${id}_apiKey">TronGrid API Key（可选）${m.apiKeySet ? ' · ' + tag('已保存', 'ok') : ''}</label><input id="cr_${id}_apiKey" type="password" autocomplete="new-password" style="width:100%" placeholder="${m.apiKeySet ? '已保存，留空表示不修改' : '不填也可用公共节点，仅频率较低'}"><div class="hint">用于查询 TRON 链上交易，Key 只保存在服务端，不会回传浏览器</div></div>`}
@@ -542,9 +545,9 @@
           <button class="btn primary" data-action="save-crypto">保存虚拟币配置</button>
           <button class="btn sm" data-action="save-crypto-fill">用最后一次实时汇率填入兜底汇率</button>
         </div>
-        <p class="hint">① 防撞单：每笔订单会在人民币分位随机加 0.01~0.09 元（如 ¥10.00 → ¥10.03）再按汇率换算成币额，并避开未完成订单已占用的金额，便于区分同金额订单；<br>
-        ② 到账金额必须与订单应付币额完全一致（6 位小数截断）才自动入账；TRX / TRC20 约 1 分钟内确认，BEP20 等待 12 个区块确认，后台每 15 秒自动查单一次，用户收银台每 5 秒查询一次；<br>
-        ③ 用户收银台二维码下方会按订单金额动态生成「币安购买与提币教程」，同时显示应付币额与含手续费的实际提币数量。</p>
+        <p class="hint">① 防撞单：每笔订单先按汇率换算成 2 位小数的币额（XX.XX），再在小数点后第 2 位随机加 0.01~0.09 个币（如 5.00 TRX → 5.07 TRX），并避开未完成订单已占用的金额，便于区分同金额订单；<br>
+        ② 到账金额必须与订单应付币额完全一致（2 位小数）才自动入账；TRX / TRC20 约 1 分钟内确认，BEP20 等待 12 个区块确认，后台每 15 秒自动查单一次，用户收银台每 5 秒查询一次；<br>
+        ③ 用户收银台二维码下方会按订单金额动态生成「币安购买与提币教程」；TRC20 / BEP20 显示应付币额与含手续费的实际提币数量，TRX 按应付 TRX 数量转账（网络费由付款方钱包自动扣除）。</p>
       </div>`;
   }
 
@@ -732,14 +735,14 @@
         ['trx', 'usdt_trc20', 'usdt_bep20'].forEach((mid) => {
           const g = (suffix) => document.getElementById('cr_' + mid + '_' + suffix);
           const enabledEl = g('enabled'), addrEl = g('address'), modeEl = g('rateMode'), rateEl = g('manualRate'), feeEl = g('fee');
-          if (!enabledEl || !addrEl || !modeEl || !rateEl || !feeEl) return;
+          if (!enabledEl || !addrEl || !modeEl || !rateEl) return;
           const item = {
             enabled: Boolean(enabledEl.checked),
             address: addrEl.value.trim(),
             rateMode: modeEl.value,
-            manualRate: rateEl.value.trim(),
-            fee: feeEl.value.trim()
+            manualRate: rateEl.value.trim()
           };
+          if (feeEl) item.fee = feeEl.value.trim();
           const keyEl = g('apiKey'); if (keyEl && keyEl.value.trim()) item.apiKey = keyEl.value.trim();
           const rpcEl = g('rpcUrl'); if (rpcEl) item.rpcUrl = rpcEl.value.trim();
           crypto[mid] = item;
