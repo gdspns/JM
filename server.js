@@ -3480,27 +3480,22 @@ function messageToRecord(m, rec) {
   if (to === p) return true;
   return (p.length >= 8 && to.endsWith(p)) || (to.length >= 8 && p.endsWith(to)) || (p.length >= 9 && to.endsWith(p.slice(-9)));
 }
-/** 该号码在这段使用期内是否已收到过短信（用于判断下一条短信是首条还是后续） */
+/** 短信是否属于「该用户这个号码」：同一持有人同一号码跨取消订阅/恢复/重新获取的多次记录共享短信历史 */
+function messageBelongsToRecord(m, rec) {
+  return !!m && !!rec && m.ownerId === rec.ownerId && messageToRecord(m, rec);
+}
+/** 该号码在这段使用期内是否已收到过短信（用于判断下一条短信是首条还是后续；跨恢复记录也不重置） */
 function recordHasMessages(rec) {
   if (!rec) return false;
-  const from = Number(rec.from || 0);
-  const to = rec.to === null || rec.to === undefined ? Infinity : Number(rec.to);
-  return db.messages.some((m) => {
-    if (m.ownerId !== rec.ownerId || !messageToRecord(m, rec)) return false;
-    const ts = messageTs(m);
-    return ts >= from && ts <= to;
-  });
+  return db.messages.some((m) => messageBelongsToRecord(m, rec));
 }
-/** 一条短信是否是所属号码的第一条短信（按时间最早判断，与扣费先后无关） */
+/** 一条短信是否是「该用户这个号码」的第一条短信（按时间最早判断，与扣费先后无关；恢复同号码不重置首条计数） */
 function isFirstMessageForRecord(m, rec) {
   if (!m || !rec) return false;
-  const from = Number(rec.from || 0);
-  const to = rec.to === null || rec.to === undefined ? Infinity : Number(rec.to);
   let earliest = null, earliestTs = Infinity;
   for (const x of db.messages) {
-    if (x.ownerId !== rec.ownerId || !messageToRecord(x, rec)) continue;
+    if (!messageBelongsToRecord(x, rec)) continue;
     const ts = messageTs(x);
-    if (ts < from || ts > to) continue;
     if (ts < earliestTs || (ts === earliestTs && (!earliest || String(x.id) < String(earliest.id)))) {
       earliest = x; earliestTs = ts;
     }
