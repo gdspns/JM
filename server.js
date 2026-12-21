@@ -763,9 +763,89 @@ function displayFeesForUser(userId) {
     subFen: Math.min.apply(null, recs.map((n) => subFeeForRecord(n)))
   };
 }
+const PINGME_TZ_OFFSET_MS = 8 * 3600 * 1000;
+/** 解析上游日期文本（如 "2027-01-21 (Expiry Date)"）为北京时间当天 23:59:59.999 的时间戳 */
+function parseUpstreamDateMs(text) {
+  const m = String(text || '').match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (!y || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const t = Date.UTC(y, mo - 1, d + 1, 0, 0, 0) - PINGME_TZ_OFFSET_MS - 1;
+  return Number.isFinite(t) ? t : null;
+}
+/** 时间戳格式化为北京时间 YYYY-MM-DD（用于展示到期日） */
+function formatDateCN(ms) {
+  const t = Number(ms);
+  if (!Number.isFinite(t) || t <= 0) return '';
+  const d = new Date(t + PINGME_TZ_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+}
+/** 按时间戳解析 PingMe 网页端日期时间（"2026-12-21 11:14:44"，北京时间） */
+function parsePingmeDateTimeMs(text) {
+  const m = String(text || '').match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const hh = m[4] === undefined ? 0 : Number(m[4]);
+  const mm = m[5] === undefined ? 0 : Number(m[5]);
+  const ss = m[6] === undefined ? 0 : Number(m[6]);
+  if (!y || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const t = Date.UTC(y, mo - 1, d, hh, mm, ss) - PINGME_TZ_OFFSET_MS;
+  return Number.isFinite(t) ? t : null;
+}
+/** 当前北京时间所在月份 YYYY-MM */
+function currentMonthCN() {
+  const d = new Date(Date.now() + PINGME_TZ_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1);
+}
+/** 月份字符串 YYYY-MM 前后平移 */
+function shiftMonthCN(ym, delta) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  if (!m) return currentMonthCN();
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + delta, 1));
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1);
+}
+/** 时间戳格式化为北京时间 YYYY-MM-DD HH:mm:ss */
+function formatDateTimeCN(ms) {
+  const t = Number(ms);
+  if (!Number.isFinite(t) || t <= 0) return '';
+  const d = new Date(t + PINGME_TZ_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds());
+}
+/** 把上游号码条目的订阅状态 / 下次扣费日 / 到期日写回本地号码记录 */
+function applyUpstreamMeta(rec, item) {
+  if (!rec || !item || typeof item !== 'object') return;
+  const status = Number(item.subStatus);
+  const hasStatus = item.subStatus !== undefined && item.subStatus !== null && Number.isFinite(status);
+  if (hasStatus) rec.subStatus = status === 1 ? 1 : 0;
+  const text = item.nextPaymentDate !== undefined && item.nextPaymentDate !== null ? String(item.nextPaymentDate).trim() : '';
+  if (text) {
+    rec.nextPaymentDate = text;
+    const at = parseUpstreamDateMs(text);
+    if (at) rec.nextPaymentAt = at;
+    const isExpiry = /expiry|expire|到期|过期/i.test(text) || (hasStatus && status !== 1);
+    if (isExpiry && at) {
+      rec.expiresAt = at;
+      rec.expiresText = formatDateCN(at);
+    } else if (hasStatus && status === 1) {
+      // 重新订阅后清除取消订阅期间记录的到期日
+      delete rec.expiresAt;
+      delete rec.expiresText;
+      delete rec.unsubscribedAt;
+    }
+  } else if (hasStatus && status === 1) {
+    delete rec.expiresAt;
+    delete rec.expiresText;
+    delete rec.unsubscribedAt;
+  }
+}
 /** 把 PingMe getNumberList 的价格字段记到号码记录，供后续按号码计费 */
 function applyUpstreamPricing(rec, item) {
   if (!rec || !item || typeof item !== 'object') return;
+  applyUpstreamMeta(rec, item);
   const codeRate = parseUsdPrice(item.codeRate);
   if (codeRate !== null) { rec.codeRateUsd = codeRate; rec.codeRateText = String(item.codeRate); }
   const subRent = parseUsdPrice(item.subRent);
@@ -3314,7 +3394,7 @@ async function handleNumbers(req, res, url) {
   const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
   const numbers = normalizeNumberList(result);
   syncOwnedNumbers(numbers, app);
-  // 同步 PingMe 当前的 codeRate / subRent 到号码记录，作为按号码计费的原价
+  // 同步 PingMe 当前的 codeRate / subRent / 订阅与到期信息到号码记录
   rememberUpstreamPricing(numbers, user.id, app);
   const out = [];
   let minSms = null;
@@ -3330,7 +3410,10 @@ async function handleNumbers(req, res, url) {
     const gate = smsGate(user, nextSmsFeeForRecord(rec));
     const copy = Object.assign({}, item);
     const maskedText = maskPhoneNumber(p);
+    const subscribedNow = Number(rec.subStatus) === 1;
     copy.id = rec.id;
+    copy.app = copy.app || rec.app || '';
+    copy.subStatus = subscribedNow ? 1 : 0;
     copy.firstSmsFeeFen = firstFee;
     copy.firstSmsFeeText = fenYuan(firstFee);
     copy.smsFeeFen = fee;
@@ -3339,6 +3422,13 @@ async function handleNumbers(req, res, url) {
     copy.subFeeText = fenYuan(subFee);
     copy.masked = gate.gated;
     copy.canReceive = !gate.gated;
+    const expireDate = formatDateCN(rec.expiresAt);
+    if (expireDate) { copy.expireDate = expireDate; copy.expireText = expireDate; }
+    if (subscribedNow) {
+      if (!copy.nextPaymentDate && rec.nextPaymentDate) copy.nextPaymentDate = rec.nextPaymentDate;
+    } else {
+      copy.nextPaymentDate = '';
+    }
     if (gate.gated) {
       copy.phone = maskedText;
       if (copy.number !== undefined) copy.number = maskedText;
@@ -3349,7 +3439,7 @@ async function handleNumbers(req, res, url) {
           copy[k] = v.split(p).join(maskedText).replace(/\+?\d[\d\s-]{6,}/, (m) => (normPhone(m) === p ? maskedText : m));
         }
       }
-    } else if (copy.phone === undefined) {
+    } else if (copy.phone === undefined || copy.phone === null || copy.phone === '') {
       copy.phone = p;
     }
     out.push(copy);
@@ -3394,8 +3484,24 @@ async function handleSub(req, res) {
   assertBillingActive(walletOf(user.id) || user, price);
   await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number: rec.phone } });
   charge(user.id, 'sub', price, rec.phone, `订阅 ${app}`);
+  mutate((s) => {
+    const r = s.numbers.find((n) => n.id === rec.id);
+    if (!r || r.to !== null) return;
+    r.subStatus = 1;
+    r.subscribedAt = Date.now();
+    delete r.expiresAt;
+    delete r.expiresText;
+    delete r.unsubscribedAt;
+  });
   audit(user.id, 'sub', `订阅号码 ${rec.phone}`, req);
   sendJson(res, 200, { ok: true, chargedFen: price, chargedText: fenYuan(price) });
+}
+/** 读取 PingMe 订阅记录（按月，ym = YYYY-MM） */
+async function pingmeSubHistoryList(ym) {
+  const result = await pingmeRequest('/thirdparty/getSubHistory', { method: 'GET', query: { userId: CONFIG.pingme.userId, ym: ym || currentMonthCN() } });
+  const raw = result && typeof result === 'object' ? result : {};
+  const list = Array.isArray(result) ? result : (Array.isArray(raw.list) ? raw.list : []);
+  return { list: list.filter((x) => x && typeof x === 'object'), nextPage: raw.nextPage ? String(raw.nextPage) : '' };
 }
 async function handleUnsub(req, res) {
   const user = requireUser(req);
@@ -3405,8 +3511,194 @@ async function handleUnsub(req, res) {
   try { rec = requireOwnedNumber(user, app, number); }
   catch (err) { if (err && err.code === 'number_not_owned') recordGuessFailure(user.id); throw err; }
   await pingmeRequest('/thirdparty/unSubNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number: rec.phone } });
+  // PingMe 的取消订阅 = 停止使用该号码：号码从「我的号码」移出并进入「订阅记录」（未到期前可恢复）。
+  // 先尽力取回本次删除记录的到期日（订阅记录里 type=100 的 nextPaymentDate），取不到则沿用上次同步到的下次扣费日/到期日。
+  let expiresAt = 0;
+  try {
+    const hist = await pingmeSubHistoryList(currentMonthCN());
+    const hits = hist.list
+      .filter((x) => Number(x.type) === 100 && normPhone(x.phone) === rec.phone)
+      .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
+    for (const h of hits) {
+      const at = parseUpstreamDateMs(h.nextPaymentDate);
+      if (at && at > Date.now()) { expiresAt = at; break; }
+    }
+  } catch (err) { /* 忽略：到期日回查失败不影响取消订阅结果 */ }
+  const now = Date.now();
+  mutate((s) => {
+    const r = s.numbers.find((n) => n.id === rec.id);
+    if (!r) return;
+    if (!expiresAt) {
+      if (Number(r.expiresAt) > now) expiresAt = Number(r.expiresAt);
+      else if (Number(r.nextPaymentAt) > now) expiresAt = Number(r.nextPaymentAt);
+    }
+    r.subStatus = 0;
+    r.unsubscribedAt = now;
+    if (expiresAt) { r.expiresAt = expiresAt; r.expiresText = formatDateCN(expiresAt); }
+    if (r.to === null) r.to = now;
+  });
   audit(user.id, 'unsub', `取消订阅 ${rec.phone}`, req);
-  sendJson(res, 200, { ok: true });
+  sendJson(res, 200, { ok: true, expireDate: expiresAt ? formatDateCN(expiresAt) : '' });
+}
+/** 我的号码 → 订阅记录：只展示当前用户名下号码的订阅/删除记录，未到期的删除记录可恢复 */
+async function handleSubHistory(req, res, url) {
+  const user = requireUser(req);
+  let ym = String(url.searchParams.get('ym') || '').trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) ym = currentMonthCN();
+  const hist = await pingmeSubHistoryList(ym);
+  const ownedPhones = new Set();
+  for (const n of db.numbers) {
+    if (n.ownerId === user.id) ownedPhones.add(normPhone(n.phone));
+  }
+  const activeByPhone = new Map();
+  for (const n of db.numbers) {
+    if (n.to === null) activeByPhone.set(normPhone(n.phone), n);
+  }
+  const now = Date.now();
+  const mineByPhone = new Map();
+  for (const n of db.numbers) {
+    if (n.ownerId !== user.id) continue;
+    const p = normPhone(n.phone);
+    if (!mineByPhone.has(p)) mineByPhone.set(p, []);
+    mineByPhone.get(p).push(n);
+  }
+  const rows = [];
+  for (const h of hist.list) {
+    const phone = normPhone(h.phone);
+    if (!phone || !ownedPhones.has(phone)) continue;
+    const type = Number(h.type);
+    const at = parsePingmeDateTimeMs(h.date) || 0;
+    const active = activeByPhone.get(phone) || null;
+    const activeMine = !!(active && active.ownerId === user.id);
+    const activeOther = !!(active && active.ownerId !== user.id);
+    let expiresAt = parseUpstreamDateMs(h.nextPaymentDate) || 0;
+    if (!expiresAt) {
+      for (const m of (mineByPhone.get(phone) || [])) {
+        if (Number(m.expiresAt) > expiresAt) expiresAt = Number(m.expiresAt);
+      }
+    }
+    rows.push({
+      id: String(h._id || ''),
+      app: String(h.app || ''),
+      name: String(h.name || ''),
+      phone: phone,
+      type: type,
+      typeText: type === 1 ? '订阅号码' : (type === 100 ? '删除号码' : String(h.type === undefined ? '' : h.type)),
+      charge: Number(h.charge) || 0,
+      dateTs: at,
+      date: at ? formatDateTimeCN(at) : String(h.date || ''),
+      nextPaymentDate: String(h.nextPaymentDate || ''),
+      expireDate: expiresAt ? formatDateCN(expiresAt) : '',
+      active: activeMine,
+      activeOther: activeOther,
+      expired: !!(expiresAt && expiresAt <= now),
+      canRestore: false
+    });
+  }
+  rows.sort((a, b) => (b.dateTs || 0) - (a.dateTs || 0));
+  // 每个号码只有最新一条记录（且为删除号码、未过期、当前无人使用）才可恢复
+  const latestTs = new Map();
+  const latestType = new Map();
+  for (const r of rows) {
+    const p = r.phone;
+    if (!latestTs.has(p) || (r.dateTs || 0) > (latestTs.get(p) || 0)) {
+      latestTs.set(p, r.dateTs || 0);
+      latestType.set(p, r.type);
+    }
+  }
+  for (const r of rows) {
+    r.canRestore = r.type === 100 && latestType.get(r.phone) === 100 && !r.active && !r.activeOther && !r.expired;
+    // 到期时间不直接下发时间戳也无妨，下发便于前端提示
+    delete r.dateTs;
+  }
+  sendJson(res, 200, { ok: true, ym: ym, currentYm: currentMonthCN(), records: rows });
+}
+/** 从订阅记录恢复未到期的号码（PingMe 侧用 subNumber 重新订阅该号码） */
+async function handleRestore(req, res) {
+  const user = requireUser(req);
+  const body = await readJsonBody(req);
+  const phone = normPhone(body.number);
+  if (!phone) throw new ApiError(400, 'invalid_number', '号码不能为空');
+  assertGuessAllowed(user.id);
+  const mine = db.numbers.filter((n) => n.ownerId === user.id && normPhone(n.phone) === phone);
+  if (!mine.length) {
+    recordGuessFailure(user.id);
+    throw new ApiError(404, 'number_not_owned', '该号码不在你的订阅记录中');
+  }
+  const active = db.numbers.find((n) => n.to === null && normPhone(n.phone) === phone);
+  if (active) {
+    if (active.ownerId === user.id) return sendJson(res, 200, { ok: true, alreadyActive: true, number: phone });
+    throw new ApiError(409, 'number_taken', '该号码正在被其他用户使用，无法恢复');
+  }
+  const latest = mine.slice().sort((a, b) => Number(b.unsubscribedAt || b.to || b.from || 0) - Number(a.unsubscribedAt || a.to || a.from || 0))[0];
+  const appUse = String(latest.app || body.app || '').trim();
+  if (!appUse) throw new ApiError(400, 'invalid_app', '号码缺少项目信息，无法恢复');
+  const now = Date.now();
+  const expiresAt = Number(latest.expiresAt || latest.nextPaymentAt || 0);
+  if (expiresAt && expiresAt <= now) throw new ApiError(400, 'number_expired', '该号码已过期，无法恢复');
+  const max = Number(db.settings.quotaMaxNumbers || 0);
+  if (max > 0 && activeOwnerCount(user.id) + 1 > max) {
+    throw new ApiError(429, 'quota_exceeded', `当前最多持有 ${max} 个号码，请先取消订阅/等待过期后再获取`);
+  }
+  // 找到该号码对应的「删除号码」订阅记录：上游恢复必须携带 historyId（正文是记录 _id），否则会返回内部错误
+  let delRec = null;
+  for (const ym of [currentMonthCN(), shiftMonthCN(currentMonthCN(), -1)]) {
+    try {
+      const hist = await pingmeSubHistoryList(ym);
+      const hits = hist.list
+        .filter((h) => Number(h.type) === 100 && normPhone(h.phone) === phone && (!h.app || !appUse || String(h.app).toLowerCase() === appUse.toLowerCase()))
+        .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
+      if (hits.length) { delRec = hits[0]; break; }
+    } catch (err) { /* try previous month */ }
+  }
+  const histExpiry = delRec ? parseUpstreamDateMs(delRec.nextPaymentDate) : null;
+  if (histExpiry && histExpiry <= now) throw new ApiError(400, 'number_expired', '该号码已过期，无法恢复');
+  const subBody = { userId: CONFIG.pingme.userId, app: appUse, number: phone };
+  if (delRec && delRec._id) subBody.historyId = String(delRec._id);
+  try {
+    await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: subBody });
+  } catch (err) {
+    if (err && (err.code === 'retcode_500002' || /过期|不存在/.test(String(err.message || '')))) {
+      throw new ApiError(400, 'number_expired', '该号码已过期或无法恢复');
+    }
+    if (err && err.code === 'retcode_100000') throw new ApiError(400, 'restore_failed', '恢复失败：上游暂时无法恢复该号码（可能已过期）');
+    throw err;
+  }
+  // 核对上游确已恢复生效（已过期的删除号码调用恢复会返回成功但不生效）
+  let restoredItem = null;
+  for (let i = 0; i < 3 && !restoredItem; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 600));
+    try {
+      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app: appUse } });
+      const list = normalizeNumberList(result);
+      const hit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone);
+      if (hit && Number(hit.subStatus) === 1) restoredItem = hit;
+    } catch (err) { /* retry */ }
+  }
+  if (!restoredItem) {
+    audit(user.id, 'restore_failed', `恢复号码未生效 ${phone}`, req);
+    throw new ApiError(400, 'restore_failed', '该号码可能已过期，恢复未生效');
+  }
+  const rec = bindNumber(phone, appUse, user.id, latest.countryCode || '');
+  mutate((s) => {
+    const r = s.numbers.find((n) => n.id === rec.id);
+    const src = s.numbers.find((n) => n.id === latest.id) || latest;
+    if (!r) return;
+    for (const k of ['codeRateUsd', 'codeRateText', 'subRentUsd', 'subRentText', 'monthRentUsd', 'monthRentText', 'lockPriceUsd', 'lockPriceText', 'countryCode']) {
+      if (r[k] === undefined && src && src[k] !== undefined) r[k] = src[k];
+    }
+    r.subStatus = 1;
+    r.subscribedAt = now;
+    r.restoredAt = now;
+    r.pricingAt = (src && src.pricingAt) || now;
+    delete r.expiresAt;
+    delete r.expiresText;
+    delete r.unsubscribedAt;
+  });
+  // 用恢复后上游返回的号码信息同步下次扣费日与当前资费
+  rememberUpstreamPricing([restoredItem], user.id, appUse);
+  audit(user.id, 'restore', `恢复号码 ${phone}`, req);
+  sendJson(res, 200, { ok: true, number: phone });
 }
 function normalizeMessage(m) {
   return {
@@ -3736,6 +4028,8 @@ async function handleApi(req, res, url) {
     'GET /api/pingme/numbers': () => handleNumbers(req, res, url),
     'POST /api/pingme/sub': () => handleSub(req, res),
     'POST /api/pingme/unsub': () => handleUnsub(req, res),
+    'GET /api/pingme/sub-history': () => handleSubHistory(req, res, url),
+    'POST /api/pingme/restore': () => handleRestore(req, res),
     'GET /api/pingme/messages': () => handleMessages(req, res, url),
     'POST /api/pingme/callback': () => handleCallback(req, res, url),
     'GET /api/pingme/callback': () => sendJson(res, 200, { ok: true, message: 'callback endpoint ready (POST only)' }),

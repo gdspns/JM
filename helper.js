@@ -141,6 +141,25 @@
       smsLimitedTip: '余额不足，还有短信未能显示；请充值后刷新查看。',
 
       numbersDesc: '仅展示你名下未过期的号码（用户之间相互隔离，其他用户的号码不会出现在这里）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
+      numbersTabNumbers: '我的号码',
+      numbersTabHistory: '订阅记录',
+      historyDesc: '记录每月的订阅 / 删除号码操作。取消订阅后号码会移入这里并停止接收验证码，未到期前可点击「恢复号码」继续使用。',
+      historyEmptyTitle: '暂无订阅记录',
+      historyEmptyBody: '本月还没有订阅或删除号码的记录，可切换月份查看。',
+      historyTypeSub: '订阅号码',
+      historyTypeDel: '删除号码',
+      historyDate: '日期',
+      historyExpire: '到期日',
+      historyStatusActive: '使用中',
+      historyStatusExpired: '已过期',
+      historyStatusTaken: '已被使用',
+      historyRestore: '恢复号码',
+      historyRestoring: '恢复中…',
+      historyRestoreConfirm: '确定恢复号码 {number} 吗？恢复后该号码会回到「我的号码」，到期前恢复不额外扣费。',
+      historyRestoreSuccess: '号码恢复成功！您现在可以继续使用 {number} 接收验证码了！',
+      historyRestoreAlready: '该号码已在「我的号码」中使用中',
+      historyPrevMonth: '上个月',
+      historyNextMonth: '下个月',
       btnRefresh: '刷新',
       btnSub: '订阅号码（自动续费）',
       btnUnsub: '取消订阅',
@@ -149,15 +168,16 @@
       subOn: '已订阅',
       subOff: '未订阅',
       metaExpiry: '下次扣费',
+      metaExpireDate: '到期日',
       metaRent: '月租',
       metaRate: '短信费率',
       numbersEmptyTitle: '暂无号码',
       numbersEmptyBody: '还没有未过期的号码，去「获取号码」获取一个吧。',
       subSuccess: '订阅成功，已开启按月自动续费',
-      unsubSuccess: '已取消订阅，不再自动续费',
+      unsubSuccess: '已取消订阅，号码已移入「订阅记录」',
       subConfirmRent: '订阅号码 {number} 后，资费 {rent} 将按月自动续费扣款，确定订阅吗？',
       subConfirmNoRent: '订阅号码 {number} 后，将按月自动续费扣款，确定订阅吗？',
-      confirmUnsub: '确定要取消订阅号码 {number} 吗？取消后不再自动续费，到期后该号码可能无法继续接收短信。',
+      confirmUnsub: '您确定想停止使用该号码 {number} 吗？\n如果选择取消订阅该号码，将无法收到来自该号码的验证码；号码会移入「订阅记录」，未到期前可在那里恢复。\n\n确定取消订阅吗？',
       loading: '加载中…',
       retry: '重试',
 
@@ -174,6 +194,7 @@
       dwNotSub: '该号码尚未订阅：到期后可能被回收，订阅后按月自动续费；不想续费可随时取消订阅。',
       dwUnsub: '取消订阅',
       dwSub: '订阅号码（自动续费）',
+      dwUnsubKeep: '已取消订阅：不再自动续费，号码保留至 {date}，期间仍可正常接收验证码。',
 
       inboxFilter: '仅显示号码 {number} 的短信',
       clearFilter: '清除筛选',
@@ -427,6 +448,25 @@
       smsLimitedTip: 'Insufficient balance: some messages are hidden. Recharge and refresh to view them.',
 
       numbersDesc: 'Only unexpired numbers owned by you are shown (users are isolated from each other). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
+      numbersTabNumbers: 'My Numbers',
+      numbersTabHistory: 'Subscription Records',
+      historyDesc: 'Monthly subscription / deletion records. After cancelling, the number moves here and stops receiving codes; before it expires you can restore it with "Restore number".',
+      historyEmptyTitle: 'No subscription records',
+      historyEmptyBody: 'No subscription or deletion records this month. Try another month.',
+      historyTypeSub: 'Subscribed',
+      historyTypeDel: 'Deleted',
+      historyDate: 'Date',
+      historyExpire: 'Expires',
+      historyStatusActive: 'In use',
+      historyStatusExpired: 'Expired',
+      historyStatusTaken: 'In use by others',
+      historyRestore: 'Restore number',
+      historyRestoring: 'Restoring…',
+      historyRestoreConfirm: 'Restore {number}? It will return to "My Numbers"; restoring before expiry costs nothing extra.',
+      historyRestoreSuccess: 'Number restored! You can now use {number} to receive verification codes again.',
+      historyRestoreAlready: 'This number is already in use in "My Numbers"',
+      historyPrevMonth: 'Previous month',
+      historyNextMonth: 'Next month',
       btnRefresh: 'Refresh',
       btnSub: 'Subscribe (auto-renew)',
       btnUnsub: 'Cancel subscription',
@@ -435,15 +475,16 @@
       subOn: 'Subscribed',
       subOff: 'Not subscribed',
       metaExpiry: 'Next charge',
+      metaExpireDate: 'Expires',
       metaRent: 'Rent',
       metaRate: 'SMS rate',
       numbersEmptyTitle: 'No numbers yet',
       numbersEmptyBody: 'There are no unexpired numbers. Go to "Get a Number" to get one.',
       subSuccess: 'Subscribed — monthly auto-renewal enabled',
-      unsubSuccess: 'Unsubscribed — auto-renewal stopped',
+      unsubSuccess: 'Unsubscribed — the number moved to "Subscription Records"',
       subConfirmRent: 'Subscribing {number} enables monthly auto-renewal at {rent}. Continue?',
       subConfirmNoRent: 'Subscribing {number} enables monthly auto-renewal. Continue?',
-      confirmUnsub: 'Cancel the subscription for {number}? Auto-renewal stops and the number may stop receiving SMS after expiry.',
+      confirmUnsub: 'Do you really want to stop using {number}?\nIf you cancel the subscription, you will no longer receive verification codes for this number. It will move to "Subscription Records" and can be restored there before it expires.\n\nCancel the subscription?',
       loading: 'Loading…',
       retry: 'Retry',
 
@@ -460,6 +501,7 @@
       dwNotSub: 'Not subscribed yet: the number may be recycled on expiry. Subscribe to keep it with monthly auto-renewal; you can cancel anytime.',
       dwUnsub: 'Cancel subscription',
       dwSub: 'Subscribe (auto-renew)',
+      dwUnsubKeep: 'Subscription cancelled: auto-renewal stopped. The number stays available until {date} and can still receive codes until then.',
 
       inboxFilter: 'Showing SMS to {number} only',
       clearFilter: 'Clear filter',
@@ -1126,6 +1168,12 @@
     numbers: null,
     numbersLoading: false,
     numbersError: null,
+    numbersView: 'numbers',
+    subHistory: null,
+    subHistoryYm: '',
+    subHistoryLoading: false,
+    subHistoryError: null,
+    restoreBusy: '',
     messages: null,
     messagesLoading: false,
     messagesError: null,
@@ -1608,6 +1656,12 @@
     state.appsError = null;
     state.numbers = null;
     state.numbersError = null;
+    state.numbersView = 'numbers';
+    state.subHistory = null;
+    state.subHistoryYm = '';
+    state.subHistoryLoading = false;
+    state.subHistoryError = null;
+    state.restoreBusy = '';
     state.messages = null;
     state.messagesError = null;
     state.lockResult = null;
@@ -1643,6 +1697,12 @@
     state.appsError = null;
     state.numbers = null;
     state.numbersError = null;
+    state.numbersView = 'numbers';
+    state.subHistory = null;
+    state.subHistoryYm = '';
+    state.subHistoryLoading = false;
+    state.subHistoryError = null;
+    state.restoreBusy = '';
     state.messages = null;
     state.messagesError = null;
     state.lockResult = null;
@@ -1667,6 +1727,7 @@
   function onSessionExpired() {
     state.user = null;
     state.numbersLoading = false;
+    state.subHistoryLoading = false;
     state.messagesLoading = false;
     state.appsLoading = false;
     state.lockBusy = false;
@@ -1807,6 +1868,40 @@
     }
     state.numbersLoading = false;
     renderPanel();
+  }
+
+  function currentMonthStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  function shiftMonthStr(ym, delta) {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+    if (!m) return currentMonthStr();
+    const d = new Date(Number(m[1]), Number(m[2]) - 1 + delta, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  async function loadSubHistory(force) {
+    if (state.subHistoryLoading) return;
+    if (!isConfigured()) { renderPanel(); return; }
+    if (!state.subHistoryYm) state.subHistoryYm = currentMonthStr();
+    const ym = state.subHistoryYm;
+    if (!force && state.subHistory && state.subHistory.ym === ym) { renderPanel(); return; }
+    state.subHistoryLoading = true;
+    state.subHistoryError = null;
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/sub-history?ym=' + encodeURIComponent(ym));
+      if (state.subHistoryYm !== ym) { state.subHistoryLoading = false; return; }
+      state.subHistory = { ym: d.ym || ym, currentYm: d.currentYm || currentMonthStr(), records: Array.isArray(d.records) ? d.records : [] };
+      state.subHistoryLoading = false;
+      renderPanel();
+    } catch (err) {
+      state.subHistoryLoading = false;
+      if (err.status === 401) { onSessionExpired(); return; }
+      state.subHistory = null;
+      state.subHistoryError = err.message;
+      renderPanel();
+    }
   }
 
   async function loadMessages(silent) {
@@ -2019,7 +2114,9 @@
   function loadTabData(tab, force) {
     const useForce = force !== false;
     if (tab === 'numbers') {
-      if (isConfigured()) loadNumbers(useForce); else renderPanel();
+      if (!isConfigured()) { renderPanel(); return; }
+      if (state.numbersView === 'history') loadSubHistory(useForce);
+      else loadNumbers(useForce);
       return;
     }
     if (tab === 'inbox') {
@@ -2324,6 +2421,16 @@
 
   function viewNumbers() {
     if (state.status && !state.status.configured) return notConfiguredBlock();
+    const view = state.numbersView === 'history' ? 'history' : 'numbers';
+    const tabs =
+      '<div class="h-subtabs" role="tablist">' +
+        '<button class="h-subtab' + (view === 'numbers' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (view === 'numbers' ? 'true' : 'false') + '" data-action="numbers-view" data-view="numbers">' + esc(t('numbersTabNumbers')) + '</button>' +
+        '<button class="h-subtab' + (view === 'history' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (view === 'history' ? 'true' : 'false') + '" data-action="numbers-view" data-view="history">' + esc(t('numbersTabHistory')) + '</button>' +
+      '</div>';
+    return tabs + (view === 'history' ? viewNumberHistory() : viewNumberList());
+  }
+
+  function viewNumberList() {
     const toolbar =
       '<div class="h-toolbar">' +
         '<p class="h-panel-desc">' + esc(t('numbersDesc')) + '</p>' +
@@ -2334,6 +2441,62 @@
     else if (state.numbersError) body = errorBlock(state.numbersError, 'refresh-numbers');
     else if (!state.numbers || !state.numbers.length) body = emptyBlock('numbersEmptyTitle', 'numbersEmptyBody', 'refresh-numbers');
     else body = '<div class="h-list">' + state.numbers.map(viewNumberItem).join('') + '</div>';
+    return toolbar + body;
+  }
+
+  function viewHistoryItem(r) {
+    const phone = String(r.phone || '');
+    const app = String(r.app || '');
+    const name = String(r.name || app || '');
+    const label = appZh(app, name || app);
+    const isDel = Number(r.type) === 100;
+    const typeLabel = Number(r.type) === 1 ? t('historyTypeSub') : (isDel ? t('historyTypeDel') : (r.typeText || ''));
+    const meta = [];
+    meta.push('<span class="h-badge is-app">' + esc(label) + (app && label !== app ? ' · ' + esc(app) : '') + '</span>');
+    meta.push('<span class="h-badge' + (isDel ? ' is-del' : ' is-on') + '">' + esc(typeLabel) + '</span>');
+    if (r.date) meta.push('<span>' + esc(t('historyDate')) + sep() + esc(r.date) + '</span>');
+    if (isDel && r.expireDate) meta.push('<span>' + esc(t('historyExpire')) + sep() + esc(r.expireDate) + '</span>');
+    let action = '';
+    if (r.canRestore) {
+      const busy = state.restoreBusy === phone;
+      action = '<button class="h-btn h-btn-sm" type="button" data-action="restore-number" data-id="' + esc(r.id) + '" data-phone="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(busy ? t('historyRestoring') : t('historyRestore')) + '</button>';
+    } else if (r.active) {
+      action = '<span class="h-badge is-on">' + esc(t('historyStatusActive')) + '</span>';
+    } else if (r.activeOther) {
+      action = '<span class="h-badge">' + esc(t('historyStatusTaken')) + '</span>';
+    } else if (r.expired) {
+      action = '<span class="h-badge">' + esc(t('historyStatusExpired')) + '</span>';
+    }
+    return '' +
+      '<div class="h-item h-history-item">' +
+        '<div class="h-item-main">' +
+          '<div class="h-item-phone">' + phoneHtml(phone) + '</div>' +
+          '<div class="h-item-meta">' + meta.join('') + '</div>' +
+        '</div>' +
+        (action ? '<div class="h-item-actions">' + action + '</div>' : '') +
+      '</div>';
+  }
+
+  function viewNumberHistory() {
+    const ym = state.subHistoryYm || currentMonthStr();
+    const cur = currentMonthStr();
+    const canNext = ym < cur;
+    const toolbar =
+      '<div class="h-toolbar">' +
+        '<p class="h-panel-desc">' + esc(t('historyDesc')) + '</p>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="refresh-history">' + ICON_REFRESH + '<span>' + esc(t('btnRefresh')) + '</span></button>' +
+      '</div>' +
+      '<div class="h-monthbar">' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="history-prev" aria-label="' + esc(t('historyPrevMonth')) + '">‹</button>' +
+        '<span class="h-month-label">' + esc(ym) + '</span>' +
+        '<button class="h-btn-ghost h-btn-sm" type="button" data-action="history-next" aria-label="' + esc(t('historyNextMonth')) + '"' + (canNext ? '' : ' disabled') + '>›</button>' +
+      '</div>';
+    let body;
+    const hist = state.subHistory && state.subHistory.ym === ym ? state.subHistory : null;
+    if (state.subHistoryLoading && !hist) body = loadingBlock();
+    else if (state.subHistoryError) body = errorBlock(state.subHistoryError, 'refresh-history');
+    else if (!hist || !hist.records.length) body = emptyBlock('historyEmptyTitle', 'historyEmptyBody', 'refresh-history');
+    else body = '<div class="h-list">' + hist.records.map(viewHistoryItem).join('') + '</div>';
     return toolbar + body;
   }
 
@@ -2350,7 +2513,12 @@
     meta.push('<span class="h-badge is-app">' + esc(label) + (app && label !== app ? ' · ' + esc(app) : '') + '</span>');
     if (!masked) {
       meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
-      if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
+      if (subscribed) {
+        if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
+      } else {
+        const exp = n.expireDate || n.expireText || n.expireAt || '';
+        if (exp) meta.push('<span>' + esc(t('metaExpireDate')) + sep() + esc(exp) + '</span>');
+      }
       const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
       if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
       const rateText = n.smsFeeText || n.codeRate;
@@ -2395,7 +2563,8 @@
     const subscribed = !masked && Number(n.subStatus) === 1;
     const busy = state.busyAction === numberKey(n);
     const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
-    const expireText = n.expireDate || n.expiredDate || n.expireAt || '';
+    const expireText = n.expireDate || n.expireText || n.expiredDate || n.expireAt || '';
+    const nextChargeText = subscribed ? (n.nextPaymentDate || '') : '';
     const note = numberNotes[phone] || '';
     const appText = label + (app && label !== app ? ' (' + app + ')' : '');
 
@@ -2414,7 +2583,7 @@
         '<div class="drawer-body">' +
           '<div class="drawer-field"><label>' + esc(t('dwApp')) + '</label><div class="val">' + esc(appText) + '</div></div>' +
           (masked ? '' :
-            '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(n.nextPaymentDate || t('dwNoValue')) + '</div></div>' +
+            '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(nextChargeText || t('dwNoValue')) + '</div></div>' +
             '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
             '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>') +
           '<div class="drawer-field"><label for="drawerNote">' + esc(t('dwNote')) + '</label>' +
@@ -2422,7 +2591,7 @@
           '</div>' +
           (masked
             ? '<p class="drawer-hint is-warn">' + esc(t('numberMaskedHint')) + '</p>'
-            : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : t('dwNotSub')) + '</p>' +
+            : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : (expireText ? t('dwUnsubKeep', { date: expireText }) : t('dwNotSub'))) + '</p>' +
               '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>') +
         '</div>' +
         '<div class="drawer-foot">' +
@@ -2856,17 +3025,51 @@
     try {
       await api(action === 'sub' ? '/api/pingme/sub' : '/api/pingme/unsub', { method: 'POST', body: { app: app, number: number } });
       state.busyAction = null;
+      state.subHistory = null;
       if (state.lockResult && normDigits(state.lockResult.number) === normDigits(number)) {
         state.lockResult.subscribed = action === 'sub';
       }
       toast(t(action === 'sub' ? 'subSuccess' : 'unsubSuccess'));
-      await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
-      if (!state.numbers || !state.numbers.length) renderPanel();
+      if (action === 'unsub') {
+        // 取消订阅后号码移入「订阅记录」，直接切换到订阅记录便于恢复
+        state.numbersView = 'history';
+        if (!state.subHistoryYm) state.subHistoryYm = currentMonthStr();
+        await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
+        await loadSubHistory(true);
+        renderPanel();
+      } else {
+        await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
+        if (!state.numbers || !state.numbers.length) renderPanel();
+      }
     } catch (err) {
       state.busyAction = null;
       if (err.status === 401) { onSessionExpired(); return; }
       renderPanel();
       toast(err.message, true);
+    }
+  }
+
+  async function handleRestore(rec) {
+    if (state.restoreBusy) return;
+    const phone = String(rec && rec.phone || '');
+    if (!phone) return;
+    const display = phoneText(phone);
+    if (!window.confirm(t('historyRestoreConfirm', { number: display }))) return;
+    state.restoreBusy = phone;
+    renderPanel();
+    try {
+      const d = await api('/api/pingme/restore', { method: 'POST', body: { number: phone, app: rec.app || '' } });
+      state.restoreBusy = '';
+      state.numbers = null;
+      state.subHistory = null;
+      toast(d && d.alreadyActive ? t('historyRestoreAlready') : t('historyRestoreSuccess', { number: display }));
+      if (state.lockResult && normDigits(state.lockResult.number) === normDigits(phone)) state.lockResult.subscribed = true;
+      await loadSubHistory(true);
+    } catch (err) {
+      state.restoreBusy = '';
+      if (err.status === 401) { onSessionExpired(); return; }
+      toast(err.message, true);
+      renderPanel();
     }
   }
 
@@ -3498,6 +3701,37 @@
         if (action === 'receive') { openInboxFor(btn.dataset.number || ''); return; }
         if (action === 'clear-inbox-filter') { state.inboxFilterNumber = ''; state.messages = null; loadMessages(false); return; }
         if (action === 'refresh-numbers') { loadNumbers(true); return; }
+        if (action === 'numbers-view') {
+          const view = btn.dataset.view === 'history' ? 'history' : 'numbers';
+          state.numbersView = view;
+          if (view === 'history') {
+            if (!state.subHistoryYm) state.subHistoryYm = currentMonthStr();
+            loadSubHistory(!(state.subHistory && state.subHistory.ym === state.subHistoryYm));
+          } else {
+            if (!state.numbers) loadNumbers(true); else renderPanel();
+          }
+          return;
+        }
+        if (action === 'refresh-history') { loadSubHistory(true); return; }
+        if (action === 'history-prev') {
+          state.subHistoryYm = shiftMonthStr(state.subHistoryYm || currentMonthStr(), -1);
+          state.subHistory = null;
+          loadSubHistory(true);
+          return;
+        }
+        if (action === 'history-next') {
+          const next = shiftMonthStr(state.subHistoryYm || currentMonthStr(), 1);
+          if (next > currentMonthStr()) return;
+          state.subHistoryYm = next;
+          state.subHistory = null;
+          loadSubHistory(true);
+          return;
+        }
+        if (action === 'restore-number') {
+          const rec = ((state.subHistory && state.subHistory.records) || []).find((r) => String(r.id) === String(btn.dataset.id || ''));
+          if (rec) handleRestore(rec);
+          return;
+        }
         if (action === 'refresh-inbox') { loadMessages(false); return; }
         if (action === 'refresh-apps') { state.appsQuery = ''; loadApps(true); return; }
         if (action === 'more-apps') { state.appsLimit = (state.appsLimit || 120) + 180; renderAppsGrid(); return; }
