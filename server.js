@@ -4069,6 +4069,49 @@ function normalizeMessage(m) {
     risk: !!m.risk, receivedAt: m.receivedAt || 0
   };
 }
+/**
+ * 对指定用户的未付费短信按给定顺序幂等扣费并写入消费流水（首条短信 / 后续每条分别计价）。
+ * items: [{ id, fee }]；遇到余额不足即停止后续扣费（保持未付费，等充值后查看时再试）。
+ * 若历史数据已有该短信的负向 sms 流水则只补 charged 标记，不重复扣款。
+ * 返回 { charged, chargedFen, stoppedForBalance }
+ */
+function chargePendingMessages(userId, items) {
+  const list = Array.isArray(items) ? items : [];
+  const out = { charged: 0, chargedFen: 0, stoppedForBalance: false };
+  if (!list.length) return out;
+  mutate((s) => {
+    const u = s.users.find((x) => x.id === userId);
+    if (!u) return;
+    let bal = Number(u.balanceFen || 0);
+    const paidRefs = new Set(
+      s.ledger.filter((l) => l.userId === userId && l.type === 'sms' && l.amountFen < 0).map((l) => String(l.ref))
+    );
+    for (const p of list) {
+      const fee = Math.max(0, Math.round(Number(p.fee) || 0));
+      if (fee > 0 && bal < fee) { out.stoppedForBalance = true; break; }
+      const msg = s.messages.find((x) => x.id === p.id && x.ownerId === userId);
+      if (!msg || msg.charged === true) continue;
+      if (paidRefs.has(String(p.id))) { msg.charged = true; continue; }
+      bal -= fee;
+      u.balanceFen = bal;
+      if (bal < 0) u.arrears = true;
+      msg.charged = true;
+      msg.chargedFen = fee;
+      if (fee > 0) {
+        s.ledger.push({
+          id: 'l_' + rand(6), userId: userId, type: 'sms',
+          amountFen: -fee, balanceAfterFen: bal, ref: String(p.id),
+          note: `短信 ${msg.app || ''}`.slice(0, 120), createdAt: Date.now()
+        });
+        if (s.ledger.length > 20000) s.ledger = s.ledger.slice(-20000);
+        paidRefs.add(String(p.id));
+      }
+      out.charged += 1;
+      out.chargedFen += fee;
+    }
+  });
+  return out;
+}
 function handleMessages(req, res, url) {
   const user = requireUser(req);
   const to = String(url.searchParams.get('to') || '').trim();
@@ -4104,30 +4147,8 @@ function handleMessages(req, res, url) {
     .filter((m) => !isPaid(m))
     .map((m) => ({ id: m.id, fee: feeOf(m) }));
   if (pending.length) {
-    mutate((s) => {
-      const u = s.users.find((x) => x.id === user.id);
-      if (!u) return;
-      let bal = Number(u.balanceFen || 0);
-      for (const p of pending) {
-        const fee = Math.max(0, Math.round(Number(p.fee) || 0));
-        if (fee > 0 && bal < fee) break;
-        const msg = s.messages.find((x) => x.id === p.id && x.ownerId === user.id);
-        if (!msg || msg.charged === true) continue;
-        bal -= fee;
-        u.balanceFen = bal;
-        if (bal < 0) u.arrears = true;
-        msg.charged = true;
-        msg.chargedFen = fee;
-        if (fee > 0) {
-          s.ledger.push({
-            id: 'l_' + rand(6), userId: user.id, type: 'sms',
-            amountFen: -fee, balanceAfterFen: bal, ref: String(p.id),
-            note: `短信 ${msg.app || ''}`.slice(0, 120), createdAt: Date.now()
-          });
-          if (s.ledger.length > 20000) s.ledger = s.ledger.slice(-20000);
-        }
-      }
-    });
+    // 正常情况短信到达回调时已自动扣费；这里兜底处理回调时余额不足/未归属等仍未付费的短信
+    chargePendingMessages(user.id, pending);
   }
   // 重新读取最新数据，只返回已付费（含刚扣费成功）的短信
   const freshUser = walletOf(user.id) || user;
@@ -4299,7 +4320,21 @@ async function handleCallback(req, res, url) {
       note = '已入库，但未匹配到任何用户号码（号码记录里没有该号码，或短信时间不在归属区间）';
       console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
     } else {
-      note = '已入库并匹配到用户号码';
+      // 短信到达即按首条/后续计价自动扣费并写入消费流水（幂等：同一条短信只扣一次）；
+      // 余额不足则保持未付费，等用户查看短信时再由 handleMessages 兜底提示充值。
+      let chargeNote = '';
+      if (!risk) {
+        try {
+          const msg = db.messages.find((m) => m.id === id);
+          const fee = smsFeeForMessage(msg, ownerId);
+          const charged = chargePendingMessages(ownerId, [{ id, fee }]);
+          if (charged.charged > 0) chargeNote = `，已自动扣费 ${fenYuan(charged.chargedFen)} 并记入消费流水`;
+          else if (charged.stoppedForBalance) chargeNote = '，余额不足暂未扣费（查看短信时会提示充值）';
+        } catch (err) {
+          console.warn('[pingme/callback] 短信自动扣费失败（保留未付费，查看时重试）:', err && err.message ? err.message : err);
+        }
+      }
+      note = '已入库并匹配到用户号码' + chargeNote;
     }
   }
   payload.ownerMatched = Boolean(ownerId);
