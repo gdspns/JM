@@ -118,7 +118,7 @@ const PRICE_SYNC_STALE_MS = 60 * 60 * 1000; // 数据库里的「同步中」标
 const PRICE_SYNC_DISABLED = /^(1|true|yes)$/i.test(process.env.JM_PRICE_SYNC_DISABLED || '');
 let priceSyncRunning = false;
 let priceSyncTimer = null;
-let priceSyncProgress = { running: false, stage: 'idle', trigger: '', startedAt: 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, percent: 0, currentApp: '', lastError: '' };
+let priceSyncProgress = { running: false, stage: 'idle', trigger: '', startedAt: 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '' };
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -849,7 +849,23 @@ async function pingmeWebRequest(path, query) {
   } finally {
     clearTimeout(timer);
   }
-  if (!resp.ok) throw new Error('web http ' + resp.status);
+  if (!resp.ok) {
+    // 附带 PingMe 返回的业务码/说明，供调用方区分「平台已合并到其他条目」与真正的网络/服务异常
+    let bcode = null;
+    let bmsg = '';
+    try {
+      const j = raw ? JSON.parse(raw) : null;
+      if (j) {
+        if (j.retcode !== undefined && j.retcode !== null && Number.isFinite(Number(j.retcode))) bcode = Number(j.retcode);
+        bmsg = String(j.retmsg || '');
+      }
+    } catch {}
+    const err = new Error('web http ' + resp.status + (bcode !== null ? ' retcode ' + bcode : ''));
+    err.webStatus = resp.status;
+    err.retcode = bcode;
+    err.retmsg = bmsg;
+    throw err;
+  }
   let data = null;
   try { data = raw ? JSON.parse(raw) : {}; } catch { throw new Error('web bad json'); }
   return data;
@@ -895,7 +911,6 @@ function parseOfficialAppNumbers(numbers) {
     || list.find((n) => /续订|Renewable/i.test(String(n && n.phone || '')))
     || null;
   const parsed = parseOfficialMonthlyTip(monthly && monthly.tip);
-  if (!parsed) return null;
   const oneTime = list.find((n) => Number(n && n.numberType) === 2) || null;
   let oneTimeMinUsd = null;
   let oneTimeMaxUsd = null;
@@ -906,11 +921,17 @@ function parseOfficialAppNumbers(numbers) {
       oneTimeMaxUsd = m[2] !== undefined ? Number(m[2]) : oneTimeMinUsd;
     }
   }
-  return Object.assign({}, parsed, {
-    rawTip: String(monthly.tip || ''),
-    oneTimeMinUsd: Number.isFinite(oneTimeMinUsd) ? oneTimeMinUsd : null,
-    oneTimeMaxUsd: Number.isFinite(oneTimeMaxUsd) ? oneTimeMaxUsd : null
-  });
+  const hasOneTime = Number.isFinite(oneTimeMinUsd);
+  // 只有一次性号码可售（可续订号码显示“暂无可用号码”）时也保留记录，方便后台展示一次性价格
+  if ((!parsed || (parsed.firstUsd === null && parsed.smsUsd === null && parsed.subUsd === null)) && !hasOneTime) return null;
+  return {
+    firstUsd: parsed ? parsed.firstUsd : null,
+    smsUsd: parsed ? parsed.smsUsd : null,
+    subUsd: parsed ? parsed.subUsd : null,
+    rawTip: String((parsed && monthly && monthly.tip) || (oneTime && oneTime.tip) || ''),
+    oneTimeMinUsd: hasOneTime ? oneTimeMinUsd : null,
+    oneTimeMaxUsd: hasOneTime ? (Number.isFinite(oneTimeMaxUsd) ? oneTimeMaxUsd : oneTimeMinUsd) : null
+  };
 }
 
 /** 读取 PingMe 官网某个项目/国家的实时资费（带缓存；失败时短缓存并回落历史价/基础价） */
@@ -965,7 +986,7 @@ function lookupStoredAppPrice(app, countryCode) {
     syncedAt: Number(rec.syncedAt || 0),
     fromDb: true
   };
-  if (out.firstUsd === null && out.smsUsd === null && out.subUsd === null) return null;
+  if (out.firstUsd === null && out.smsUsd === null && out.subUsd === null && out.oneTimeMinUsd === null) return null;
   return out;
 }
 
@@ -1061,7 +1082,7 @@ function priceSyncStatusView() {
   const running = priceSyncRunning || dbActive;
   const progress = priceSyncRunning
     ? Object.assign({}, priceSyncProgress)
-    : (dbActive ? { running: true, stage: 'remote', trigger: last.activeTrigger || '', startedAt: Number(last.activeStartedAt) || 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, percent: 0, currentApp: '', lastError: '' } : Object.assign({}, priceSyncProgress, { running: false }));
+    : (dbActive ? { running: true, stage: 'remote', trigger: last.activeTrigger || '', startedAt: Number(last.activeStartedAt) || 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '' } : Object.assign({}, priceSyncProgress, { running: false }));
   return {
     running,
     disabled: PRICE_SYNC_DISABLED,
@@ -1096,7 +1117,7 @@ async function runPriceSync(trigger) {
   const startedAt = Date.now();
   priceSyncProgress = {
     running: true, stage: 'fetch_apps', trigger: trigger || 'manual',
-    startedAt, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0,
+    startedAt, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0,
     percent: 0, currentApp: '', lastError: ''
   };
   // 在数据库写入「同步中」标记，避免其他实例（如本地与线上共用同一个库）重复启动全量同步
@@ -1138,7 +1159,7 @@ async function runPriceSync(trigger) {
           try {
             const data = await pingmeWebRequest('/getCodeNumberFeeByAppV2', { app: task.app, code: task.cc });
             const parsed = parseOfficialAppNumbers(data && data.numbers);
-            if (parsed && (parsed.firstUsd !== null || parsed.smsUsd !== null || parsed.subUsd !== null)) {
+            if (parsed && (parsed.firstUsd !== null || parsed.smsUsd !== null || parsed.subUsd !== null || parsed.oneTimeMinUsd !== null)) {
               pending.push({
                 id: task.app + '|' + task.cc, app: task.app, name: task.name, countryCode: task.cc,
                 firstUsd: parsed.firstUsd, smsUsd: parsed.smsUsd, subUsd: parsed.subUsd,
@@ -1151,6 +1172,10 @@ async function runPriceSync(trigger) {
             break;
           } catch (err) {
             attempt++;
+            // PingMe 对已合并的旧平台条目返回 400 + 指定合并后的平台名（如 MyPoints/Swag → InboxDollars/Swagbucks/...），
+            // 属于官方已收录但无独立报价，不计为同步失败
+            const movedTo = err && Number(err.webStatus) === 400 && (/请在列表中选择/.test(String(err.retmsg || '')) || Number(err.retcode) === 500003 || Number(err.retcode) === 500005);
+            if (movedTo) { priceSyncProgress.merged++; break; }
             if (attempt < 2) { await priceSyncSleep(1200); continue; }
             priceSyncProgress.failed++;
             if (!priceSyncProgress.lastError) {
@@ -1188,6 +1213,7 @@ async function runPriceSync(trigger) {
     changed: priceSyncProgress.changed,
     failed: priceSyncProgress.failed,
     empty: priceSyncProgress.empty,
+    merged: priceSyncProgress.merged,
     trigger: priceSyncProgress.trigger
   };
   try {
@@ -1197,7 +1223,7 @@ async function runPriceSync(trigger) {
   }
   priceSyncRunning = false;
   priceSyncProgress = Object.assign({}, priceSyncProgress, { running: false, stage: 'done', percent: 100, currentApp: '', finishedAt });
-  if (summary.ok) console.log(`[price-sync] 同步完成：收录 ${finals.saved} 条，调价 ${finals.changed} 条，无报价 ${finals.empty} 条，失败 ${finals.failed} 条，耗时 ${Math.round(finals.durationMs / 1000)} 秒`);
+  if (summary.ok) console.log(`[price-sync] 同步完成：收录 ${finals.saved} 条，调价 ${finals.changed} 条，暂无可售 ${finals.empty} 条，已合并 ${finals.merged} 条，失败 ${finals.failed} 条，耗时 ${Math.round(finals.durationMs / 1000)} 秒`);
   return finals;
 }
 

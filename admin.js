@@ -284,12 +284,19 @@
       }
       const pct = Math.max(0, Math.min(100, Number(pr.percent || 0)));
       const stageText = pr.stage === 'fetch_apps' ? '正在读取 PingMe 平台列表' : '正在逐个读取 PingMe 官网资费（只查价，不锁号）';
-      return `<span class="tag warn">同步中 ${pct}%</span> 已完成 ${Number(pr.done || 0)} / ${Number(pr.total || 0)} 条 · 收录 ${Number(pr.saved || 0)} · 调价 ${Number(pr.changed || 0)} · 无报价 ${Number(pr.empty || 0)} · 失败 ${Number(pr.failed || 0)}${pr.currentApp ? ' · 当前：<span class="mono">' + esc(pr.currentApp) + '</span>' : ''}<br><span class="hint" style="margin:0;display:inline-block">${stageText}；下次自动同步：${esc(nextText)}</span>`;
+      return `<span class="tag warn">同步中 ${pct}%</span> 已完成 ${Number(pr.done || 0)} / ${Number(pr.total || 0)} 个「平台×国家」组合 · 收录 ${Number(pr.saved || 0)} · 调价 ${Number(pr.changed || 0)} · 暂无可售 ${Number(pr.empty || 0)} · 已合并 ${Number(pr.merged || 0)} · 失败 ${Number(pr.failed || 0)}${pr.currentApp ? ' · 当前：<span class="mono">' + esc(pr.currentApp) + '</span>' : ''}<br><span class="hint" style="margin:0;display:inline-block">${stageText}；下次自动同步：${esc(nextText)}</span>`;
     }
     if (!last.lastAt) return `<span class="tag warn">尚未同步</span> 服务启动或每周一 04:00 会自动执行；下次自动：${esc(nextText)}`;
     const kind = last.lastStatus === 'ok' ? 'ok' : last.lastStatus === 'partial' ? 'warn' : 'bad';
     const label = last.lastStatus === 'ok' ? '上次成功' : last.lastStatus === 'partial' ? '上次部分成功' : '上次失败';
-    return `<span class="tag ${kind}">${label}</span> 上次同步：${fmtTime(last.lastAt)} · 耗时 ${Math.max(1, Math.round((Number(last.durationMs) || 0) / 1000))} 秒 · 收录 ${Number(last.saved || 0)} 条 · 调价 ${Number(last.changed || 0)} 条 · 无报价 ${Number(last.empty || 0)} 条 · 失败 ${Number(last.failed || 0)} 条<br><span class="hint" style="margin:0;display:inline-block">下次自动同步：${esc(nextText)}（${esc(st.rule || '每周一 04:00')}）${last.lastError ? '　上次错误：' + esc(last.lastError) : ''}</span>`;
+    const total = Number(last.total || 0);
+    const empty = Number(last.empty || 0);
+    const merged = Number(last.merged || 0);
+    const covered = Number(last.saved || 0) + empty + merged + Number(last.failed || 0);
+    const coverage = total && covered >= total
+      ? `已覆盖全部 ${total} 个「平台×国家」组合（PingMe 有效平台 × 美国/英国）：暂无可售＝PingMe 官网该组合暂无可用号码，已合并＝PingMe 已将该平台并入其他条目（如 MyPoints/Swag → InboxDollars/Swagbucks 合并条目），均非同步遗漏。`
+      : (total ? `本次覆盖 ${covered} / ${total} 个「平台×国家」组合。` : '');
+    return `<span class="tag ${kind}">${label}</span> 上次同步：${fmtTime(last.lastAt)} · 耗时 ${Math.max(1, Math.round((Number(last.durationMs) || 0) / 1000))} 秒 · 收录 ${Number(last.saved || 0)} 条 · 调价 ${Number(last.changed || 0)} 条 · 暂无可售 ${empty} 条 · 已合并 ${merged} 条 · 失败 ${Number(last.failed || 0)} 条<br><span class="hint" style="margin:0;display:inline-block">${coverage ? esc(coverage) + '<br>' : ''}下次自动同步：${esc(nextText)}（${esc(st.rule || '每周一 04:00')}）${last.lastError ? '　上次错误：' + esc(last.lastError) : ''}</span>`;
   }
 
   function priceChangeHtml(c) {
