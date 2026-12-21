@@ -402,10 +402,43 @@
     if (st.running) schedulePricesPoll();
   }
 
+  function pingmeCallbackHtml(pb, pingme) {
+    if (!pb) return '';
+    const outcomeText = {
+      stored: '已入库并匹配到用户号码',
+      stored_unmatched: '已入库但未匹配到用户号码',
+      duplicate: '重复回调（已忽略）',
+      rejected_token: '回调口令（token）不匹配，已拒绝',
+      ignored_user: 'userId 不一致',
+      empty: '回调内容缺少必要字段'
+    };
+    const lastOutcome = outcomeText[pb.lastOutcome] || pb.lastOutcome || '';
+    const preview = pb.lastPreview || null;
+    const hasAny = Number(pb.total || 0) > 0;
+    return `
+      <div class="panel"><h2>PingMe 短信回调 ${pingme && pingme.configured ? (hasAny ? tag('已收到回调', 'ok') : tag('从未收到回调', 'bad')) : tag('PingMe 未配置', 'bad')}</h2>
+        <p class="hint">用户端显示的验证码短信完全依赖 PingMe 主动 POST 推送到下面这个地址（PingMe 不提供拉取短信的接口）。<br>
+        请登录 PingMe 网页端账户 → <b>API 管理栏</b>，把「回调 URL」填成下面这个地址（必须支持 POST，无需登录即可访问）。<b>如果不填或填错，短信只会留在 PingMe 后台，本站用户端会一直显示「等待验证码短信…」。</b></p>
+        <div class="field"><label for="pmCallbackUrl">PingMe 后台应填写的回调 URL</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="pmCallbackUrl" readonly style="flex:1;min-width:260px;font-size:12px" value="${esc(pb.url || '')}">
+            <button class="btn sm" data-action="copy-pingme-callback">复制地址</button>
+            <button class="btn sm" data-action="refresh-pingme-callback">刷新回调状态</button>
+          </div>
+          <div class="hint">${pb.tokenSet ? '当前已启用回调口令（URL 末尾含 ?token=…），请完整复制整段 URL 填写；' : '当前未启用回调口令，直接填写上面的地址即可；'}${pb.pingmeConfigured ? '' : ' 服务端 PINGME_APP_KEY / PINGME_USER_ID 尚未配置完整。'}</div></div>
+        <p class="hint">回调统计：累计收到 <b>${Number(pb.total || 0)}</b> 次（已入库 ${Number(pb.stored || 0)}、重复 ${Number(pb.duplicates || 0)}、未匹配号码 ${Number(pb.unmatched || 0)}、口令错误 ${Number(pb.rejected || 0)}、缺少字段 ${Number(pb.empty || 0)}）　最近收到：<b>${pb.lastAt ? fmtTime(pb.lastAt) : '从未收到'}</b></p>
+        ${preview ? `<p class="hint">最近一次回调：${fmtTime(pb.lastAt)}　收信号码 <b>${esc(preview.to || '—')}</b>　项目 ${esc(preview.app || '—')}　来源 ${esc(preview.from || '—')}　用户归属匹配：${preview.ownerMatched ? '是' : '否'}${preview.userIdMismatch ? '（userId 写法与本地配置不一致，已兼容继续处理）' : ''}<br>
+        内容：${esc(String(preview.text || '').slice(0, 100))}${preview.text && String(preview.text).length > 100 ? '…' : ''}<br>
+        结果：${esc(lastOutcome)}${pb.lastNote ? '（' + esc(pb.lastNote) + '）' : ''}${pb.lastIp ? '　来源 IP：' + esc(pb.lastIp) : ''}</p>` : ''}
+        ${hasAny ? '' : '<p class="hint" style="color:var(--bad,#e07a6a)">提示：这里「从未收到」表示 PingMe 服务器没有请求过本站回调地址（不是用户端显示问题），请先到 PingMe 网页端账户的 API 管理栏填写并保存上面的回调 URL；保存后可让用户重新发一条验证码，再点「刷新回调状态」确认。</p>'}
+      </div>`;
+  }
+
   async function renderChannels() {
     const c = await api('/api/admin/config');
     const ready = (ok) => ok ? tag('可用', 'ok') : tag('不可用', 'bad');
     $('#content').innerHTML = `
+      ${pingmeCallbackHtml(c.pingmeCallback, c.pingme)}
       <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
         <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：<b>${esc(c.mail.from)}</b>　配置来源：${c.mail.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
         ${c.mail.driver === 'console'
@@ -613,8 +646,7 @@
   async function onAction(action, el) {
     const id = el.dataset.id || '';
     try {
-      if (action === 'create-user') {
-        openModal('创建用户', '可直接开通账号并设置初始余额；开通邮件会包含初始密码。', `
+      if (action === 'create-user') {        openModal('创建用户', '可直接开通账号并设置初始余额；开通邮件会包含初始密码。', `
           <div class="field"><label>邮箱</label><input id="cuEmail" type="email" style="width:100%" required></div>
           <div class="field"><label>昵称（可选）</label><input id="cuNick" style="width:100%"></div>
           <div class="field"><label>初始密码（留空则随机生成）</label><input id="cuPass" style="width:100%"></div>
@@ -687,6 +719,21 @@
         body.usdRate = Math.max(0, Math.round(Number($('#set_usdRate').value || 0) * 10000) / 10000);
         await api('/api/admin/settings', { method: 'POST', body });
         toast('设置已保存', 'good'); render();
+      } else if (action === 'copy-pingme-callback') {
+        const input = $('#pmCallbackUrl');
+        const text = input ? input.value : '';
+        if (!text) throw new Error('没有可复制的回调地址');
+        let copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); copied = true; }
+        } catch (_) { copied = false; }
+        if (!copied) {
+          try { input.focus(); input.select(); copied = document.execCommand('copy'); } catch (_) { copied = false; }
+        }
+        toast(copied ? '回调地址已复制，请粘贴到 PingMe 网页端账户的 API 管理栏（回调 URL）并保存' : '复制未成功，请手动选中地址复制', copied ? 'good' : 'bad');
+      } else if (action === 'refresh-pingme-callback') {
+        await render();
+        toast('已刷新回调状态', 'good');
       } else if (action === 'save-mail') {
         const mail = {
           driver: $('#mlDriver').value,

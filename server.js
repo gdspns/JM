@@ -2396,7 +2396,7 @@ function handleAdminSettings(req, res, body) {
     mutate((s) => { s.settings.crypto = filled; });
     audit('', 'crypto_config', '按最后一次币安实时汇率自动填入兜底汇率', req);
   }
-  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus(), mail: mailConfigStatus(), crypto: adminCryptoStatus() });
+  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus(), mail: mailConfigStatus(), crypto: adminCryptoStatus(), pingmeCallback: adminPingmeCallbackStatus(req) });
 }
 
 /** 前台/接口可见的设置（剔除支付、邮件密钥等敏感字段） */
@@ -2406,6 +2406,7 @@ function publicSettings(settings) {
   delete s.mail;
   delete s.crypto;
   delete s.cryptoLastRates;
+  delete s.pingmeCallback;
   return s;
 }
 
@@ -2572,6 +2573,7 @@ function handleAdminConfig(req, res) {
       base: CONFIG.pingme.base,
       hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
     },
+    pingmeCallback: adminPingmeCallbackStatus(req),
     compliance: CONFIG.compliance,
     crypto: adminCryptoStatus(),
     settings: publicSettings(db.settings),
@@ -3507,29 +3509,128 @@ function handleMessages(req, res, url) {
     balanceFen: freshBalance
   });
 }
+/* ---------------- PingMe 短信回调诊断（后台可见，便于确认回调地址是否生效） ---------------- */
+const PINGME_CB_HISTORY_MAX = 12;
+function pingmeCallbackIp(req) {
+  const h = req && req.headers ? req.headers : {};
+  const raw = String(h['cf-connecting-ip'] || h['x-real-ip'] || (h['x-forwarded-for'] || '').split(',')[0] || (req && req.socket && req.socket.remoteAddress) || '').trim();
+  return raw.slice(0, 80);
+}
+function recordPingmeCallback(entry) {
+  const at = Date.now();
+  const outcome = String((entry && entry.outcome) || 'empty');
+  const note = String((entry && entry.note) || '').slice(0, 200);
+  const payload = (entry && entry.payload) || null;
+  try {
+    mutate((s) => {
+      const prev = (s.settings && s.settings.pingmeCallback && typeof s.settings.pingmeCallback === 'object') ? s.settings.pingmeCallback : {};
+      const next = Object.assign({
+        total: 0, stored: 0, duplicates: 0, unmatched: 0, rejected: 0, ignored: 0, empty: 0, recent: []
+      }, prev);
+      next.total = Number(next.total || 0) + 1;
+      if (outcome === 'stored' || outcome === 'stored_unmatched') {
+        next.stored = Number(next.stored || 0) + 1;
+        if (outcome === 'stored_unmatched') next.unmatched = Number(next.unmatched || 0) + 1;
+      } else if (outcome === 'duplicate') next.duplicates = Number(next.duplicates || 0) + 1;
+      else if (outcome === 'rejected_token') next.rejected = Number(next.rejected || 0) + 1;
+      else if (outcome === 'ignored_user') next.ignored = Number(next.ignored || 0) + 1;
+      else next.empty = Number(next.empty || 0) + 1;
+      next.lastAt = at;
+      next.lastOutcome = outcome;
+      next.lastNote = note;
+      next.lastIp = String((entry && entry.ip) || '').slice(0, 80);
+      if (payload) {
+        next.lastPreview = {
+          app: String(payload.app || '').slice(0, 80),
+          from: String(payload.from || '').slice(0, 80),
+          to: String(payload.to || '').slice(0, 80),
+          text: String(payload.text || '').slice(0, 160),
+          time: String(payload.time || '').slice(0, 80),
+          ownerMatched: Boolean(payload.ownerMatched),
+          userIdMismatch: Boolean(payload.userIdMismatch)
+        };
+      }
+      const recent = Array.isArray(next.recent) ? next.recent.slice(-(PINGME_CB_HISTORY_MAX - 1)) : [];
+      recent.push({ at, outcome, note, to: String((payload && payload.to) || '').slice(0, 40), app: String((payload && payload.app) || '').slice(0, 40) });
+      next.recent = recent;
+      s.settings.pingmeCallback = next;
+    });
+  } catch (err) {
+    console.warn('[pingme/callback] 诊断信息写入失败：', err && err.message);
+  }
+}
+function adminPingmeCallbackStatus(req) {
+  const raw = (db.settings && db.settings.pingmeCallback && typeof db.settings.pingmeCallback === 'object') ? db.settings.pingmeCallback : {};
+  const base = String(CONFIG.publicBaseUrl || requestOrigin(req) || '').replace(/\/+$/, '');
+  const qs = CONFIG.pingme.callbackToken ? ('?token=' + encodeURIComponent(CONFIG.pingme.callbackToken)) : '';
+  return {
+    url: base ? base + '/api/pingme/callback' + qs : '/api/pingme/callback' + qs,
+    tokenSet: Boolean(CONFIG.pingme.callbackToken),
+    pingmeConfigured: pingmeConfigured(),
+    total: Number(raw.total || 0),
+    stored: Number(raw.stored || 0),
+    duplicates: Number(raw.duplicates || 0),
+    unmatched: Number(raw.unmatched || 0),
+    rejected: Number(raw.rejected || 0),
+    ignored: Number(raw.ignored || 0),
+    empty: Number(raw.empty || 0),
+    lastAt: Number(raw.lastAt || 0),
+    lastOutcome: String(raw.lastOutcome || ''),
+    lastNote: String(raw.lastNote || ''),
+    lastIp: String(raw.lastIp || ''),
+    lastPreview: raw.lastPreview || null,
+    recent: Array.isArray(raw.recent) ? raw.recent.slice(-PINGME_CB_HISTORY_MAX) : []
+  };
+}
+
 async function handleCallback(req, res, url) {
   const token = CONFIG.pingme.callbackToken;
   const got = url.searchParams.get('token') || String(req.headers['x-callback-token'] || '');
+  const ip = pingmeCallbackIp(req);
   if (token && got !== token) {
-    console.warn('[pingme/callback] token mismatch, ip=', (req.headers['x-forwarded-for'] || req.socket && req.socket.remoteAddress || '').toString().slice(0, 60));
+    console.warn('[pingme/callback] token mismatch, ip=', ip.slice(0, 60));
+    recordPingmeCallback({ outcome: 'rejected_token', note: '回调地址 token 不匹配，请核对 PingMe 后台回调地址是否与本站一致', ip });
     return sendJson(res, 401, { retcode: 403, retmsg: 'invalid token' });
   }
-  const body = await readJsonBody(req, MAX_CALLBACK_BODY);
-  const text = String(body.text !== undefined ? body.text : (body.content !== undefined ? body.content : (body.msg !== undefined ? body.msg : (body.message || '')))).trim();
-  const app = String(body.app || body.appName || '').trim();
-  const to = String(body.to !== undefined ? body.to : (body.receiver !== undefined ? body.receiver : (body.phone !== undefined ? body.phone : (body.number || '')))).trim();
-  const from = String(body.from !== undefined ? body.from : (body.sender !== undefined ? body.sender : (body.msisdn || ''))).trim();
-  const time = String(body.time || body.date || body.timestamp || '').trim();
-  const userId = String(body.userId || body.user_id || '').trim();
-  if (CONFIG.pingme.userId && userId && userId !== CONFIG.pingme.userId) return sendJson(res, 200, { retcode: 0, retmsg: 'success' });
-  if (text || to) {
-    const sig = [app, from, to, text, time].join('|');
-    const id = crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
-    if (!db.messages.some((m) => m.id === id)) {
-      const ownerId = resolveMessageOwner(to, time);
-      const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
-      if (!ownerId) console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
-      mutate((s) => {
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_CALLBACK_BODY);
+  } catch (err) {
+    recordPingmeCallback({ outcome: 'empty', note: '回调请求体不是合法 JSON：' + String((err && err.message) || '').slice(0, 80), ip });
+    throw err;
+  }
+  // 兼容部分中转/代理把字段放在 data 对象里的写法
+  const data = (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) ? Object.assign({}, body.data, body) : body;
+  const text = String(data.text !== undefined ? data.text : (data.content !== undefined ? data.content : (data.msg !== undefined ? data.msg : (data.message || '')))).trim();
+  const app = String(data.app || data.appName || '').trim();
+  const to = String(data.to !== undefined ? data.to : (data.receiver !== undefined ? data.receiver : (data.phone !== undefined ? data.phone : (data.number || '')))).trim();
+  const from = String(data.from !== undefined ? data.from : (data.sender !== undefined ? data.sender : (data.msisdn || ''))).trim();
+  const time = String(data.time || data.date || data.timestamp || '').trim();
+  const userId = String(data.userId || data.user_id || '').trim();
+  // 注意：userId 不一致不再丢弃（仍按号码归属校验），只在诊断信息里标记，避免账号 userId 写法差异导致所有短信被静默丢弃
+  const userIdMismatch = Boolean(CONFIG.pingme.userId && userId && userId !== CONFIG.pingme.userId);
+  if (userIdMismatch) console.warn('[pingme/callback] userId 不一致（仍继续按号码归属处理）:', userId);
+  const payload = { app, from, to, text, time, userIdMismatch };
+  if (!(text || to)) {
+    recordPingmeCallback({ outcome: 'empty', note: '回调缺少 text 与 to 字段，无法入库', ip, payload });
+    return sendJson(res, 200, { retcode: 0, retmsg: 'success' });
+  }
+  const sig = [app, from, to, text, time].join('|');
+  const id = crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
+  let outcome = 'stored';
+  let note = '';
+  let ownerId = null;
+  if (db.messages.some((m) => m.id === id)) {
+    outcome = 'duplicate';
+    note = '重复回调（同一内容已入库）';
+    const hit = db.messages.find((m) => m.id === id);
+    ownerId = (hit && hit.ownerId) || null;
+  } else {
+    const owner = resolveMessageOwner(to, time);
+    ownerId = owner || null;
+    const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
+    mutate((s) => {
+      if (!s.messages.some((m) => m.id === id)) {
         s.messages.push({
           id, app, from, to, text, time, userId, ownerId,
           code: risk ? '' : extractCode(text),
@@ -3537,11 +3638,18 @@ async function handleCallback(req, res, url) {
           risk, receivedAt: Date.now()
         });
         trimMessagesIn(s);
-      });
-      // 短信费不在回调时扣：等用户真正能查看时（handleMessages）按条扣费，
-      // 避免余额不足的用户在回调阶段被扣成欠费，也避免付费前的短信内容被无成本查看。
+      }
+    });
+    if (!ownerId) {
+      outcome = 'stored_unmatched';
+      note = '已入库，但未匹配到任何用户号码（号码记录里没有该号码，或短信时间不在归属区间）';
+      console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
+    } else {
+      note = '已入库并匹配到用户号码';
     }
   }
+  payload.ownerMatched = Boolean(ownerId);
+  recordPingmeCallback({ outcome, note, ip, payload });
   sendJson(res, 200, { retcode: 0, retmsg: 'success' });
 }
 function trimMessagesIn(s) {

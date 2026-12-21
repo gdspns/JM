@@ -203,6 +203,9 @@ server {
 
 ### 回调
 - PingMe 短信：`POST https://你的域名/api/pingme/callback?token=口令`
+  - **必须先在 PingMe 网页端账户 → API 管理栏填写「回调 URL」（支持 POST）**，否则短信只会停留在 PingMe 后台，不会推送到本站，用户端会一直显示「等待验证码短信…」；PingMe 官方 API 没有拉取短信的接口，只能由 PingMe 推送。
+  - 后台「邮件与支付」页顶部「PingMe 短信回调」会显示当前应填写的完整回调 URL（含 token，可一键复制）与回调诊断：累计收到次数、已入库/重复/未匹配号码/口令错误/缺字段计数、最近一次回调的号码/内容/归属是否匹配/来源 IP。「从未收到」即代表 PingMe 未请求本站，请先核对上面这个 URL。
+  - 兼容 `text/content/msg/message`、`to/receiver/phone/number`、`from/sender/msisdn`、`time/date/timestamp` 字段及 `data` 嵌套对象；`userId` 与本地配置不一致时不再丢弃（仍按号码与时间区间校验归属），并在诊断中标记。
 - 支付宝异步通知：`POST https://你的域名/api/alipay/notify`（必须让支付宝直接访问，不能被前端跳转替代）
 - 支付宝同步返回：`GET https://你的域名/api/alipay/return`（只展示结果，不作为到账依据）
 
