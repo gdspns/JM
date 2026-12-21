@@ -2709,6 +2709,14 @@ function handleAdminPingmeWebLogout(req, res) {
   audit('', 'pingme_web_logout', '清除 PingMe 网页登录态', req);
   sendJson(res, 200, { ok: true, pingmeWeb: pingmeWebStatus() });
 }
+async function handleAdminPingmeWebCheck(req, res) {
+  requireAdmin(req);
+  const rf = await pingmeWebRefreshNow();
+  audit('', 'pingme_web_check', rf.ok
+    ? 'PingMe 网页登录状态检测：有效（已自动续期 token）'
+    : `PingMe 网页登录状态检测：${rf.invalid ? '已失效，需重新登录' : '异常'}（${rf.error}）`, req);
+  sendJson(res, 200, { ok: true, valid: Boolean(rf.ok), invalid: Boolean(rf.invalid), error: rf.error || '', pingmeWeb: pingmeWebStatus() });
+}
 async function handleAdminMailTest(req, res, body) {
   requireAdmin(req);
   const email = normalizeEmail(body.email);
@@ -2920,6 +2928,8 @@ const PINGME_WEB_VERSION = '202612211000';
 const PINGME_WEB_ORIGIN = 'https://messages.pingmeapp.net';
 const PINGME_WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const PINGME_WEB_TOKEN_TTL_MS = 12 * 3600 * 1000; // 网页端 token 超过 12 小时会续期
+const PINGME_WEB_KEEPALIVE_AGE_MS = 6 * 3600 * 1000; // 后台定时保活：token 签发满 6 小时即主动续期
+const PINGME_WEB_KEEPALIVE_TICK_MS = 60 * 60 * 1000; // 保活检查间隔：每小时检查一次
 function pingmeWebState() {
   const w = db.settings && db.settings.pingmeWeb;
   return (w && typeof w === 'object') ? w : {};
@@ -2927,13 +2937,40 @@ function pingmeWebState() {
 function pingmeWebToken() { return String(pingmeWebState().token || ''); }
 function pingmeWebStatus() {
   const w = pingmeWebState();
-  return { configured: Boolean(w.token), email: String(w.email || ''), updatedAt: Number(w.updatedAt || 0) };
+  const token = String(w.token || '');
+  const iatMs = decodeJwtIat(token) * 1000;
+  const checkStatus = String(w.lastCheckStatus || (w.lastCheckOk === true ? 'ok' : (w.lastCheckOk === false ? 'invalid' : '')));
+  return {
+    configured: Boolean(token),
+    email: String(w.email || ''),
+    updatedAt: Number(w.updatedAt || 0),
+    tokenIssuedAt: iatMs,
+    tokenExpiresAt: iatMs ? iatMs + PINGME_WEB_TOKEN_TTL_MS : 0,
+    lastCheckAt: Number(w.lastCheckAt || 0),
+    lastCheckStatus: checkStatus,
+    lastCheckOk: checkStatus === 'ok',
+    lastError: String(w.lastError || '')
+  };
 }
 function savePingmeWebToken(token, email) {
   const cur = pingmeWebState();
-  const next = { token: String(token || ''), email: String(email || cur.email || ''), updatedAt: Date.now() };
+  const now = Date.now();
+  const next = Object.assign({}, cur, {
+    token: String(token || ''), email: String(email || cur.email || ''),
+    updatedAt: now, lastCheckAt: now, lastCheckStatus: 'ok', lastCheckOk: true, lastError: ''
+  });
   mutate((s) => { s.settings.pingmeWeb = next; });
   return next;
+}
+function markPingmeWebCheck(status, error) {
+  const cur = pingmeWebState();
+  if (!cur.token) return;
+  const st = status === 'ok' ? 'ok' : (status === 'invalid' ? 'invalid' : 'error');
+  const next = Object.assign({}, cur, {
+    lastCheckAt: Date.now(), lastCheckStatus: st, lastCheckOk: st === 'ok',
+    lastError: st === 'ok' ? '' : String(error || (st === 'invalid' ? '网页登录态已失效' : '登录状态检测失败'))
+  });
+  mutate((s) => { s.settings.pingmeWeb = next; });
 }
 function clearPingmeWebToken() {
   mutate((s) => { delete s.settings.pingmeWeb; });
@@ -2986,21 +3023,74 @@ async function pingmeWebFetch(pathname, opts) {
   const data = json && typeof json === 'object' ? (json.result !== undefined ? json.result : json) : null;
   return { status: resp.status, ok: resp.status >= 200 && resp.status < 300, retcode, retmsg, data, text, json };
 }
+/**
+ * 立即调用 /web/refreshToken 续期网页登录态并写回数据库。
+ * 返回 { ok, invalid, token, error }：invalid=true 表示 PingMe 明确判定登录态已失效（需要管理员重新登录）；
+ * 网络/接口临时异常时 invalid=false，保留登录态待下次重试。
+ */
+async function pingmeWebRefreshNow() {
+  const token = pingmeWebToken();
+  if (!token) return { ok: false, invalid: true, token: '', error: '尚未登录 PingMe 网页端' };
+  let r;
+  try {
+    r = await pingmeWebFetch('/refreshToken', { method: 'GET', token });
+  } catch (err) {
+    const msg = (err && err.message) || 'PingMe 网页接口请求失败';
+    markPingmeWebCheck('error', msg);
+    return { ok: false, invalid: false, token: '', error: msg };
+  }
+  const nt = r.ok && r.data && r.data.token ? String(r.data.token) : '';
+  if (nt) {
+    savePingmeWebToken(nt, pingmeWebState().email || '');
+    return { ok: true, invalid: false, token: nt, error: '' };
+  }
+  const invalid = r.status === 401 || r.retcode === 100012;
+  const msg = r.retmsg || (invalid ? '网页登录态已失效，请管理员在后台重新登录' : `PingMe 续期接口返回异常（HTTP ${r.status}）`);
+  markPingmeWebCheck(invalid ? 'invalid' : 'error', msg);
+  return { ok: false, invalid, token: '', error: msg };
+}
 /** token 超过 12 小时则调用 /web/refreshToken 续期并写回数据库；失败时返回原 token 由调用方处理 100012 */
 async function ensurePingmeWebToken() {
   const token = pingmeWebToken();
   if (!token) return '';
   const iat = decodeJwtIat(token);
   if (iat && Date.now() - iat * 1000 < PINGME_WEB_TOKEN_TTL_MS) return token;
+  const rf = await pingmeWebRefreshNow();
+  return rf.ok ? rf.token : token;
+}
+/** 后台定时保活：token 签发满 6 小时主动续期；若上次检测失效/异常，每个检查周期重试一次 */
+async function pingmeWebKeepAliveTick() {
+  if (pingmeWebKeepAliveRunning) return;
+  const token = pingmeWebToken();
+  if (!token) return;
+  const w = pingmeWebState();
+  const last = String(w.lastCheckStatus || (w.lastCheckOk === false ? 'invalid' : ''));
+  const iat = decodeJwtIat(token);
+  const age = iat ? Date.now() - iat * 1000 : PINGME_WEB_TOKEN_TTL_MS;
+  const retryFailed = last === 'invalid' || last === 'error';
+  if (age < PINGME_WEB_KEEPALIVE_AGE_MS && !retryFailed) return;
+  pingmeWebKeepAliveRunning = true;
   try {
-    const r = await pingmeWebFetch('/refreshToken', { method: 'GET', token });
-    const nt = r.ok && r.data && r.data.token ? String(r.data.token) : '';
-    if (nt) {
-      savePingmeWebToken(nt, pingmeWebState().email || '');
-      return nt;
-    }
-  } catch (err) { /* 续期失败则继续用旧 token 尝试，若已失效会返回 100012 */ }
-  return token;
+    const rf = await pingmeWebRefreshNow();
+    if (rf.ok) console.log(`[pingme-web] 网页登录自动续期成功（${pingmeWebState().email || '-'}）`);
+    else if (rf.invalid) console.warn(`[pingme-web] 网页登录已失效，请管理员在后台重新登录：${rf.error}`);
+    else console.warn(`[pingme-web] 网页登录自动续期失败（下个周期重试）：${rf.error}`);
+  } catch (err) {
+    console.warn('[pingme-web] 自动续期异常：', err && err.message ? err.message : err);
+  } finally {
+    pingmeWebKeepAliveRunning = false;
+  }
+}
+let pingmeWebKeepAliveTimer = null;
+let pingmeWebKeepAliveKickoff = null;
+let pingmeWebKeepAliveRunning = false;
+function initPingmeWebKeepAlive() {
+  if (pingmeWebKeepAliveTimer) return;
+  pingmeWebKeepAliveTimer = setInterval(() => { pingmeWebKeepAliveTick().catch(() => {}); }, PINGME_WEB_KEEPALIVE_TICK_MS);
+  if (pingmeWebKeepAliveTimer.unref) pingmeWebKeepAliveTimer.unref();
+  // 启动 1 分钟后先检查一次（服务重启后若 token 已到龄会立即续期）
+  pingmeWebKeepAliveKickoff = setTimeout(() => { pingmeWebKeepAliveTick().catch(() => {}); }, 60 * 1000);
+  if (pingmeWebKeepAliveKickoff.unref) pingmeWebKeepAliveKickoff.unref();
 }
 /** 等待号码重新出现在上游有效列表（恢复后 getNumberList 回查） */
 async function waitPingmeNumberRestored(phone, maxTries, delayMs) {
@@ -3912,11 +4002,8 @@ async function handleRestore(req, res) {
         if (r.status === 401 || r.retcode === 100012) {
           webExpired = true;
           if (attempt === 0) {
-            try {
-              const rf = await pingmeWebFetch('/refreshToken', { method: 'GET', token: tokenNow });
-              const nt = rf.ok && rf.data && rf.data.token ? String(rf.data.token) : '';
-              if (nt) { savePingmeWebToken(nt, pingmeWebState().email || ''); tokenNow = nt; webExpired = false; continue; }
-            } catch (err) { /* refresh 失败，直接回退 */ }
+            const rf = await pingmeWebRefreshNow();
+            if (rf.ok && rf.token) { tokenNow = rf.token; webExpired = false; continue; }
           }
           break;
         }
@@ -4290,6 +4377,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/pingme-web/send-code': async () => handleAdminPingmeWebSendCode(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/login': async () => handleAdminPingmeWebLogin(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/logout': async () => handleAdminPingmeWebLogout(req, res),
+    'POST /api/admin/pingme-web/check': async () => handleAdminPingmeWebCheck(req, res),
     'POST /api/admin/alipay/test': () => handleAdminAlipayTest(req, res),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
     'POST /api/admin/crypto/rate': async () => handleAdminCryptoRate(req, res),
@@ -4383,6 +4471,7 @@ function listenOn(port, attempt) {
     console.log('');
     initPriceScheduler();
     initCryptoPoller();
+    initPingmeWebKeepAlive();
   });
 }
 ensureAdminSeed();

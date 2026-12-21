@@ -438,11 +438,27 @@
   function pingmeWebHtml(pw) {
     const sw = state.pingmeWeb || {};
     if (pw && pw.configured) {
-      return `<div class="panel"><h2>PingMe 网页端登录（恢复号码） ${tag('已登录', 'ok')}</h2>
-        <p class="hint">已登录账号：<b>${esc(pw.email || '—')}</b>　更新于：<b>${pw.updatedAt ? fmtTime(pw.updatedAt) : '—'}</b><br>
-        用户在「订阅记录」点「恢复号码」时，服务端会调用 PingMe 网页端恢复接口 <code>/web/reSubVerificationCodePhone</code>（与网页端手动点恢复完全一致）；token 超过 12 小时自动调用 <code>/web/refreshToken</code> 续期，无需重启服务。</p>
-        <div class="toolbar"><button class="btn sm" data-action="pingme-web-logout">退出 PingMe 网页登录</button></div>
-        <p class="hint">退出后恢复号码只会回退用第三方 lockNumber（对已被上游释放的号码会失败，提示「该号码已过期或无法恢复」），一般无需退出。</p>
+      const check = String(pw.lastCheckStatus || (pw.lastCheckOk === true ? 'ok' : (pw.lastCheckOk === false ? 'invalid' : '')));
+      const invalid = check === 'invalid';
+      const warn = check === 'error';
+      const headTag = invalid ? tag('登录已失效，请重新登录', 'bad') : (warn ? tag('检测异常', 'bad') : tag('已登录', 'ok'));
+      const checkText = invalid
+        ? `<b style="color:var(--bad,#e07a6a)">已失效</b>${pw.lastError ? '（' + esc(pw.lastError) + '）' : ''}，请点击「重新登录」用 PingMe 主账号重新登录`
+        : (warn
+          ? `<b style="color:var(--bad,#e07a6a)">异常</b>${pw.lastError ? '（' + esc(pw.lastError) + '）' : ''}，服务端会自动重试；也可点击「立即检测登录状态」手动复查`
+          : (pw.lastCheckAt ? '<b style="color:var(--good,#5fb87a)">正常</b>' : '尚未检测'));
+      return `<div class="panel"><h2>PingMe 网页端登录（恢复号码） ${headTag}</h2>
+        <p class="hint">已登录账号：<b>${esc(pw.email || '—')}</b><br>
+        登录 / 最近一次续期：<b>${pw.updatedAt ? fmtTime(pw.updatedAt) : '—'}</b>　Token 签发：<b>${pw.tokenIssuedAt ? fmtTime(pw.tokenIssuedAt) : '—'}</b>　预计有效期至：<b>${pw.tokenExpiresAt ? fmtTime(pw.tokenExpiresAt) : '—'}</b><br>
+        最近检测：<b>${pw.lastCheckAt ? fmtTime(pw.lastCheckAt) + ' ' : ''}</b>${checkText}<br>
+        服务端每 6 小时自动调用 <code>/web/refreshToken</code> 保活续期（重启服务后 1 分钟也会检查一次），恢复时若遇登录失效还会自动续期重试一次；正常情况下无需重新登录。<br>
+        用户在「订阅记录」点「恢复号码」时，服务端调用 PingMe 网页端恢复接口 <code>/web/reSubVerificationCodePhone</code>（与网页端手动点恢复完全一致）。</p>
+        <div class="toolbar">
+          <button class="btn primary" data-action="pingme-web-check">立即检测登录状态</button>
+          <button class="btn sm" data-action="pingme-web-relogin">重新登录</button>
+          <button class="btn sm" data-action="pingme-web-logout">退出 PingMe 网页登录</button>
+        </div>
+        <p class="hint">「立即检测登录状态」会调用续期接口实测当前登录态：有效则顺带刷新 token；失效或异常会如实显示原因。退出/重新登录后恢复号码只会回退用第三方 lockNumber（对已被上游释放的号码会失败，提示「该号码已过期或无法恢复」）。</p>
       </div>`;
     }
     const captchaBox = sw.svg
@@ -802,6 +818,16 @@
         state.pingmeWeb = { captchaId: '', svg: '', email: '' };
         await render();
         toast('已退出 PingMe 网页登录', 'good');
+      } else if (action === 'pingme-web-check') {
+        const d = await api('/api/admin/pingme-web/check', { method: 'POST', body: {} });
+        await render();
+        if (d.valid) toast('登录状态正常，已完成一次续期刷新', 'good');
+        else toast('登录状态检测：' + (d.error || (d.invalid ? '登录已失效，请重新登录' : '检测异常')), 'bad');
+      } else if (action === 'pingme-web-relogin') {
+        await api('/api/admin/pingme-web/logout', { method: 'POST', body: {} });
+        state.pingmeWeb = { captchaId: '', svg: '', email: '' };
+        await render();
+        toast('已退出旧登录态，请在下方用 PingMe 主账号重新登录', 'good');
       } else if (action === 'refresh-pingme-callback') {
         await render();
         toast('已刷新回调状态', 'good');
