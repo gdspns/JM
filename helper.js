@@ -98,6 +98,8 @@
       quoteLoading: '正在获取该项目价格…',
       quoteLock: '获取号码',
       quoteFree: '免费',
+      quoteFirstSms: '首条短信',
+      quoteNextSms: '后续每条',
       quoteSms: '每条短信',
       quoteSub: '订阅月租（可选）',
       quotePerSms: '/ 条',
@@ -105,8 +107,8 @@
       quoteBadgeExact: '项目当前价',
       quoteBadgeRef: '参考价',
       quoteBadgeBase: '基础参考价',
-      quoteNoteExact: '按该项目已同步价格计算；最终以获取号码后显示的单价为准。',
-      quoteNoteRef: '该项目暂无历史成交价，按基础价估算；获取号码后会按实际单价计费并显示。',
+      quoteNoteExact: '按该项目已同步的首条/后续短信价与月租计算；最终以获取号码后显示的单价为准。',
+      quoteNoteRef: '该项目暂无历史成交价，首条短信、后续短信与月租按基础价估算；获取号码后按实际单价计费并显示。',
       quoteError: '暂时无法获取该项目价格，获取号码后会显示实际单价。',
       btnLock: '获取号码',
       btnLocking: '获取中…',
@@ -348,6 +350,8 @@
       quoteLoading: 'Loading price for this project…',
       quoteLock: 'Get number',
       quoteFree: 'Free',
+      quoteFirstSms: 'First SMS',
+      quoteNextSms: 'Each additional',
       quoteSms: 'Per SMS',
       quoteSub: 'Monthly subscription (optional)',
       quotePerSms: '/ SMS',
@@ -355,8 +359,8 @@
       quoteBadgeExact: 'Current project price',
       quoteBadgeRef: 'Reference price',
       quoteBadgeBase: 'Base reference',
-      quoteNoteExact: 'Calculated from the latest synced price for this project; the final rate shown after getting a number applies.',
-      quoteNoteRef: 'No recent price for this project yet; estimated from the base rate. The actual rate is shown and charged after getting a number.',
+      quoteNoteExact: 'Based on the synced first/additional SMS price and monthly fee for this project; the final rate shown after getting a number applies.',
+      quoteNoteRef: 'No recent price for this project yet; first SMS, additional SMS and monthly fee are estimated from base rates. The actual rates are shown and charged after getting a number.',
       quoteError: 'Unable to load the price right now; the actual rate will be shown after getting a number.',
       btnLock: 'Get Number',
       btnLocking: 'Getting…',
@@ -2056,19 +2060,20 @@
           '<span class="lock-quote-badge' + (d.source === 'exact' ? ' is-exact' : '') + '">' + esc(badge) + '</span>' +
         '</div>' +
         '<div class="lock-quote-item"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteSms')) + '</span><strong>' + esc(d.smsText || '—') + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>' +
+        '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.firstSmsText || '—') + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.smsText || '—') + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>' +
         '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.subText || '—') + '<small>' + esc(t('quotePerMonth')) + '</small></strong></div>' +
         '<p class="lock-quote-note">' + esc(note) + '</p>' +
       '</div>';
   }
   function ensureQuote(force) {
-    if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
-    if (!isConfigured()) { updateQuoteDom(); return; }
     const app = resolveQuoteApp(state.lastApp || '');
     const country = state.lastCountry || 'US';
-    if (!app) { state.quote = null; updateQuoteDom(); return; }
-    const key = quoteKeyFor(app, country);
-    if (!force && state.quote && state.quote.key === key) { updateQuoteDom(); return; }
+    const key = app ? quoteKeyFor(app, country) : '';
+    // 同一项目/国家已有报价或正在请求（含尚未触发的防抖定时器）时直接复用，不能清掉定时器，否则会一直转圈
+    if (!force && app && state.quote && state.quote.key === key) { updateQuoteDom(); return; }
+    if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
+    if (!isConfigured() || !app) { state.quote = null; updateQuoteDom(); return; }
     const seq = ++state.quoteSeq;
     state.quote = { key: key, loading: true };
     updateQuoteDom();
@@ -2174,14 +2179,17 @@
       if (!masked && Number(r.lockFeeFen) > 0 && r.lockFeeText) {
         meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>' + esc(r.lockFeeText) + '</strong></span>';
       }
+      if (!masked && r.firstSmsFeeText) {
+        meta += '<span>' + esc(t('quoteFirstSms')) + sep() + '<strong>' + esc(r.firstSmsFeeText) + '</strong></span>';
+      }
       if (!masked && r.smsFeeText) {
-        meta += '<span>' + esc(t('quoteSms')) + sep() + '<strong>' + esc(r.smsFeeText) + ' ' + esc(t('quotePerSms')) + '</strong></span>';
+        meta += '<span>' + esc(t('quoteNextSms')) + sep() + '<strong>' + esc(r.smsFeeText) + ' ' + esc(t('quotePerSms')) + '</strong></span>';
       }
       if (!masked && r.subFeeText) {
         meta += '<span>' + esc(t('walletPriceSub')) + sep() + '<strong>' + esc(r.subFeeText) + ' ' + esc(t('quotePerMonth')) + '</strong></span>';
       }
       if (masked) {
-        const feeText = r.smsFeeText || (state.status && state.status.prices && state.status.prices.smsText) || '';
+        const feeText = r.firstSmsFeeText || r.smsFeeText || (state.status && state.status.prices && (state.status.prices.firstSmsText || state.status.prices.smsText)) || '';
         const balText = '¥' + (Number(r.balanceFen || 0) / 100).toFixed(2);
         resultHtml +=
           '<div class="lock-result is-unfunded">' +
@@ -2817,6 +2825,8 @@
       maskedNumber: d.maskedNumber || '',
       masked: masked,
       canReceive: d.canReceive !== false,
+      firstSmsFeeFen: d.firstSmsFeeFen,
+      firstSmsFeeText: d.firstSmsFeeText,
       smsFeeFen: d.smsFeeFen,
       smsFeeText: d.smsFeeText,
       subFeeFen: d.subFeeFen,

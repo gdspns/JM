@@ -98,8 +98,9 @@ const MAX_MESSAGES_TOTAL = 20000;
 const CODE_TTL_MS = 5 * 60 * 1000;
 // 站内售价 = PingMe 原价（美元 × 汇率）+ 后台加价；上游未返回某号码原价时的兜底估算
 const DEFAULT_USD_RATE = 7.2;
-const DEFAULT_CODE_RATE_USD = 0.1;
-const DEFAULT_SUB_RENT_USD = 0.5;
+const DEFAULT_FIRST_SMS_USD = 0.5; // lockNumber 返回的首条短信价（未记录过时参考 PingMe 文档示例 0.5）
+const DEFAULT_CODE_RATE_USD = 0.1; // getNumberList.codeRate：后续每条短信价
+const DEFAULT_SUB_RENT_USD = 0.5;  // getNumberList.subRent：续订月费
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -718,7 +719,12 @@ function numberBaseUsd(rec, keys, fallback) {
   }
   return fallback;
 }
-/** 某号码每条短信的站内售价（分）= codeRate 原价 × 汇率 + priceSms 加价 */
+/** 某号码「首条短信」的站内售价（分）= PingMe lockNumber.price 原价 × 汇率 + priceSms 加价 */
+function firstSmsFeeForRecord(rec) {
+  const baseUsd = numberBaseUsd(rec, ['lockPriceUsd'], DEFAULT_FIRST_SMS_USD);
+  return usdToFen(baseUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
+}
+/** 某号码「后续每条短信」的站内售价（分）= codeRate 原价 × 汇率 + priceSms 加价 */
 function smsFeeForRecord(rec) {
   const baseUsd = numberBaseUsd(rec, ['codeRateUsd'], DEFAULT_CODE_RATE_USD);
   return usdToFen(baseUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
@@ -731,8 +737,9 @@ function subFeeForRecord(rec) {
 /** 给前端展示的参考资费：用户当前持有号码的最低售价；没有号码时按兜底原价计算 */
 function displayFeesForUser(userId) {
   const recs = userId ? db.numbers.filter((n) => n.ownerId === userId && n.to === null) : [];
-  if (!recs.length) return { smsFen: smsFeeForRecord(null), subFen: subFeeForRecord(null) };
+  if (!recs.length) return { firstSmsFen: firstSmsFeeForRecord(null), smsFen: smsFeeForRecord(null), subFen: subFeeForRecord(null) };
   return {
+    firstSmsFen: Math.min.apply(null, recs.map((n) => firstSmsFeeForRecord(n))),
     smsFen: Math.min.apply(null, recs.map((n) => smsFeeForRecord(n))),
     subFen: Math.min.apply(null, recs.map((n) => subFeeForRecord(n)))
   };
@@ -768,19 +775,34 @@ function rememberUpstreamPricing(numbers, ownerId, app) {
     }
   });
 }
-/** 锁定新号码后尽力回查一次 getNumberList，拿到该号码真实的 codeRate / subRent */
-async function hydrateNumberPricing(rec, app) {
-  if (!rec || !pingmeConfigured()) return;
-  try {
-    const scope = app || rec.app || '';
-    const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app: scope } });
-    const numbers = normalizeNumberList(result);
-    if (!numbers.length) return;
-    syncOwnedNumbers(numbers, scope);
-    rememberUpstreamPricing(numbers, rec.ownerId, scope);
-  } catch (err) {
-    console.warn('[pricing] 读取 PingMe 原价失败：', err && err.message ? err.message : err);
+function hasUpstreamPricing(rec) {
+  return !!(rec && (rec.codeRateUsd !== undefined || rec.subRentUsd !== undefined || rec.monthRentUsd !== undefined));
+}
+/**
+ * 锁定新号码后回查 getNumberList，拿到该号码真实的 codeRate / subRent。
+ * 上游刚锁号时列表可能尚未包含新号码，支持重试并返回是否已拿到价格。
+ */
+async function hydrateNumberPricing(rec, app, opts) {
+  if (!rec || !pingmeConfigured()) return false;
+  const tries = Math.max(1, Number(opts && opts.retries) || 1);
+  const delayMs = Math.max(0, Number(opts && opts.delay) || 0);
+  const scope = app || rec.app || '';
+  for (let i = 0; i < tries; i++) {
+    try {
+      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app: scope } });
+      const numbers = normalizeNumberList(result);
+      if (numbers.length) {
+        syncOwnedNumbers(numbers, scope);
+        rememberUpstreamPricing(numbers, rec.ownerId, scope);
+      }
+      const fresh = db.numbers.find((n) => n.id === rec.id);
+      if (hasUpstreamPricing(fresh)) return true;
+    } catch (err) {
+      console.warn('[pricing] 读取 PingMe 原价失败：', err && err.message ? err.message : err);
+    }
+    if (i < tries - 1 && delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
+  return false;
 }
 
 function handleBillingSummary(req, res) {
@@ -794,6 +816,7 @@ function handleBillingSummary(req, res) {
     arrears: !!user.arrears,
     prices: {
       lockFen: 0, lockText: fenYuan(0),
+      firstSmsFen: fees.firstSmsFen, firstSmsText: fenYuan(fees.firstSmsFen),
       subFen: fees.subFen, subText: fenYuan(fees.subFen),
       smsFen: fees.smsFen, smsText: fenYuan(fees.smsFen)
     },
@@ -1911,6 +1934,7 @@ function quoteForApp(app, countryCode) {
   const key = String(app || '').trim().toLowerCase();
   const cc = String(countryCode || '').trim().toUpperCase();
   const hasPricing = (n) => n && (
+    (n.lockPriceUsd !== undefined && n.lockPriceUsd !== null) ||
     (n.codeRateUsd !== undefined && n.codeRateUsd !== null) ||
     (n.subRentUsd !== undefined && n.subRentUsd !== null) ||
     (n.monthRentUsd !== undefined && n.monthRentUsd !== null)
@@ -1930,22 +1954,28 @@ function quoteForApp(app, countryCode) {
     }
     return null;
   };
+  const firstPick = pick(exact, ['lockPriceUsd']) || pick(rest, ['lockPriceUsd']);
   const smsPick = pick(exact, ['codeRateUsd']) || pick(rest, ['codeRateUsd']);
   const subPick = pick(exact, ['subRentUsd', 'monthRentUsd']) || pick(rest, ['subRentUsd', 'monthRentUsd']);
+  const picks = [firstPick, smsPick, subPick].filter(Boolean);
   const merged = {};
+  if (firstPick) merged.lockPriceUsd = firstPick.v;
   if (smsPick) merged.codeRateUsd = smsPick.v;
   if (subPick) merged.subRentUsd = subPick.v;
+  const firstSmsFen = firstSmsFeeForRecord(merged);
   const smsFen = smsFeeForRecord(merged);
   const subFen = subFeeForRecord(merged);
   let source = 'default';
-  if (smsPick || subPick) source = 'app';
-  if ((smsPick && exact.includes(smsPick.n)) || (subPick && exact.includes(subPick.n))) source = 'exact';
-  const pricedAt = Math.max(smsPick ? Number(smsPick.n.pricingAt || smsPick.n.from || 0) : 0, subPick ? Number(subPick.n.pricingAt || subPick.n.from || 0) : 0);
+  if (picks.length) source = 'app';
+  if (picks.some((p) => exact.includes(p.n))) source = 'exact';
+  const pricedAt = Math.max.apply(null, [0].concat(picks.map((p) => Number(p.n.pricingAt || p.n.from || 0))));
   return {
     ok: true, app: String(app || '').trim(), countryCode: cc,
     lockFen: 0, lockText: fenYuan(0),
+    firstSmsFen, firstSmsText: fenYuan(firstSmsFen),
     smsFen, smsText: fenYuan(smsFen),
     subFen, subText: fenYuan(subFen),
+    hasFirst: !!firstPick, hasSms: !!smsPick, hasSub: !!subPick,
     source, pricedAt
   };
 }
@@ -1992,7 +2022,10 @@ function bindNumber(phone, app, ownerId, countryCode) {
 }
 /** 结合当前余额生成「获取号码」返回体：余额不足只给打码号码，绝不返回完整号码 */
 function buildLockView(rec, user, extra) {
-  const gate = smsGate(user, smsFeeForRecord(rec));
+  const firstFee = firstSmsFeeForRecord(rec);
+  const smsFee = smsFeeForRecord(rec);
+  const nextFee = nextSmsFeeForRecord(rec);
+  const gate = smsGate(user, nextFee);
   const subFee = subFeeForRecord(rec);
   const lockFee = 0; // 获取号码固定免费（号码不好用可重新获取）
   const view = {
@@ -2003,8 +2036,10 @@ function buildLockView(rec, user, extra) {
     canReceive: !gate.gated,
     maskedNumber: maskPhoneNumber(rec.phone),
     number: gate.gated ? null : ('+' + rec.phone),
-    smsFeeFen: gate.fee,
-    smsFeeText: fenYuan(gate.fee),
+    firstSmsFeeFen: firstFee,
+    firstSmsFeeText: fenYuan(firstFee),
+    smsFeeFen: smsFee,
+    smsFeeText: fenYuan(smsFee),
     subFeeFen: subFee,
     subFeeText: fenYuan(subFee),
     balanceFen: gate.balance,
@@ -2013,7 +2048,8 @@ function buildLockView(rec, user, extra) {
     chargedFen: lockFee
   };
   if (gate.gated) {
-    view.message = `余额不足，无法接收短信：每条短信 ${fenYuan(gate.fee)}，当前余额 ${fenYuan(gate.balance)}，充值后即可查看完整号码并接收短信`;
+    const feeLabel = rec && recordHasMessages(rec) ? `每条短信 ${fenYuan(gate.fee)}` : `首条短信 ${fenYuan(gate.fee)}`;
+    view.message = `余额不足，无法接收短信：${feeLabel}，当前余额 ${fenYuan(gate.balance)}，充值后即可查看完整号码并接收短信`;
   }
   return Object.assign(view, extra || {});
 }
@@ -2080,6 +2116,56 @@ function ownerNumberRecordForMessage(m, userId) {
   const recs = findNumberRecords(m && m.to).filter((n) => n.ownerId === userId);
   if (!recs.length) return null;
   return recs.find((n) => n.to === null) || recs.slice().sort((a, b) => (b.from || 0) - (a.from || 0))[0];
+}
+function messageTs(m) {
+  const t = Number(m && m.receivedAt);
+  if (t > 0) return t;
+  const p = Date.parse(String((m && m.time) || ''));
+  return Number.isFinite(p) ? p : 0;
+}
+function messageToRecord(m, rec) {
+  const to = normPhone(m && m.to), p = normPhone(rec && rec.phone);
+  if (!to || !p) return false;
+  if (to === p) return true;
+  return (p.length >= 8 && to.endsWith(p)) || (to.length >= 8 && p.endsWith(to)) || (p.length >= 9 && to.endsWith(p.slice(-9)));
+}
+/** 该号码在这段使用期内是否已收到过短信（用于判断下一条短信是首条还是后续） */
+function recordHasMessages(rec) {
+  if (!rec) return false;
+  const from = Number(rec.from || 0);
+  const to = rec.to === null || rec.to === undefined ? Infinity : Number(rec.to);
+  return db.messages.some((m) => {
+    if (m.ownerId !== rec.ownerId || !messageToRecord(m, rec)) return false;
+    const ts = messageTs(m);
+    return ts >= from && ts <= to;
+  });
+}
+/** 一条短信是否是所属号码的第一条短信（按时间最早判断，与扣费先后无关） */
+function isFirstMessageForRecord(m, rec) {
+  if (!m || !rec) return false;
+  const from = Number(rec.from || 0);
+  const to = rec.to === null || rec.to === undefined ? Infinity : Number(rec.to);
+  let earliest = null, earliestTs = Infinity;
+  for (const x of db.messages) {
+    if (x.ownerId !== rec.ownerId || !messageToRecord(x, rec)) continue;
+    const ts = messageTs(x);
+    if (ts < from || ts > to) continue;
+    if (ts < earliestTs || (ts === earliestTs && (!earliest || String(x.id) < String(earliest.id)))) {
+      earliest = x; earliestTs = ts;
+    }
+  }
+  return !earliest || earliest.id === m.id;
+}
+/** 一条短信的售价：所属号码的首条短信与后续每条分别计价 */
+function smsFeeForMessage(m, userId) {
+  const rec = ownerNumberRecordForMessage(m, userId);
+  if (!rec) return smsFeeForRecord(null);
+  return isFirstMessageForRecord(m, rec) ? firstSmsFeeForRecord(rec) : smsFeeForRecord(rec);
+}
+/** 该号码下一条短信的售价：还没收到过短信按首条价，收到过按后续每条价 */
+function nextSmsFeeForRecord(rec) {
+  if (!rec) return firstSmsFeeForRecord(null);
+  return recordHasMessages(rec) ? smsFeeForRecord(rec) : firstSmsFeeForRecord(rec);
 }
 function resolveMessageOwner(phone, time) {
   const recs = findNumberRecords(phone);
@@ -2160,7 +2246,7 @@ function handleStatus(req, res) {
     captchaRequired: CONFIG.compliance.captchaRequired,
     mailDriver: mailer.getConfig().driver,
     prices: {
-      lockText: fenYuan(0), subText: fenYuan(fees.subFen), smsText: fenYuan(fees.smsFen)
+      lockText: fenYuan(0), firstSmsText: fenYuan(fees.firstSmsFen), subText: fenYuan(fees.subFen), smsText: fenYuan(fees.smsFen)
     }
   });
 }
@@ -2187,7 +2273,7 @@ async function handleLock(req, res) {
     // 复用旧号码必须带完整号码；余额不足该号码的短信费时直接拦截，既提示充值也避免被用来试探号码
     const reusePhone = normPhone(number);
     const reuseRec = activeOwnerRecord(reusePhone);
-    const gate = smsGate(user, smsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
+    const gate = smsGate(user, nextSmsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
     if (gate.gated) throw insufficientSmsError(gate);
     assertGuessAllowed(user.id);
     const phone = reusePhone;
@@ -2209,16 +2295,27 @@ async function handleLock(req, res) {
     recordLockUse(rec && rec.id);
     releaseSupersededNumbers(user.id, app, phone);
   }
-  // 记录 PingMe 本次锁号原价（仅作成本记录，站内获取号码仍免费）
+  // 记录 PingMe 首条短信原价（lockNumber.price）：新号码写入；复用旧号码保留首次记录
   const lockPriceUsd = result ? parseUsdPrice(result.price) : null;
   if (lockPriceUsd !== null) {
     mutate((s) => {
       const r = s.numbers.find((n) => n.id === rec.id);
-      if (r) { r.lockPriceUsd = lockPriceUsd; r.lockPriceText = String(result.price); }
+      if (!r) return;
+      if (!number || r.lockPriceUsd === undefined || r.lockPriceUsd === null) {
+        r.lockPriceUsd = lockPriceUsd;
+        r.lockPriceText = String(result.price);
+      }
     });
   }
-  // 回查该号码在 PingMe 的 codeRate / subRent，按号码计算最终售价
-  await hydrateNumberPricing(rec, app);
+  // 回查该号码在 PingMe 的 codeRate / subRent，按号码计算最终售价；刚锁号列表可能延迟，后台再补查
+  const pricedOk = await hydrateNumberPricing(rec, app);
+  if (!pricedOk) {
+    const timer = setTimeout(() => {
+      const latest = db.numbers.find((n) => n.id === rec.id);
+      if (latest && latest.to === null) hydrateNumberPricing(latest, app, { retries: 3, delay: 900 });
+    }, 1200);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
   const pricedRec = db.numbers.find((n) => n.id === rec.id) || rec;
   audit(user.id, 'lock', `获取号码 ${phone} / ${app}`, req);
   const fresh = walletOf(user.id) || user;
@@ -2248,11 +2345,14 @@ async function handleNumbers(req, res, url) {
     const rec = p ? activeOwnerRecord(p) : null;
     if (!rec || rec.ownerId !== user.id) continue;
     const fee = smsFeeForRecord(rec);
+    const firstFee = firstSmsFeeForRecord(rec);
     const subFee = subFeeForRecord(rec);
-    const gate = smsGate(user, fee);
+    const gate = smsGate(user, nextSmsFeeForRecord(rec));
     const copy = Object.assign({}, item);
     const maskedText = maskPhoneNumber(p);
     copy.id = rec.id;
+    copy.firstSmsFeeFen = firstFee;
+    copy.firstSmsFeeText = fenYuan(firstFee);
     copy.smsFeeFen = fee;
     copy.smsFeeText = fenYuan(fee);
     copy.subFeeFen = subFee;
@@ -2350,11 +2450,11 @@ function handleMessages(req, res, url) {
     if (app && String(m.app || '') !== app) return false;
     return true;
   };
-  // 每条短信按所属号码的售价计费：PingMe codeRate 原价 × 汇率 + priceSms 加价
+  // 短信按所属号码计价：首条短信按 lockNumber.price 原价，后续每条按 codeRate 原价，均叠加 priceSms 加价
   const feeCache = new Map();
   const feeOf = (m) => {
     const key = String(m.id);
-    if (!feeCache.has(key)) feeCache.set(key, smsFeeForRecord(ownerNumberRecordForMessage(m, user.id)));
+    if (!feeCache.has(key)) feeCache.set(key, smsFeeForMessage(m, user.id));
     return feeCache.get(key);
   };
   // 已付费凭证：新模型为 m.charged；旧模型在回调时已扣费但没有标记，用流水 ref 兼容识别，避免重复扣费
