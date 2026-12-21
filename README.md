@@ -46,6 +46,8 @@ node server.js           # 默认 http://127.0.0.1:3000
 > 支付宝商户参数（应用 APPID、应用私钥、支付宝公钥、正式/沙箱模式、回调地址）推荐直接在 `/admin.html` 的「邮件与支付」页面填写并保存：配置写入数据库 `jm_settings` 表，保存后即时生效、无需重启，后台接口只返回掩码与「已保存」标记，绝不下发明文密钥。`.env` 中的 `ALIPAY_*` 仅作为数据库未填写时的兜底。
 >
 > 邮件通道同理：在后台「邮件与支付」选择 `console` / `smtp` / `webhook`，填写发件人、SMTP 或 Webhook 参数并保存，配置写入 `jm_settings` 的 `mail` 字段；密码与 Token 不回传浏览器，留空表示不修改，保存后可直接点「发送测试邮件」验证。`.env` 中的 `MAIL_*` / `SMTP_*` 仅作兜底。
+>
+> 虚拟币收款（TRX / USDT-TRC20 / USDT-BEP20）在后台「邮件与支付 → 虚拟币收款」配置收款地址、汇率模式、手动兜底汇率与手续费，写入 `jm_settings.crypto`；最后一次成功的币安汇率存在 `jm_settings.cryptoLastRates`。以下环境变量仅用于测试/私有节点覆盖（一般不用填）：`BINANCE_P2P_URL`、`BINANCE_PRODUCT_URL`、`BINANCE_SPOT_URL`、`BINANCE_SPOT_FALLBACK_URL`、`TRON_API_BASE`、`BSC_RPC_URL` / `BSC_RPC_URLS`、`BSC_CONFIRMATIONS`（默认 12）、`CRYPTO_HTTP_FALLBACK=0`（关闭 Node fetch 失败时的系统 curl 回退）。
 
 ## 已实现的营业化能力
 
@@ -62,8 +64,17 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 扫码充值走 `alipay.trade.precreate`（当面付），并按二维码轮询查单自动入账；「手机直付」与降级二维码统一使用手机网站支付 `alipay.trade.wap.pay`（电脑/手机浏览器均可打开，不依赖未签约的电脑网站支付）。
 - 价格与额度可由管理员在运行时调整，无需改代码。
 
+### 虚拟币收款（TRX / USDT-TRC20 / USDT-BEP20）
+- 参考 `gdspns/djs-faka` 的虚拟币收款实现：用户下单后获得「收款地址二维码 + 应付币额 + 含手续费的实际提币数量」，转账后服务端自动核对链上到账并入账，全程只读查询，**不需要私钥/助记词**。
+- 汇率：优先币安实时价——USDT/CNY 取币安 P2P（`p2p.binance.com`）买一价中位数，失败回退币安产品汇率接口；TRX/CNY = 币安现货 TRX/USDT × USDT/CNY；缓存 10 分钟。实时获取失败时依次回退「最后一次成功的币安实时汇率」→「后台手填的兜底汇率」（后台手动保存配置时，兜底汇率留空会自动填入最后一次实时汇率）。
+- 防撞单：每笔订单在人民币「分位」随机加 0.01~0.09 元（`x.xx` 尾数，如 ¥50.00 → ¥50.03），再按汇率换算成 6 位小数（截断）的币额，并避开 48 小时内同方式未完成订单已占用的金额；用户余额仍按订单人民币金额入账。
+- 手续费：后台每种方式可配网络手续费（默认 BEP20 `0.01 USDT`、TRC20 `2 USDT`、TRX `2 TRX`），用户收银台显示「应付币额」与「实际提币数量 = 应付 + 手续费」，二维码下方的**币安购买与提币教程**按当前订单金额动态生成（5 步，含网络与手续费说明），支持中/英文。
+- 链上校验：TRON 走 TronGrid（TRX `TransferContract` 金额按 SUN 校验；TRC20 校验合约 `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`、收款地址与 `value`）；BSC 走 JSON-RPC `eth_blockNumber` + `eth_getLogs` 扫 USDT 合约 `0x55d398326f99059fF775485246999027B3197955` 的 Transfer 事件，默认 12 个确认、区块游标断点续扫。到账金额必须与订单应付币额完全一致才入账，同一笔链上交易不可重复入账。
+- 自动到账：后台每 15 秒轮询 48 小时内待支付的虚拟币订单；用户收银台每 5 秒查询一次；后台「充值订单」可「链上查单 / 确认到账 / 拒绝 / 删除」，确认前也会先查链上；删除未完成订单前先查链上，已到账则入账并拒绝删除（409）。
+- 后台「邮件与支付 → 虚拟币收款」支持三种方式独立开关、收款地址校验（TRON `T` 开头 34 位 / BSC `0x` 开头 40 位十六进制）、汇率模式（实时/手动）、兜底汇率、手续费、TronGrid API Key（可选，不回显）、BSC RPC 节点（可选，需 https）、「刷新币安汇率」与「用最后一次实时汇率填入兜底汇率」。
+
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单、流水对账与 CSV 导出、审计日志、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件与支付宝配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单/虚拟币链上查单、流水对账与 CSV 导出、审计日志、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
 
 ### Supabase 分表数据库（生产使用）
 1. 在 Supabase 控制台 **SQL Editor** 执行 `supabase/schema.sql`（可重复执行），创建所有业务表并开启 RLS（无策略，公开密钥无法读写）。
@@ -185,9 +196,9 @@ server {
 - `GET /api/auth/captcha` 图形验证码；`POST /api/auth/send-code` 发送邮箱验证码（用途 register/reset/verify）
 - `POST /api/auth/register`（邮箱验证码 + 图形验证码 + 同意协议）、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
-- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码）
-- `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单，确认后入账；前端支付弹窗每 3 秒自动轮询到账并刷新余额）
-- `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，已付款会自动入账并拒绝删除，未付款则尝试关闭交易后删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）
+- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual|crypto`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码；虚拟币传 `method: "crypto"` + `cryptoMethod: "trx|usdt_trc20|usdt_bep20"`，返回 `order.crypto` 含 `payableFen/payableCnyText/coinAmount/sendAmount/feeCoin/rateCnyPerCoin/rateSource/address/networkLabel` 等）
+- `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单；虚拟币订单查链上到账并自动入账；前端支付弹窗支付宝每 3 秒、虚拟币每 5 秒轮询到账并刷新余额）
+- `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，虚拟币订单先查链上，已付款会自动入账并拒绝删除，未付款则支付宝尝试关闭交易/虚拟币直接删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）
 - `GET /api/pingme/status`、`GET /api/pingme/quote?app=&countryCode=`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
 
 ### 回调
@@ -201,8 +212,10 @@ server {
 - `GET /api/admin/admins`、`POST /api/admin/admins`（新增管理员）、`POST /api/admin/admins/reset-password`、`POST /api/admin/admins/status`（启用/停用）
 - `GET /api/admin/overview`、`GET /api/admin/config`（邮件/支付/PingMe 配置状态，密钥不下发）
 - `GET /api/admin/users`、`/orders`、`/ledger`、`/audit`
-- `POST /api/admin/order/confirm`、`/order/reject`（仅人工订单，body `{orderId}`）
-- `POST /api/admin/order/query`（支付宝官方查单，body `{orderId}`）
+- `POST /api/admin/order/confirm`、`/order/reject`（人工订单与虚拟币待支付订单可用；虚拟币确认前会先查链上，命中则按链上交易入账；支付宝订单不可人工确认，body `{orderId}`）
+- `POST /api/admin/order/query`（支付宝官方查单或虚拟币链上查单，body `{orderId}`，返回 `paid/tradeStatus/order/crypto`）
+- `POST /api/admin/crypto/rate`（立即刷新币安实时汇率 USDT/CNY 与 TRX/USDT，写入 `jm_settings.cryptoLastRates` 并返回 `rates` 与 `crypto` 状态；失败返回 502 `crypto_rate_failed`）
+- `POST /api/admin/settings` 支持 `crypto` 字段（三种方式各自 `enabled/address/rateMode/manualRate/fee/apiKey/rpcUrl`；API Key 留空保留、`clearApiKey: true` 清除；`cryptoRateFill: true` 仅按最后一次实时汇率填入空的兜底汇率）
 - `POST /api/admin/order/delete`（管理员删除未完成订单；用户端订单列表同步移除，用户再点旧订单会提示已失效并刷新，无法继续付款）
 - `POST /api/admin/alipay/test`（实际调用支付宝网关校验签名：返回 `valid`/`key_mismatch`、网关原文，以及由已存应用私钥推导出的应用公钥 `derivedPublicKey`，用于核对开放平台登记的应用公钥；后台「邮件与支付」页面已提供「验证签名」按钮）
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
@@ -247,9 +260,9 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 
 - `index.html` 官网页面（含登录/注册/找回密码弹窗、验证码助手、协议链接）
 - `admin.html` / `admin.js` 管理后台
-- `helper.js` 用户端逻辑（含支付宝充值弹窗、二维码渲染与到账轮询）；`assets/qrcode.js` 本地二维码生成库（MIT，无外部 CDN）
-- `server.js` 后端服务（静态托管、认证、计费、支付宝、PingMe 代理、回调、管理接口）
-- `lib/alipay.js` 支付宝官方网关（RSA2 签名/验签/查单）；`lib/store.js` 存储调度；`lib/supabase-store.js` Supabase 分表驱动（按变化行增量 upsert/delete，自动迁移旧 `jm_state`）；`lib/captcha.js` 图形验证码；`lib/mailer.js` 邮件发送
+- `helper.js` 用户端逻辑（含支付宝/虚拟币充值弹窗、二维码渲染与到账轮询）；`assets/qrcode.js` 本地二维码生成库（MIT，无外部 CDN）
+- `server.js` 后端服务（静态托管、认证、计费、支付宝、虚拟币收款、PingMe 代理、回调、管理接口）
+- `lib/alipay.js` 支付宝官方网关（RSA2 签名/验签/查单）；`lib/crypto.js` 虚拟币收款（币安汇率/定点金额换算/TRX·TRC20·BEP20 链上校验）；`lib/store.js` 存储调度；`lib/supabase-store.js` Supabase 分表驱动（按变化行增量 upsert/delete，自动迁移旧 `jm_state`）；`lib/captcha.js` 图形验证码；`lib/mailer.js` 邮件发送
 - `terms.html` / `privacy.html` 用户协议与隐私政策
 - `assets/` 图片与图标
 - `supabase/schema.sql` Supabase 建表脚本（SQL Editor 执行一次）
@@ -259,6 +272,7 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 
 - PingMe 是否允许将该 API 用于对外经营、一个 API 账号服务多个终端用户（以对方条款为准）。
 - 支付宝：需要企业/个体工商户资质、开放平台应用与签约；上线前用沙箱完成完整支付/回调/退款对账演练，并确认回调公网可达。
+- 虚拟币收款：需在后台「邮件与支付 → 虚拟币收款」填写真实收款地址并启用后才会对用户显示；收款地址务必核对网络（TRC20 与 BEP20 地址不通用），默认公共 TronGrid/BSC 节点可能限流，量大可配置 TronGrid API Key 与自建 BSC RPC；虚拟币不可逆，退款/错转无法由系统追回，法规合规与税务申报由运营方自行确认。
 - 邮件发送渠道：生产环境请配置 `MAIL_DRIVER=webhook` 或 `smtp`，不要使用 `console`；邮箱用授权码而非登录密码。
 - 退款：目前未实现支付宝退款接口；如需退款需补充 `alipay.trade.refund` 与对应流水。
 - 经营资质、反诈与内容合规要求以当地法规与平台政策为准。

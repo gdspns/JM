@@ -53,6 +53,7 @@ const rand = require('./lib/store').token;
 const captcha = require('./lib/captcha');
 const mailer = require('./lib/mailer');
 const alipay = require('./lib/alipay');
+const cryptoPay = require('./lib/crypto');
 
 /* ------------------------------------------------------------------ *
  * 运行时配置（.env 已在上方加载完毕）
@@ -1319,9 +1320,308 @@ function handleLedger(req, res, url) {
 }
 function handleOrders(req, res) {
   const user = requireUser(req);
-  const list = db.orders.filter((o) => o.userId === user.id).slice().reverse();
+  const list = db.orders.filter((o) => o.userId === user.id).slice().reverse().map(decorateOrder);
   sendJson(res, 200, { ok: true, orders: list });
 }
+/* ------------------------------------------------------------------ *
+ * 虚拟币收款（TRX / USDT-TRC20 / USDT-BEP20）
+ * 汇率：币安实时 → 上次成功实时 → 后台手动兜底；金额：人民币分位随机 x.xx 防撞单
+ * ------------------------------------------------------------------ */
+const CRYPTO_METHODS = cryptoPay.METHOD_IDS;
+
+function cryptoConfigRaw() {
+  return (db.settings && db.settings.crypto && typeof db.settings.crypto === 'object') ? db.settings.crypto : {};
+}
+
+function cryptoLastRates() {
+  const r = db.settings && db.settings.cryptoLastRates;
+  return (r && typeof r === 'object') ? r : {};
+}
+
+function cryptoMethodCfg(id) {
+  const meta = cryptoPay.methodMeta(id);
+  const raw = cryptoConfigRaw()[id];
+  const r = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    enabled: Boolean(r.enabled),
+    address: String(r.address || '').trim(),
+    rateMode: String(r.rateMode || 'live').toLowerCase() === 'manual' ? 'manual' : 'live',
+    manualRate: String(r.manualRate || '').trim(),
+    fee: String(r.fee === undefined || r.fee === null || r.fee === '' ? (meta ? meta.feeDefault : '0') : r.fee).trim(),
+    apiKey: String(r.apiKey || '').trim(),
+    rpcUrl: String(r.rpcUrl || '').trim()
+  };
+}
+
+function cryptoMethodReady(id) {
+  const meta = cryptoPay.methodMeta(id);
+  if (!meta) return false;
+  const cfg = cryptoMethodCfg(id);
+  return Boolean(cfg.enabled && meta.addressPattern.test(cfg.address));
+}
+
+function cryptoRateSourceLabel(src) {
+  if (src === 'binance') return '币安实时汇率';
+  if (src === 'last_binance') return '上次币安实时汇率';
+  if (src === 'manual') return '管理员手动汇率';
+  return '';
+}
+
+function persistCryptoLastRates(live) {
+  if (!live || !(Number(live.usdtCny) > 0)) return;
+  const cur = cryptoLastRates();
+  const usdtCny = Number(live.usdtCny);
+  const trxUsdt = Number(live.trxUsdt) > 0 ? Number(live.trxUsdt) : (Number(cur.trxUsdt) || 0);
+  const trxCny = trxUsdt > 0 ? Math.round(trxUsdt * usdtCny * 1e8) / 1e8 : (Number(cur.trxCny) || 0);
+  if (Number(cur.usdtCny) === usdtCny && Number(cur.trxUsdt) === trxUsdt && Number(cur.trxCny) === trxCny) return;
+  try {
+    mutate((s) => {
+      s.settings.cryptoLastRates = { usdtCny, trxUsdt, trxCny, at: Number(live.at) || Date.now() };
+    });
+  } catch (err) {
+    console.warn('[crypto] 保存最后汇率失败：', err && err.message ? err.message : err);
+  }
+}
+
+/** 生成订单的防撞单金额：人民币在分位随机加 0.01~0.09（x.xx），换算成币额并避开未完成订单已占用的金额 */
+function randomInt(n) {
+  try { return crypto.randomInt(n); } catch { return Math.floor(Math.random() * n); }
+}
+
+function allocateCryptoAmount(method, baseFen, rateCny, decimals) {
+  const cutoff = Date.now() - 48 * 3600 * 1000;
+  const active = (db.orders || []).filter((o) => o && o.method === 'crypto' && o.cryptoMethod === method && o.status === 'pending' && Number(o.createdAt || 0) > cutoff);
+  const usedCoin = new Set(active.map((o) => String(o.coinAmount || '')));
+  const usedFen = new Set(active.map((o) => Number(o.payableFen || 0)));
+  const tryOnce = (cents) => {
+    const payableFen = baseFen + cents;
+    const coinAmount = cryptoPay.fiatFenToCoin(payableFen, rateCny, decimals);
+    if (!coinAmount || coinAmount === '0.000000') return null;
+    if (usedCoin.has(coinAmount) || usedFen.has(payableFen)) return null;
+    return { payableFen, coinAmount };
+  };
+  for (let i = 0; i < 30; i++) { const r = tryOnce(1 + randomInt(9)); if (r) return r; }
+  for (let i = 0; i < 70; i++) { const r = tryOnce(10 + randomInt(90)); if (r) return r; }
+  for (let c = 1; c <= 999; c++) { const r = tryOnce(c); if (r) return r; }
+  return null;
+}
+
+function cryptoOrderView(order) {
+  if (!order || order.method !== 'crypto') return null;
+  const meta = cryptoPay.methodMeta(order.cryptoMethod);
+  if (!meta) return null;
+  const payableFen = Number(order.payableFen || order.amountFen || 0);
+  const coinAmount = String(order.coinAmount || '');
+  const feeCoin = String(order.feeCoin === undefined || order.feeCoin === null ? meta.feeDefault : order.feeCoin);
+  const sendAmount = String(order.sendAmount || cryptoPay.addCoinAmount(coinAmount, feeCoin, 6));
+  const rate = Number(order.rateCnyPerCoin || 0);
+  return {
+    method: order.cryptoMethod, id: order.cryptoMethod, coin: meta.coin, chain: meta.chain, chainLabel: meta.chainLabel,
+    networkLabel: meta.networkLabel, networkLabelEn: meta.networkLabelEn || meta.networkLabel,
+    nameZh: meta.nameZh, nameEn: meta.nameEn,
+    address: String(order.address || ''),
+    coinAmount, coinAmountText: cryptoPay.trimFixed(coinAmount, 2),
+    feeCoin, feeCoinText: cryptoPay.trimFixed(feeCoin, 0),
+    sendAmount, sendAmountText: cryptoPay.trimFixed(sendAmount, 2),
+    payableFen, payableCnyText: fenYuan(payableFen),
+    baseFen: Number(order.amountFen || 0), baseText: fenYuan(Number(order.amountFen || 0)),
+    rateCnyPerCoin: rate, rateText: rate > 0 ? '1 ' + meta.coin + ' ≈ ¥' + rate.toFixed(4) : '',
+    rateSource: String(order.rateSource || ''), rateSourceText: cryptoRateSourceLabel(order.rateSource),
+    decimals: 6, createdAt: Number(order.createdAt || 0)
+  };
+}
+
+function decorateOrder(o) {
+  if (!o || typeof o !== 'object') return o;
+  if (o.method !== 'crypto') return o;
+  return Object.assign({}, o, { qrCode: o.address || o.qrCode || '', crypto: cryptoOrderView(o) });
+}
+
+function cryptoMethodStatus(id) {
+  const meta = cryptoPay.methodMeta(id);
+  const cfg = cryptoMethodCfg(id);
+  return {
+    id, nameZh: meta.nameZh, nameEn: meta.nameEn, coin: meta.coin, networkLabel: meta.networkLabel,
+    address: cfg.address, addressHint: meta.addressHint,
+    enabled: cfg.enabled, rateMode: cfg.rateMode, manualRate: cfg.manualRate,
+    fee: cfg.fee, feeDefault: meta.feeDefault,
+    apiKeySet: Boolean(cfg.apiKey), rpcUrl: cfg.rpcUrl,
+    ready: cryptoMethodReady(id)
+  };
+}
+
+/** 管理后台：虚拟币收款配置状态（不返回 API Key 明文） */
+function adminCryptoStatus() {
+  const methods = {};
+  for (const id of CRYPTO_METHODS) methods[id] = cryptoMethodStatus(id);
+  const last = cryptoLastRates();
+  const ready = CRYPTO_METHODS.filter((id) => cryptoMethodReady(id));
+  return {
+    methods,
+    lastRates: {
+      usdtCny: Number(last.usdtCny) || 0, trxUsdt: Number(last.trxUsdt) || 0,
+      trxCny: Number(last.trxCny) || 0, at: Number(last.at) || 0
+    },
+    readyMethods: ready, ready: ready.length > 0
+  };
+}
+
+function normalizeCryptoInput(input) {
+  if (!input || typeof input !== 'object') throw new ApiError(400, 'invalid_crypto', '虚拟币收款配置格式错误');
+  const cur = cryptoConfigRaw();
+  const next = {};
+  for (const id of CRYPTO_METHODS) {
+    const meta = cryptoPay.methodMeta(id);
+    const oldRaw = cur[id] && typeof cur[id] === 'object' ? cur[id] : {};
+    const m = Object.assign(cryptoMethodCfg(id), oldRaw);
+    const raw = input[id] && typeof input[id] === 'object' ? input[id] : null;
+    if (raw) {
+      if (raw.enabled !== undefined) m.enabled = Boolean(raw.enabled);
+      if (raw.address !== undefined) {
+        const addr = String(raw.address || '').trim().slice(0, 100);
+        if (addr && !meta.addressPattern.test(addr)) throw new ApiError(400, 'invalid_crypto_address', `${meta.nameZh} 收款地址格式不正确：${meta.addressHint}`);
+        m.address = addr;
+      }
+      if (raw.rateMode !== undefined) m.rateMode = String(raw.rateMode).toLowerCase() === 'manual' ? 'manual' : 'live';
+      if (raw.manualRate !== undefined) {
+        const s = String(raw.manualRate || '').trim();
+        if (s) {
+          const norm = cryptoPay.normalizeDecimalString(s, { positive: true, max: 1000000 });
+          if (norm === null) throw new ApiError(400, 'invalid_crypto_rate', `${meta.nameZh} 兜底汇率格式不正确（需为大于 0 的数字，例如 7.20）`);
+          m.manualRate = norm;
+        } else m.manualRate = '';
+      }
+      if (raw.fee !== undefined) {
+        const s = String(raw.fee === null ? '' : raw.fee).trim();
+        const norm = s ? cryptoPay.normalizeDecimalString(s, { max: 100000 }) : '';
+        if (!norm) throw new ApiError(400, 'invalid_crypto_fee', `${meta.nameZh} 网络手续费格式不正确（例如 2 或 0.01）`);
+        m.fee = norm;
+      }
+      if (raw.apiKey !== undefined) {
+        const k = String(raw.apiKey || '').trim().slice(0, 200);
+        if (k) m.apiKey = k; // 留空表示保留已保存的 Key
+      }
+      if (raw.clearApiKey) m.apiKey = '';
+      if (raw.rpcUrl !== undefined) {
+        const u = String(raw.rpcUrl || '').trim().slice(0, 300);
+        if (u && !/^https:\/\/[^\s]+$/i.test(u)) throw new ApiError(400, 'invalid_crypto_rpc', `${meta.nameZh} RPC 地址需以 https:// 开头`);
+        m.rpcUrl = u;
+      }
+    }
+    m.rateMode = m.rateMode === 'manual' ? 'manual' : 'live';
+    m.fee = String(m.fee === undefined || m.fee === null || m.fee === '' ? meta.feeDefault : m.fee).trim();
+    // 兜底汇率留空时自动填入最后一次成功的实时汇率（1 币 = ? 元）
+    if (!m.manualRate) {
+      const last = cryptoLastRates();
+      const auto = id === 'trx' ? Number(last.trxCny) : Number(last.usdtCny);
+      if (auto > 0) m.manualRate = String(Math.round(auto * 10000) / 10000);
+    }
+    if (m.enabled && !m.address) throw new ApiError(400, 'invalid_crypto_address', `${meta.nameZh} 已启用但未填写收款地址`);
+    if (m.rateMode === 'manual' && !m.manualRate) throw new ApiError(400, 'invalid_crypto_rate', `${meta.nameZh} 选择了手动汇率，请填写兜底汇率`);
+    next[id] = {
+      enabled: Boolean(m.enabled), address: String(m.address || ''),
+      rateMode: m.rateMode, manualRate: String(m.manualRate || ''), fee: String(m.fee || meta.feeDefault),
+      apiKey: String(m.apiKey || ''), rpcUrl: String(m.rpcUrl || '')
+    };
+  }
+  return next;
+}
+
+/** 虚拟币到账入账（与订单状态同一次 mutate，幂等；同一笔链上交易不能给多单入账） */
+function settleCryptoOrder(order, result) {
+  const txHash = String((result && result.txHash) || '').trim().slice(0, 128);
+  if (!order || !txHash) return false;
+  let done = false;
+  mutate((s) => {
+    const o = s.orders.find((x) => x.id === order.id);
+    if (!o || o.status !== 'pending') return;
+    const lower = txHash.toLowerCase();
+    if (s.orders.some((x) => x && x.id !== o.id && x.status === 'paid' && x.method === 'crypto' && String(x.tradeNo || '').toLowerCase() === lower)) return;
+    const u = s.users.find((x) => x.id === o.userId);
+    if (!u) return;
+    const next = Number(u.balanceFen || 0) + Number(o.amountFen);
+    u.balanceFen = next;
+    u.arrears = next < Number(s.settings.arrearsLimit || 0);
+    o.status = 'paid'; o.paidAt = Date.now(); o.handledBy = 'crypto'; o.tradeNo = txHash;
+    o.cryptoPaid = {
+      txHash, chain: String((result && result.chain) || o.chain || ''),
+      paidAmount: String((result && result.paidAmount) || o.coinAmount || ''), at: Date.now()
+    };
+    const meta = cryptoPay.methodMeta(o.cryptoMethod);
+    s.ledger.push({
+      id: 'l_' + rand(6), userId: u.id, type: 'recharge',
+      amountFen: Number(o.amountFen), balanceAfterFen: next, ref: o.id,
+      note: `${meta ? meta.nameZh : '虚拟币'}充值 ${txHash.slice(0, 20)}${txHash.length > 20 ? '…' : ''}`,
+      createdAt: Date.now()
+    });
+    done = true;
+  });
+  if (done) audit(order.userId, 'crypto_paid', `订单 ${order.id} ${order.cryptoMethod} 链上到账 ${fenYuan(order.amountFen)} tx=${txHash}`);
+  return done;
+}
+
+/** 立即校验一笔虚拟币订单是否到账（只读链上查询，命中则入账） */
+async function checkCryptoOrderPaid(order) {
+  if (!order || order.method !== 'crypto' || order.status !== 'pending') return { paid: Boolean(order && order.status === 'paid'), error: '' };
+  const cfg = cryptoMethodCfg(order.cryptoMethod);
+  let res;
+  try {
+    res = await cryptoPay.verifyOrderPayment(order, cfg, db.orders);
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    console.warn('[crypto] 查单失败', order.id, order.cryptoMethod, msg);
+    return { paid: false, error: msg };
+  }
+  if (res && res.paid) {
+    const done = settleCryptoOrder(order, res);
+    if (!done) console.warn('[crypto] 匹配到交易但入账未完成（订单已处理或交易号已被占用）', order.id, res.txHash);
+    return { paid: true, txHash: res.txHash, settled: done, error: '' };
+  }
+  if (res && res.cryptoNextBlock && Number(res.cryptoNextBlock) !== Number(order.cryptoNextBlock)) {
+    try {
+      mutate((s) => {
+        const o = s.orders.find((x) => x.id === order.id);
+        if (o && o.status === 'pending') o.cryptoNextBlock = Number(res.cryptoNextBlock);
+      });
+    } catch (err) { /* 游标写入失败不影响下次扫描 */ }
+  }
+  return { paid: false, error: '' };
+}
+
+let cryptoPollerTimer = null;
+let cryptoPolling = false;
+async function pollCryptoOrders() {
+  if (cryptoPolling) return;
+  cryptoPolling = true;
+  try {
+    const now = Date.now();
+    const list = (db.orders || []).filter((o) => o && o.method === 'crypto' && o.status === 'pending' && now - Number(o.createdAt || 0) < 48 * 3600 * 1000).slice(-20);
+    for (const o of list) {
+      await checkCryptoOrderPaid(o);
+    }
+  } catch (err) {
+    console.warn('[crypto] 轮询异常：', err && err.message ? err.message : err);
+  } finally {
+    cryptoPolling = false;
+  }
+}
+
+function initCryptoPoller() {
+  if (cryptoPollerTimer) return;
+  cryptoPollerTimer = setInterval(() => { pollCryptoOrders().catch(() => {}); }, 15000);
+  if (cryptoPollerTimer.unref) cryptoPollerTimer.unref();
+}
+
+async function handleAdminCryptoRate(req, res) {
+  requireAdmin(req);
+  let r;
+  try { r = await cryptoPay.refreshLiveRates(); }
+  catch (err) { throw new ApiError(502, 'crypto_rate_failed', '币安汇率获取失败：' + (err && err.message ? err.message : String(err))); }
+  persistCryptoLastRates({ usdtCny: r.usdtCny, trxUsdt: r.trxUsdt || 0, at: r.fetchedAt });
+  audit('', 'crypto_rate_refresh', `刷新币安汇率 USDT/CNY=${r.usdtCny}${r.trxCny ? ' TRX/CNY=' + r.trxCny : ''}`, req);
+  sendJson(res, 200, { ok: true, rates: r, crypto: adminCryptoStatus() });
+}
+
 function isAlipaySignatureError(message) {
   return /invalid-signature|验签出错|签名.*不匹配/i.test(String(message || ''));
 }
@@ -1339,13 +1639,44 @@ async function handleCreateOrder(req, res) {
   if (!Number.isFinite(amountFen) || amountFen < 100 || amountFen > 10000000) {
     throw new ApiError(400, 'invalid_amount', '充值金额需在 ¥1.00 - ¥100,000.00 之间');
   }
-  const method = body.method === 'alipay' ? 'alipay' : 'manual';
+  const rawMethod = String(body.method || '').trim().toLowerCase();
+  const cryptoMethod = cryptoPay.isCryptoMethod(body.cryptoMethod) ? String(body.cryptoMethod) : (cryptoPay.isCryptoMethod(rawMethod) ? rawMethod : '');
+  const method = cryptoMethod ? 'crypto' : (rawMethod === 'alipay' ? 'alipay' : 'manual');
   const wantQr = body.channel === 'qr';
   const orderId = 'o_' + rand(8);
   const subject = `JM 余额充值 ${orderId}`;
   let payUrl = '';
   let qrCode = '';
   let payChannel = method === 'manual' ? 'manual' : 'page';
+  let cryptoFields = null;
+  if (method === 'crypto') {
+    const meta = cryptoPay.methodMeta(cryptoMethod);
+    if (!cryptoMethodReady(cryptoMethod)) {
+      throw new ApiError(503, 'crypto_not_configured', `${meta.nameZh} 收款尚未开通，请选择其他支付方式`);
+    }
+    let rateRes;
+    try {
+      rateRes = await cryptoPay.resolveCoinRate(cryptoMethod, cryptoMethodCfg(cryptoMethod), cryptoLastRates(), {});
+    } catch (err) {
+      console.error('[crypto] 汇率获取失败：', err && err.message ? err.message : err);
+      throw new ApiError(503, 'crypto_rate_unavailable', '实时汇率暂时不可用，请稍后再试或选择其他支付方式');
+    }
+    if (rateRes.live) persistCryptoLastRates(rateRes.live);
+    const alloc = allocateCryptoAmount(cryptoMethod, amountFen, rateRes.coinCny, 6);
+    if (!alloc) throw new ApiError(500, 'crypto_amount_failed', '无法生成本次应付金额，请稍后重试');
+    const cfg = cryptoMethodCfg(cryptoMethod);
+    const feeCoin = cryptoPay.normalizeDecimalString(cfg.fee || meta.feeDefault, { max: 100000 }) || meta.feeDefault;
+    const sendAmount = cryptoPay.addCoinAmount(alloc.coinAmount, feeCoin, 6);
+    payChannel = 'crypto';
+    qrCode = cfg.address;
+    cryptoFields = {
+      cryptoMethod, address: cfg.address, coin: meta.coin, chain: meta.chain,
+      payableFen: alloc.payableFen, coinAmount: alloc.coinAmount,
+      feeCoin, sendAmount,
+      rateCnyPerCoin: Number(rateRes.coinCny), rateSource: rateRes.source,
+      cryptoNextBlock: null, cryptoPaid: null
+    };
+  }
   if (method === 'alipay') {
     if (!alipay.configured()) {
       throw new ApiError(503, 'alipay_not_configured', '支付宝尚未开通：请管理员在后台「邮件与支付」填写商户参数并保存');
@@ -1379,17 +1710,18 @@ async function handleCreateOrder(req, res) {
       throw new ApiError(502, 'alipay_order_failed', friendlyAlipayError(err));
     }
   }
-  const order = {
+  const order = Object.assign({
     id: orderId, userId: user.id, amountFen,
     status: 'pending', method,
     remark: String(body.remark || '').slice(0, 120),
     createdAt: Date.now(), paidAt: 0, handledBy: '', tradeNo: '',
     qrCode: String(qrCode || '').slice(0, 4096),
     payUrl: String(payUrl || '').slice(0, 4096)
-  };
+  }, cryptoFields || {});
   mutate((s) => { s.orders.push(order); });
-  audit(user.id, 'recharge_order', `创建充值订单 ${order.id} ${fenYuan(amountFen)}（${method}）`, req);
-  sendJson(res, 201, { ok: true, order, payUrl, qrCode, payChannel });
+  const methodLabel = method === 'crypto' ? `虚拟币-${cryptoMethod}` : method;
+  audit(user.id, 'recharge_order', `创建充值订单 ${order.id} ${fenYuan(amountFen)}（${methodLabel}${cryptoFields ? ` 应付 ${fenYuan(cryptoFields.payableFen)} ≈ ${cryptoFields.coinAmount}` : ''}）`, req);
+  sendJson(res, 201, { ok: true, order: decorateOrder(order), payUrl, qrCode, payChannel });
 }
 
 function handlePayMethods(req, res) {
@@ -1398,6 +1730,12 @@ function handlePayMethods(req, res) {
     ok: true,
     methods: [
       { id: 'alipay', name: '支付宝', available: alipay.configured(), note: alipay.configured() ? '' : '尚未配置支付宝商户凭证' },
+      ...CRYPTO_METHODS.filter((id) => cryptoMethodReady(id)).map((id) => {
+        const meta = cryptoPay.methodMeta(id);
+        const cfg = cryptoMethodCfg(id);
+        const autoFee = Number(cfg.fee) > 0 ? ` · 含网络手续费约 ${cfg.fee} ${meta.coin}` : '';
+        return { id, name: meta.nameZh, available: true, note: `${meta.networkLabel} · 链上自动到账${autoFee}`, group: 'crypto' };
+      }),
       { id: 'manual', name: '人工充值', available: true, note: '创建订单后由管理员确认到账' }
     ],
     alipay: alipay.configStatus()
@@ -1435,6 +1773,16 @@ async function handleOrderQuery(req, res, body) {
   const user = requireUser(req);
   const order = db.orders.find((o) => o.id === body.orderId && o.userId === user.id);
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.method === 'crypto') {
+    const r = await checkCryptoOrderPaid(order);
+    const fresh = db.orders.find((o) => o.id === order.id) || order;
+    sendJson(res, 200, {
+      ok: true, paid: Boolean(r.paid || fresh.status === 'paid'),
+      tradeStatus: fresh.status === 'paid' ? 'TRADE_SUCCESS' : 'WAIT_BUYER_PAY',
+      order: decorateOrder(fresh), crypto: cryptoOrderView(fresh), error: r.error || ''
+    });
+    return;
+  }
   if (order.method !== 'alipay') throw new ApiError(400, 'not_alipay_order', '该订单不是支付宝订单');
   if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
   let result;
@@ -1458,6 +1806,16 @@ async function handleOrderQuery(req, res, body) {
 async function removeUnfinishedOrder(order) {
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   if (order.status === 'paid') throw new ApiError(400, 'order_cannot_delete', '该订单已到账，无法删除');
+  if (order.method === 'crypto' && order.status === 'pending') {
+    const r = await checkCryptoOrderPaid(order);
+    const fresh = db.orders.find((o) => o.id === order.id);
+    if (r.paid || (fresh && fresh.status === 'paid')) {
+      throw new ApiError(409, 'order_already_paid', '该虚拟币订单链上已到账，余额已自动入账，无需删除');
+    }
+    if (r.error && cryptoMethodReady(order.cryptoMethod)) {
+      throw new ApiError(502, 'order_delete_failed', '暂时无法确认该虚拟币订单链上状态，请稍后再试');
+    }
+  }
   if (order.method === 'alipay' && order.status === 'pending' && alipay.configured()) {
     let result = null;
     try {
@@ -1819,13 +2177,23 @@ function handleAdminList(req, res, url, kind) {
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
   sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });
 }
-function handleAdminOrder(req, res, body, action) {
+async function handleAdminOrder(req, res, body, action) {
   requireAdmin(req);
   const order = db.orders.find((o) => o.id === body.orderId);
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   if (order.status !== 'pending') throw new ApiError(409, 'order_closed', '订单已处理');
   if (order.method === 'alipay') {
     throw new ApiError(409, 'alipay_order', '支付宝订单不能人工确认，请使用「支付宝查单」由官方网关确认到账');
+  }
+  if (order.method === 'crypto' && action === 'confirm') {
+    // 人工确认前先查一次链上：命中则按链上交易入账（记录 txHash），未命中再由管理员人工确认
+    const r = await checkCryptoOrderPaid(order);
+    const fresh = db.orders.find((o) => o.id === order.id);
+    if (fresh && fresh.status === 'paid') {
+      audit(order.userId, 'order_confirm', `订单 ${order.id} 链上已到账${r.txHash ? ' tx=' + r.txHash : ''}`, req);
+      sendJson(res, 200, { ok: true, paid: true, order: decorateOrder(fresh) });
+      return;
+    }
   }
   if (action === 'confirm') {
     credit(order.userId, order.amountFen, 'recharge', order.id, '管理员确认充值');
@@ -1998,6 +2366,8 @@ function handleAdminSettings(req, res, body) {
   if (body.alipay !== undefined) alipayNext = normalizeAlipayInput(body.alipay);
   let mailNext = null;
   if (body.mail !== undefined) mailNext = normalizeMailInput(body.mail);
+  let cryptoNext = null;
+  if (body.crypto !== undefined) cryptoNext = normalizeCryptoInput(body.crypto);
   mutate((s) => {
     s.settings = Object.assign(s.settings, patch);
     if (alipayNext) {
@@ -2008,10 +2378,20 @@ function handleAdminSettings(req, res, body) {
       s.settings.alipay = alipayNext;
     }
     if (mailNext) s.settings.mail = mailNext;
+    if (cryptoNext) s.settings.crypto = cryptoNext;
   });
   if (alipayNext) audit('', 'alipay_config', '更新支付宝商户配置（存数据库 jm_settings）', req);
   if (mailNext) audit('', 'mail_config', `更新邮件通道配置为 ${mailNext.driver || '未指定'}（存数据库 jm_settings）`, req);
-  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus(), mail: mailConfigStatus() });
+  if (cryptoNext) {
+    const on = CRYPTO_METHODS.filter((id) => cryptoNext[id] && cryptoNext[id].enabled);
+    audit('', 'crypto_config', `更新虚拟币收款配置（已启用：${on.length ? on.join('、') : '无'}）`, req);
+  } else if (body.cryptoRateFill !== undefined) {
+    // 仅把最后一次成功的实时汇率填入兜底汇率字段（未启用/未配置字段时使用）
+    const filled = normalizeCryptoInput({});
+    mutate((s) => { s.settings.crypto = filled; });
+    audit('', 'crypto_config', '按最后一次币安实时汇率自动填入兜底汇率', req);
+  }
+  sendJson(res, 200, { ok: true, settings: publicSettings(db.settings), alipay: adminAlipayStatus(), mail: mailConfigStatus(), crypto: adminCryptoStatus() });
 }
 
 /** 前台/接口可见的设置（剔除支付、邮件密钥等敏感字段） */
@@ -2019,6 +2399,8 @@ function publicSettings(settings) {
   const s = Object.assign({}, settings);
   delete s.alipay;
   delete s.mail;
+  delete s.crypto;
+  delete s.cryptoLastRates;
   return s;
 }
 
@@ -2186,6 +2568,7 @@ function handleAdminConfig(req, res) {
       hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
     },
     compliance: CONFIG.compliance,
+    crypto: adminCryptoStatus(),
     settings: publicSettings(db.settings),
     store: store.kind
   });
@@ -2286,6 +2669,17 @@ async function handleAdminOrderQuery(req, res, body) {
   requireAdmin(req);
   const order = db.orders.find((o) => o.id === body.orderId);
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
+  if (order.method === 'crypto') {
+    const r = await checkCryptoOrderPaid(order);
+    const fresh = db.orders.find((o) => o.id === order.id) || order;
+    audit(order.userId, 'admin_order_query', `查单 ${order.id}（虚拟币 ${order.cryptoMethod || ''}）→ ${r.paid || fresh.status === 'paid' ? '已到账' : '未到账'}${r.error ? ' 查询异常：' + r.error : ''}`, req);
+    sendJson(res, 200, {
+      ok: true, paid: Boolean(r.paid || fresh.status === 'paid'),
+      tradeStatus: fresh.status === 'paid' ? 'TRADE_SUCCESS' : 'WAIT_BUYER_PAY',
+      order: decorateOrder(fresh), crypto: cryptoOrderView(fresh), error: r.error || ''
+    });
+    return;
+  }
   if (order.method !== 'alipay') throw new ApiError(400, 'not_alipay_order', '该订单不是支付宝订单');
   if (!alipay.configured()) throw new ApiError(503, 'alipay_not_configured', '支付宝尚未配置');
   let result;
@@ -3214,6 +3608,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
     'POST /api/admin/alipay/test': () => handleAdminAlipayTest(req, res),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
+    'POST /api/admin/crypto/rate': async () => handleAdminCryptoRate(req, res),
     'POST /api/admin/password': async () => handleAdminChangePassword(req, res),
     'GET /api/admin/admins': () => handleAdminAdmins(req, res),
     'POST /api/admin/admins': async () => handleAdminCreateAdmin(req, res),
@@ -3298,8 +3693,10 @@ function listenOn(port, attempt) {
     console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + (alipay.configStatus().source === 'database' ? '后台数据库' : '环境变量') + '，' + alipay.getConfig().gateway + '）' : '未配置（可在管理后台「邮件与支付」填写并保存）'}`);
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
     console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
+    console.log(`  虚拟币收款:    ${CRYPTO_METHODS.map((id) => `${cryptoPay.methodMeta(id).nameZh}${cryptoMethodReady(id) ? '✓' : '✗'}`).join(' ')}（后台「邮件与支付」可配置收款地址/汇率/手续费）`);
     console.log('');
     initPriceScheduler();
+    initCryptoPoller();
   });
 }
 ensureAdminSeed();

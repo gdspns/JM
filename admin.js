@@ -172,6 +172,7 @@
         <div class="status-grid">
           <div class="status-item"><b>验证码邮件 ${ready(c.mail.ready)}</b><span>通道：${esc(c.mail.driver)}${c.mail.driver === 'console' ? '（验证码打印在控制台，生产请改 SMTP/Webhook）' : ''}<br>发件人：${esc(c.mail.from)}</span></div>
           <div class="status-item"><b>支付宝官方网关 ${ready(c.pay.configured)}</b><span>模式：${c.pay.sandbox ? '沙箱' : '生产'}<br>回调：${esc(c.pay.notifyUrl || '未设置')}</span></div>
+          <div class="status-item"><b>虚拟币收款 ${ready(c.crypto && c.crypto.ready)}</b><span>${c.crypto && c.crypto.ready ? '已启用：' + esc(c.crypto.readyMethods.join('、')) : '未启用（可在「邮件与支付」配置 TRX / USDT-TRC20 / USDT-BEP20）'}</span></div>
           <div class="status-item"><b>PingMe 验证码接口 ${ready(c.pingme.configured)}</b><span>接口地址：${esc(c.pingme.base)}<br>回调 Token：${c.pingme.hasCallbackToken ? '已设置' : '未设置'}</span></div>
         </div>
         <p class="hint">生产上线检查项：在「账号安全」修改初始管理员密码 · MAIL_DRIVER 改为 smtp/webhook · 支付宝回调设为公网 HTTPS 地址 · PUBLIC_BASE_URL 与 HOST 正确配置 · 用户协议与隐私政策可访问。</p>
@@ -199,6 +200,13 @@
       </div>`;
   }
 
+  function cryptoMethodName(id) {
+    if (id === 'trx') return '虚拟币 · TRX（波场）';
+    if (id === 'usdt_trc20') return '虚拟币 · USDT-TRC20';
+    if (id === 'usdt_bep20') return '虚拟币 · USDT-BEP20';
+    return '虚拟币';
+  }
+
   async function renderOrders() {
     const [o, u] = await Promise.all([api('/api/admin/orders?limit=300'), api('/api/admin/users?limit=500')]);
     const emails = {};
@@ -207,6 +215,12 @@
       const acts = [];
       if (x.method === 'alipay') {
         acts.push(`<button class="btn sm" data-action="order-query" data-id="${esc(x.id)}">支付宝查单</button>`);
+      } else if (x.method === 'crypto') {
+        if (x.status === 'pending') {
+          acts.push(`<button class="btn sm" data-action="order-query" data-id="${esc(x.id)}">链上查单</button>`);
+          acts.push(`<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button>`);
+          acts.push(`<button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`);
+        }
       } else if (x.status === 'pending') {
         acts.push(`<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button>`);
         acts.push(`<button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`);
@@ -214,15 +228,20 @@
       if (x.status !== 'paid') {
         acts.push(`<button class="btn sm danger" data-action="order-delete" data-id="${esc(x.id)}">删除</button>`);
       }
+      const methodText = x.method === 'crypto' ? cryptoMethodName(x.cryptoMethod) : (x.method === 'alipay' ? '支付宝' : '人工充值');
+      const cryptoLine = x.method === 'crypto'
+        ? `<div class="hint" style="margin-top:3px">${esc(x.coinAmount || '')} ${esc(x.cryptoMethod === 'trx' ? 'TRX' : 'USDT')}（应付 ${yuan(x.payableFen || x.amountFen)}）${x.cryptoPaid && x.cryptoPaid.txHash ? '<br>tx: ' + esc(String(x.cryptoPaid.txHash).slice(0, 22)) + '…' : ''}</div>`
+        : '';
       return `<tr>
       <td class="mono">${esc(x.id)}</td><td>${esc(emails[x.userId] || x.userId)}</td>
-      <td>${yuan(x.amountFen)}</td><td>${esc(x.method)}</td><td>${statusTag(x.status)}</td>
+      <td>${yuan(x.amountFen)}${x.method === 'crypto' && x.payableFen && Number(x.payableFen) !== Number(x.amountFen) ? `<div class="hint">实付 ${yuan(x.payableFen)}</div>` : ''}</td>
+      <td>${esc(methodText)}${cryptoLine}</td><td>${statusTag(x.status)}</td>
       <td class="mono">${esc(x.tradeNo || '—')}</td><td>${fmtTime(x.createdAt)}</td>
       <td>${acts.length ? acts.join('') : '—'}</td></tr>`;
     }).join('');
     $('#content').innerHTML = `
-      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账；未完成订单可删除，删除后用户端同步消失</span></h2>
-        <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
+      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账；虚拟币订单每 15 秒自动查链上到账，也可点「链上查单」立即核对；未完成订单可删除，删除前会先查链上状态</span></h2>
+        <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
@@ -476,6 +495,56 @@
           <div class="hint">若点击「验证签名」提示验签失败（invalid-signature），说明保存的应用私钥与支付宝开放平台上该应用登记的「应用公钥」不是同一对。请复制上面这段公钥，到支付宝开放平台 → 应用 → 开发设置 → 接口加签方式 → 应用公钥 中重新上传并保存，再回来点「验证签名」；或者改为填写与该应用公钥配对的应用私钥。</div>
         </div>` : ''}
         <p class="hint">开通流程：支付宝开放平台创建网页/手机应用 → 生成 RSA2 密钥对 → 上传应用公钥并获取支付宝公钥 → 签约「电脑网站支付」/「当面付」→ 把 APPID、应用私钥、支付宝公钥填到上面保存。异步通知地址需公网 HTTPS 可访问（本地测试可先不改，正式上线后请填 https 域名，或在 .env 配置 PUBLIC_BASE_URL）。用户充值走官方收银台，服务端验证异步通知签名并二次查单后才入账。</p>
+      </div>
+      ${cryptoChannelsHtml(c.crypto || {})}`;
+  }
+
+  function cryptoChannelsHtml(cr) {
+    const methods = cr.methods || {};
+    const last = cr.lastRates || {};
+    const ids = ['trx', 'usdt_trc20', 'usdt_bep20'];
+    const num = (v, d) => (Number(v) > 0 ? Number(v).toFixed(d) : '—');
+    const blocks = ids.map((id) => {
+      const m = methods[id];
+      if (!m) return '';
+      const isBep = id === 'usdt_bep20';
+      return `
+        <h3>${esc(m.nameZh)} ${m.ready ? tag('已启用', 'ok') : tag('未启用', '')} <span class="hint" style="font-weight:400">网络：${esc(m.networkLabel)}　默认手续费 ${esc(m.feeDefault)} ${esc(m.coin)}</span></h3>
+        <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px"><input type="checkbox" id="cr_${id}_enabled" ${m.enabled ? 'checked' : ''}> 启用 ${esc(m.nameZh)} 收款</label>
+        <div class="grid2">
+          <div class="field"><label for="cr_${id}_address">收款地址</label>
+            <input id="cr_${id}_address" style="width:100%" value="${esc(m.address || '')}" placeholder="${esc(m.addressHint || '')}">
+            <div class="hint">${esc(m.addressHint || '')}；只读查询链上到账，无需填写私钥</div></div>
+          <div class="field"><label for="cr_${id}_rateMode">汇率模式</label>
+            <select id="cr_${id}_rateMode" style="width:100%">
+              <option value="live" ${m.rateMode !== 'manual' ? 'selected' : ''}>币安实时汇率（推荐，失败时自动回退上次实时 → 下方兜底汇率）</option>
+              <option value="manual" ${m.rateMode === 'manual' ? 'selected' : ''}>始终使用手动兜底汇率</option>
+            </select></div>
+          <div class="field"><label for="cr_${id}_manualRate">手动兜底汇率（1 ${esc(m.coin)} = ? 元人民币）</label>
+            <input id="cr_${id}_manualRate" type="number" min="0" step="0.0001" style="width:100%" value="${esc(m.manualRate || '')}" placeholder="${id === 'trx' ? '例如 2.10' : '例如 7.25'}">
+            <div class="hint">留空保存时会自动填入最后一次成功的币安实时汇率；实时汇率全部获取失败时使用此汇率</div></div>
+          <div class="field"><label for="cr_${id}_fee">网络手续费（${esc(m.coin)}，计入用户提币数量）</label>
+            <input id="cr_${id}_fee" type="number" min="0" step="0.0001" style="width:100%" value="${esc(m.fee)}">
+            <div class="hint">实际提币数量 = 应付币额 + 此手续费（BEP20 填 0.01 USDT，TRC20 填 2 USDT，TRX 填 2 TRX）</div></div>
+          ${isBep
+            ? `<div class="field"><label for="cr_${id}_rpcUrl">BSC RPC 节点（可选）</label><input id="cr_${id}_rpcUrl" style="width:100%" value="${esc(m.rpcUrl || '')}" placeholder="留空使用默认公共节点 https://bsc-dataseed.binance.org"><div class="hint">公共节点限流时可填自建或第三方 BSC RPC（需 https:// 开头）</div></div>`
+            : `<div class="field"><label for="cr_${id}_apiKey">TronGrid API Key（可选）${m.apiKeySet ? ' · ' + tag('已保存', 'ok') : ''}</label><input id="cr_${id}_apiKey" type="password" autocomplete="new-password" style="width:100%" placeholder="${m.apiKeySet ? '已保存，留空表示不修改' : '不填也可用公共节点，仅频率较低'}"><div class="hint">用于查询 TRON 链上交易，Key 只保存在服务端，不会回传浏览器</div></div>`}
+        </div>`;
+    }).join('');
+    return `
+      <div class="panel"><h2>虚拟币收款 ${cr.ready ? tag('可用 ' + (cr.readyMethods || []).length + ' 种', 'ok') : tag('未启用', 'bad')}</h2>
+        <p class="hint">支持 TRX（波场）、USDT-TRC20、USDT-BEP20；用户扫码或复制地址转账，服务端自动核对链上到账并入账，全程不需要私钥。<br>
+        汇率：优先币安实时价（USDT/CNY 取币安 P2P 买一价中位数，TRX 取币安现货 TRX/USDT 后相乘，缓存 10 分钟）；实时获取失败时依次使用「最后一次成功的币安汇率」→「下方手动兜底汇率」。<br>
+        最后一次币安汇率：USDT/CNY = <b>${num(last.usdtCny, 4)}</b>　TRX/USDT = <b>${num(last.trxUsdt, 6)}</b>　TRX/CNY = <b>${num(last.trxCny, 4)}</b>　更新时间：${last.at ? fmtTime(last.at) : '—'}
+        <button class="btn sm" data-action="crypto-rate-refresh">刷新币安汇率</button></p>
+        ${blocks}
+        <div class="toolbar">
+          <button class="btn primary" data-action="save-crypto">保存虚拟币配置</button>
+          <button class="btn sm" data-action="save-crypto-fill">用最后一次实时汇率填入兜底汇率</button>
+        </div>
+        <p class="hint">① 防撞单：每笔订单会在人民币分位随机加 0.01~0.09 元（如 ¥10.00 → ¥10.03）再按汇率换算成币额，并避开未完成订单已占用的金额，便于区分同金额订单；<br>
+        ② 到账金额必须与订单应付币额完全一致（6 位小数截断）才自动入账；TRX / TRC20 约 1 分钟内确认，BEP20 等待 12 个区块确认，后台每 15 秒自动查单一次，用户收银台每 5 秒查询一次；<br>
+        ③ 用户收银台二维码下方会按订单金额动态生成「币安购买与提币教程」，同时显示应付币额与含手续费的实际提币数量。</p>
       </div>`;
   }
 
@@ -588,7 +657,11 @@
         toast('订单已处理', 'good'); render();
       } else if (action === 'order-query') {
         const d = await api('/api/admin/order/query', { method: 'POST', body: { orderId: id } });
-        toast(d.paid ? '官方确认已到账，余额已入账' : '未到账（' + (d.tradeStatus || '未知') + '）', d.paid ? 'good' : 'bad');
+        if (d.crypto) {
+          toast(d.paid ? '链上确认已到账，余额已入账' : (d.error ? '链上查询失败：' + d.error : '链上暂未查到到账（需金额完全一致且达到确认数）'), d.paid ? 'good' : 'bad');
+        } else {
+          toast(d.paid ? '官方确认已到账，余额已入账' : '未到账（' + (d.tradeStatus || '未知') + '）', d.paid ? 'good' : 'bad');
+        }
         render();
       } else if (action === 'order-delete') {
         if (!window.confirm('确定删除这条未完成的充值订单吗？\n删除后用户端订单也会同步消失，且无法再对该订单付款。')) return;
@@ -653,6 +726,37 @@
         const d = await api('/api/admin/alipay/test', { method: 'POST', body: {} });
         state.alipayTest = d;
         toast(d.valid ? '签名验证通过' : '签名验证失败，请查看页面提示', d.valid ? 'good' : 'bad');
+        render();
+      } else if (action === 'save-crypto') {
+        const crypto = {};
+        ['trx', 'usdt_trc20', 'usdt_bep20'].forEach((mid) => {
+          const g = (suffix) => document.getElementById('cr_' + mid + '_' + suffix);
+          const enabledEl = g('enabled'), addrEl = g('address'), modeEl = g('rateMode'), rateEl = g('manualRate'), feeEl = g('fee');
+          if (!enabledEl || !addrEl || !modeEl || !rateEl || !feeEl) return;
+          const item = {
+            enabled: Boolean(enabledEl.checked),
+            address: addrEl.value.trim(),
+            rateMode: modeEl.value,
+            manualRate: rateEl.value.trim(),
+            fee: feeEl.value.trim()
+          };
+          const keyEl = g('apiKey'); if (keyEl && keyEl.value.trim()) item.apiKey = keyEl.value.trim();
+          const rpcEl = g('rpcUrl'); if (rpcEl) item.rpcUrl = rpcEl.value.trim();
+          crypto[mid] = item;
+        });
+        const d = await api('/api/admin/settings', { method: 'POST', body: { crypto } });
+        const c = d.crypto || {};
+        toast(c.ready ? '虚拟币配置已保存，已启用：' + (c.readyMethods || []).join('、') : '已保存，但当前没有可用的虚拟币收款方式（需启用并填写收款地址）', c.ready ? 'good' : 'bad');
+        render();
+      } else if (action === 'save-crypto-fill') {
+        const d = await api('/api/admin/settings', { method: 'POST', body: { cryptoRateFill: true } });
+        const lr = (d.crypto && d.crypto.lastRates) || {};
+        toast(lr.usdtCny ? '已按最后一次币安汇率填入兜底汇率（USDT/CNY=' + Number(lr.usdtCny).toFixed(4) + (lr.trxCny ? '，TRX/CNY=' + Number(lr.trxCny).toFixed(4) : '') + '）' : '暂无最后一次实时汇率，请先点「刷新币安汇率」', lr.usdtCny ? 'good' : 'bad');
+        render();
+      } else if (action === 'crypto-rate-refresh') {
+        const d = await api('/api/admin/crypto/rate', { method: 'POST', body: {} });
+        const r = d.rates || {};
+        toast('币安汇率已刷新：USDT/CNY=' + Number(r.usdtCny || 0).toFixed(4) + (r.trxCny ? '，TRX/CNY=' + Number(r.trxCny).toFixed(4) : ''), 'good');
         render();
       } else if (action === 'mail-test') {
         const to = $('#testMailTo').value.trim();

@@ -260,7 +260,36 @@
       walletDeleteDone: '订单已删除',
       walletOrderGone: '该订单已失效或被取消',
       walletType: { recharge: '充值', lock: '获取号码', sub: '订阅号码', sms: '短信', adjust: '管理员调整' },
-      walletRefresh: '刷新账单'
+      walletRefresh: '刷新账单',
+      walletMethodTrx: 'TRX（波场）',
+      walletMethodTrxNote: 'TRON 网络 · 链上自动到账',
+      walletMethodUsdtTrc20: 'USDT · TRC20',
+      walletMethodUsdtTrc20Note: '波场 TRON 网络 · 链上自动到账',
+      walletMethodUsdtBep20: 'USDT · BEP20',
+      walletMethodUsdtBep20Note: 'BNB Chain 网络 · 链上自动到账',
+      walletPayViewCrypto: '查看收款信息',
+      payCryptoTitle: '虚拟币充值',
+      payCryptoNetwork: '充值网络',
+      payCryptoPayLabel: '应付金额（精确到小数点后 6 位）',
+      payCryptoSendLabel: '实际提币数量（已含网络手续费）',
+      payCryptoFeeLine: '含网络手续费约 {fee} {coin}',
+      payCryptoOnlyNetwork: '仅限通过 {network} 网络转入，选错网络资产将无法找回',
+      payCryptoAddress: '收款地址',
+      payCryptoCopyAddress: '复制地址',
+      payCryptoCopyAmount: '复制金额',
+      payCryptoRate: '参考汇率 1 {coin} ≈ ¥{rate}（{source}）',
+      payCryptoGuideTitle: '币安（Binance）购买与提币教程',
+      payCryptoStep1: '打开币安 App 或官网登录，进入「买币」用人民币买入 {coin}；如已持有 USDT，可在「闪兑」中兑换为 {coin}。',
+      payCryptoStep2: '本次应付 {coinAmount} {coin}（对应 ¥{payable}，金额尾数随机用于系统识别订单，请勿改动）。',
+      payCryptoStep3: '进入「钱包 → 提币」，选择币种 {coin}，网络必须选择 {network}。',
+      payCryptoStep4: '粘贴收款地址，提币数量直接填写 {sendAmount} {coin}（= 应付 {coinAmount} + 网络手续费 {fee} {coin}），数量少于该值将无法到账。',
+      payCryptoStep4NoFee: '粘贴收款地址，提币数量填写 {sendAmount} {coin}。',
+      payCryptoStep5: '核对地址、网络和数量后提交，等待区块确认；到账后本页面会自动提示成功。',
+      payCryptoNote: '请严格按本页显示的金额与网络转账，转账金额与订单不一致时无法自动识别。',
+      payCryptoWaiting: '等待链上到账中（约 1-3 分钟）…',
+      payCryptoChecking: '正在查询链上到账…',
+      payCryptoPending: '暂未查询到链上到账，请确认已转账并等待区块确认后再试',
+      payCryptoPaid: '链上已确认到账，余额已更新'
     },
     en: {
       authBtn: 'Log in / Sign up',
@@ -516,7 +545,36 @@
       walletDeleteDone: 'Order deleted',
       walletOrderGone: 'This order is no longer available or has been cancelled.',
       walletType: { recharge: 'Recharge', lock: 'Number', sub: 'Subscription', sms: 'SMS', adjust: 'Admin adjustment' },
-      walletRefresh: 'Refresh billing'
+      walletRefresh: 'Refresh billing',
+      walletMethodTrx: 'TRX (Tron)',
+      walletMethodTrxNote: 'TRON network · auto-credit on-chain',
+      walletMethodUsdtTrc20: 'USDT · TRC20',
+      walletMethodUsdtTrc20Note: 'TRON network · auto-credit on-chain',
+      walletMethodUsdtBep20: 'USDT · BEP20',
+      walletMethodUsdtBep20Note: 'BNB Chain network · auto-credit on-chain',
+      walletPayViewCrypto: 'View payment info',
+      payCryptoTitle: 'Crypto top-up',
+      payCryptoNetwork: 'Network',
+      payCryptoPayLabel: 'Amount due (6 decimals)',
+      payCryptoSendLabel: 'Amount to withdraw (fee included)',
+      payCryptoFeeLine: 'Includes network fee ≈ {fee} {coin}',
+      payCryptoOnlyNetwork: 'Send via {network} only. Using another network may cause permanent loss.',
+      payCryptoAddress: 'Receiving address',
+      payCryptoCopyAddress: 'Copy address',
+      payCryptoCopyAmount: 'Copy amount',
+      payCryptoRate: 'Reference rate: 1 {coin} ≈ ¥{rate} ({source})',
+      payCryptoGuideTitle: 'Binance buy & withdraw guide',
+      payCryptoStep1: 'Open Binance (app or web) and buy {coin} with CNY via "Buy Crypto"; if you already hold USDT, convert it to {coin} with Convert.',
+      payCryptoStep2: 'Amount due: {coinAmount} {coin} (≈ ¥{payable}). The random decimals identify your order — do not round or change it.',
+      payCryptoStep3: 'Go to Wallet → Withdraw, choose {coin} and select the {network} network.',
+      payCryptoStep4: 'Paste the receiving address and withdraw exactly {sendAmount} {coin} (= {coinAmount} due + {fee} {coin} network fee). Sending less will not be credited.',
+      payCryptoStep4NoFee: 'Paste the receiving address and withdraw {sendAmount} {coin}.',
+      payCryptoStep5: 'Check the address, network and amount, then submit. This page updates automatically after confirmation.',
+      payCryptoNote: 'Send the exact amount on the exact network shown on this page; mismatched transfers cannot be matched automatically.',
+      payCryptoWaiting: 'Waiting for on-chain confirmation (about 1–3 minutes)…',
+      payCryptoChecking: 'Checking on-chain status…',
+      payCryptoPending: 'No on-chain payment found yet. Please send the transfer and wait for confirmation.',
+      payCryptoPaid: 'On-chain payment confirmed. Balance updated.'
     }
   };
 
@@ -2557,6 +2615,22 @@
     if (btn) btn.textContent = rcSubmitLabel();
   }
 
+  function isCryptoMethodId(id) {
+    return id === 'trx' || id === 'usdt_trc20' || id === 'usdt_bep20';
+  }
+  function cryptoMethodLabel(id) {
+    if (id === 'trx') return t('walletMethodTrx');
+    if (id === 'usdt_trc20') return t('walletMethodUsdtTrc20');
+    if (id === 'usdt_bep20') return t('walletMethodUsdtBep20');
+    return id || t('payCryptoTitle');
+  }
+  function cryptoMethodNote(id) {
+    if (id === 'trx') return t('walletMethodTrxNote');
+    if (id === 'usdt_trc20') return t('walletMethodUsdtTrc20Note');
+    if (id === 'usdt_bep20') return t('walletMethodUsdtBep20Note');
+    return '';
+  }
+
   function viewWallet() {
     if (state.billingError) return errorBlock(state.billingError, 'refresh-billing');
     if (state.billingLoading && !state.billing) return loadingBlock();
@@ -2581,13 +2655,16 @@
     const methodTiles = methods.map((m) => {
       const avail = !!m.available;
       const on = avail && state.payMethod === m.id;
-      const label = m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : (m.name || m.id));
+      const cryptoM = isCryptoMethodId(m.id);
+      const label = m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : (cryptoM ? cryptoMethodLabel(m.id) : (m.name || m.id)));
       const note = !avail
         ? (m.note || t('walletMethodUnavailable'))
-        : (m.id === 'alipay' ? t('walletMethodAlipayNote') : (m.id === 'manual' ? t('walletMethodManualNote') : ''));
+        : (m.id === 'alipay' ? t('walletMethodAlipayNote') : (m.id === 'manual' ? t('walletMethodManualNote') : (cryptoM ? cryptoMethodNote(m.id) : '')));
       const ic = m.id === 'alipay'
         ? '<span class="rc-method-ic is-alipay" aria-hidden="true">支</span>'
-        : '<span class="rc-method-ic is-manual" aria-hidden="true">' + ICON_WALLET + '</span>';
+        : (cryptoM
+          ? '<span class="rc-method-ic is-crypto is-' + esc(m.id) + '" aria-hidden="true">' + (m.id === 'trx' ? 'T' : '₮') + '</span>'
+          : '<span class="rc-method-ic is-manual" aria-hidden="true">' + ICON_WALLET + '</span>');
       return '<button type="button" class="rc-method' + (on ? ' is-active' : '') + '" data-action="pick-method" data-method="' + esc(m.id) + '"' +
         (avail ? '' : ' disabled') + ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
         ic + '<span class="rc-method-txt"><strong>' + esc(label) + '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</span>' +
@@ -2617,17 +2694,21 @@
       '</form>';
     const orders = (state.orders || []).map((o) => {
       const statusText = (t('walletOrderStatus')[o.status]) || o.status;
-      const canCheck = o.method === 'alipay' && o.status === 'pending';
+      const crypto = o.crypto || null;
+      const canCheck = (o.method === 'alipay' || o.method === 'crypto') && o.status === 'pending';
       const canDelete = o.status !== 'paid';
       const delBtn = canDelete
         ? '<button class="h-btn-ghost h-btn-sm is-danger" type="button" data-action="order-delete" data-id="' + esc(o.id) + '">' + esc(t('walletDeleteOrder')) + '</button>'
         : '';
+      const reopenBtn = crypto
+        ? (crypto.address ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t('walletPayViewCrypto')) + '</button>' : '')
+        : ((o.qrCode || o.payUrl) ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t(o.qrCode ? 'walletPayQr' : 'walletPayJump')) + '</button>' : '');
       const extra = canCheck
-        ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="order-check" data-id="' + esc(o.id) + '">' + esc(t('walletPayCheck')) + '</button>' +
-          ((o.qrCode || o.payUrl) ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="reopen-pay" data-id="' + esc(o.id) + '">' + esc(t(o.qrCode ? 'walletPayQr' : 'walletPayJump')) + '</button>' : '')
+        ? '<button class="h-btn-ghost h-btn-sm" type="button" data-action="order-check" data-id="' + esc(o.id) + '">' + esc(t('walletPayCheck')) + '</button>' + reopenBtn
         : (o.tradeNo ? '<span class="h-hint">' + esc(t('walletTradeNo')) + ': ' + esc(o.tradeNo) + '</span>' : '');
-      const methodLabel = o.method === 'alipay' ? t('walletMethodAlipay') : (o.method === 'manual' ? t('walletMethodManual') : (o.method || 'manual'));
-      return '<div class="ledger-row"><span class="ledger-main">' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(methodLabel) + '</span>' +
+      const methodLabel = o.method === 'alipay' ? t('walletMethodAlipay') : (o.method === 'manual' ? t('walletMethodManual') : (o.method === 'crypto' ? (crypto ? cryptoMethodLabel(crypto.method) : t('payCryptoTitle')) : (o.method || 'manual')));
+      const cryptoBit = crypto ? ' · ' + esc(crypto.coinAmountText || crypto.coinAmount || '') + ' ' + esc(crypto.coin || '') : '';
+      return '<div class="ledger-row"><span class="ledger-main">' + esc(fmtTime(o.createdAt)) + ' · ' + esc(o.id) + ' · ' + esc(methodLabel) + cryptoBit + '</span>' +
         '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span>' +
         '<span class="wallet-row-side">' + esc(statusText) + ' ' + extra + ' ' + delBtn + '</span></div>';
     }).join('');
@@ -2927,7 +3008,7 @@
   function openPayModal(data) {
     stopPayTimers();
     state.payModal = Object.assign({
-      orderId: '', amountFen: 0, qrCode: '', payUrl: '',
+      orderId: '', amountFen: 0, qrCode: '', payUrl: '', crypto: null,
       paid: false, expired: false, checking: false, error: '',
       createdAt: Date.now(), expiresAt: Date.now() + PAY_TTL_MS
     }, data || {});
@@ -2938,11 +3019,12 @@
     requestAnimationFrame(() => overlay.classList.add('open'));
     renderPayModal();
     if (!state.payModal.paid && !state.payModal.expired) {
+      const pollMs = state.payModal.crypto ? 5000 : 3000;
       state.payPollTimer = setInterval(() => {
         const m = state.payModal;
         if (!m || m.paid || m.expired) return;
         checkAlipayOrder(m.orderId, true);
-      }, 3000);
+      }, pollMs);
       state.payTickTimer = setInterval(updatePayCountdown, 250);
       updatePayCountdown();
     }
@@ -2963,7 +3045,7 @@
     overlay.classList.remove('open');
     overlay.hidden = true;
     const card = $('#payCard');
-    if (card) card.innerHTML = '';
+    if (card) { card.innerHTML = ''; card.classList.remove('is-crypto'); }
   }
 
   function updatePayCountdown() {
@@ -2987,10 +3069,12 @@
     const m = state.payModal;
     const card = $('#payCard');
     if (!card) return;
-    if (!m) { card.innerHTML = ''; return; }
+    if (!m) { card.innerHTML = ''; card.classList.remove('is-crypto'); return; }
+    if (!m.crypto) card.classList.remove('is-crypto');
     const amountText = '¥' + (Number(m.amountFen || 0) / 100).toFixed(2);
     const closeBtn = '<button class="modal-close" type="button" data-action="close-pay" aria-label="' + esc(t('close')) + '" title="' + esc(t('close')) + '">' + ICON_CLOSE + '</button>';
     if (m.paid) {
+      card.classList.remove('is-crypto');
       const bal = state.user && typeof state.user.balanceFen === 'number' ? '¥' + (Number(state.user.balanceFen) / 100).toFixed(2) : '—';
       card.innerHTML =
         closeBtn +
@@ -3002,6 +3086,7 @@
       return;
     }
     if (m.expired) {
+      card.classList.remove('is-crypto');
       card.innerHTML =
         closeBtn +
         '<h2 class="pay-expired-title">' + esc(t('payExpiredTitle')) + '</h2>' +
@@ -3010,6 +3095,66 @@
           '<button class="h-btn" type="button" data-action="retry-pay">' + esc(t('payRetry')) + '</button>' +
           '<button class="h-btn-ghost" type="button" data-action="close-pay">' + esc(t('payCancel')) + '</button>' +
         '</div>';
+      return;
+    }
+    const c = m.crypto;
+    if (c) {
+      card.classList.add('is-crypto');
+      const coin = c.coin || '';
+      const network = lang === 'en' ? (c.networkLabelEn || c.networkLabel || '') : (c.networkLabel || '');
+      const qrHtml = qrSvg(m.qrCode || c.address || '');
+      const rateStr = Number(c.rateCnyPerCoin) > 0 ? Number(c.rateCnyPerCoin).toFixed(4) : '';
+      const sourceLabel = lang === 'en'
+        ? (c.rateSource === 'binance' ? 'Binance live rate' : (c.rateSource === 'last_binance' ? 'last Binance live rate' : (c.rateSource === 'manual' ? 'admin manual rate' : '')))
+        : (c.rateSourceText || '');
+      const amountCoin = c.coinAmountText || c.coinAmount || '';
+      const sendCoin = c.sendAmountText || c.sendAmount || amountCoin;
+      const feeCoin = c.feeCoinText || c.feeCoin || '0';
+      const hasFee = Number(feeCoin) > 0;
+      const titleName = lang === 'en' ? (c.nameEn || c.nameZh || '') : (c.nameZh || c.nameEn || '');
+      const guideSteps =
+        '<li>' + esc(t('payCryptoStep1', { coin: coin })) + '</li>' +
+        '<li>' + esc(t('payCryptoStep2', { coinAmount: amountCoin, coin: coin, payable: c.payableCnyText || '' })) + '</li>' +
+        '<li>' + esc(t('payCryptoStep3', { coin: coin, network: network })) + '</li>' +
+        '<li>' + esc(hasFee
+          ? t('payCryptoStep4', { sendAmount: sendCoin, coin: coin, coinAmount: amountCoin, fee: feeCoin })
+          : t('payCryptoStep4NoFee', { sendAmount: sendCoin, coin: coin })) + '</li>' +
+        '<li>' + esc(t('payCryptoStep5')) + '</li>';
+      card.innerHTML =
+        closeBtn +
+        '<div class="pay-title"><span class="pay-brand-dot is-crypto" aria-hidden="true">' + (c.method === 'trx' ? 'T' : '₮') + '</span>' + esc(t('payCryptoTitle')) + ' · ' + esc(titleName) + '</div>' +
+        '<div class="pay-crypto-net"><span>' + esc(t('payCryptoNetwork')) + '</span><strong>' + esc(network) + '</strong></div>' +
+        '<p class="pay-order-id">' + esc(t('payOrderNo')) + ': ' + esc(m.orderId) + '</p>' +
+        '<div class="pay-qr">' + (qrHtml || '<div class="pay-qr-empty">' + esc(t('payQrMissing')) + '</div>') + '</div>' +
+        '<div class="pay-crypto-addr">' +
+          '<div class="pay-crypto-k">' + esc(t('payCryptoAddress')) + '</div>' +
+          '<div class="pay-crypto-v"><code>' + esc(c.address || '') + '</code>' +
+            '<button class="pay-copy-btn" type="button" data-action="copy" data-copy="' + esc(c.address || '') + '">' + esc(t('payCryptoCopyAddress')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="pay-crypto-amt">' +
+          '<div class="pay-crypto-k">' + esc(t('payCryptoPayLabel')) + '</div>' +
+          '<div class="pay-crypto-big"><strong>' + esc(amountCoin) + '</strong> ' + esc(coin) + '</div>' +
+          '<div class="pay-crypto-cny">≈ ¥' + esc(c.payableCnyText || '') + (hasFee ? ' · ' + esc(t('payCryptoFeeLine', { fee: feeCoin, coin: coin })) : '') + '</div>' +
+          '<div class="pay-crypto-send"><span>' + esc(t('payCryptoSendLabel')) + '</span><strong>' + esc(sendCoin) + ' ' + esc(coin) + '</strong>' +
+            '<button class="pay-copy-btn" type="button" data-action="copy" data-copy="' + esc(sendCoin) + '">' + esc(t('payCryptoCopyAmount')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="pay-crypto-warn">' + esc(t('payCryptoOnlyNetwork', { network: network })) + '</p>' +
+        '<p class="pay-countdown">' + esc(t('payRemain')) + '<strong id="payCountdown">15:00</strong></p>' +
+        '<div class="pay-guide">' +
+          '<div class="pay-guide-title">' + esc(t('payCryptoGuideTitle')) + '</div>' +
+          '<ol class="pay-guide-steps">' + guideSteps + '</ol>' +
+          '<p class="pay-guide-note">' + esc(t('payCryptoNote')) + '</p>' +
+        '</div>' +
+        (rateStr ? '<p class="pay-crypto-rate">' + esc(t('payCryptoRate', { coin: coin, rate: rateStr, source: sourceLabel })) + '</p>' : '') +
+        '<p class="pay-waiting"><span class="h-spinner" aria-hidden="true"></span>' + esc(m.checking ? t('payCryptoChecking') : t('payCryptoWaiting')) + '</p>' +
+        (m.error ? '<p class="pay-error">' + esc(m.error) + '</p>' : '') +
+        '<div class="pay-links">' +
+          '<button class="pay-link-btn" type="button" data-action="check-pay">' + esc(t('payPaidBtn')) + '</button>' +
+          '<button class="pay-link-btn is-muted" type="button" data-action="close-pay">' + esc(t('payCancel')) + '</button>' +
+        '</div>';
+      updatePayCountdown();
       return;
     }
     const qrHtml = m.qrCode ? qrSvg(m.qrCode) : '';
@@ -3077,8 +3222,12 @@
         }
         return true;
       }
+      if (d.crypto && m) m.crypto = d.crypto;
       if (m) { m.checking = false; if (!silent) renderPayModal(); }
-      if (!silent) toast(t('walletPayPending'), true);
+      if (!silent) {
+        if (m && m.crypto) toast(d.error ? (d.error + '') : t('payCryptoPending'), true);
+        else toast(t('walletPayPending'), true);
+      }
       return false;
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return false; }
@@ -3108,6 +3257,16 @@
     closePayModal();
     state.rcBusy = true;
     try {
+      if (m.crypto && m.crypto.method) {
+        const d = await api('/api/billing/orders', { method: 'POST', body: { amountFen: amountFen, method: 'crypto', cryptoMethod: m.crypto.method } });
+        const o = d.order || {};
+        openPayModal({
+          orderId: o.id || '', amountFen: o.amountFen || amountFen,
+          crypto: o.crypto || null, qrCode: o.qrCode || '', payUrl: ''
+        });
+        loadBilling(true);
+        return;
+      }
       const d = await api('/api/billing/orders', { method: 'POST', body: { amountFen: amountFen, method: 'alipay', channel: 'qr' } });
       openPayModal({
         orderId: (d.order && d.order.id) || '',
@@ -3133,7 +3292,9 @@
     const btn = $('#rechargeSubmit');
     if (btn) btn.disabled = true;
     try {
-      const body = { amountFen: Math.round(yuan * 100), method: method };
+      const isCrypto = isCryptoMethodId(method);
+      const body = { amountFen: Math.round(yuan * 100), method: isCrypto ? 'crypto' : method };
+      if (isCrypto) body.cryptoMethod = method;
       if (method === 'alipay') body.channel = 'qr';
       const d = await api('/api/billing/orders', { method: 'POST', body: body });
       if (method === 'alipay') {
@@ -3142,6 +3303,16 @@
           amountFen: (d.order && d.order.amountFen) || Math.round(yuan * 100),
           qrCode: d.qrCode || '',
           payUrl: d.payUrl || ''
+        });
+        loadBilling(true);
+      } else if (isCrypto) {
+        const o = d.order || {};
+        openPayModal({
+          orderId: o.id || '',
+          amountFen: o.amountFen || Math.round(yuan * 100),
+          crypto: o.crypto || null,
+          qrCode: d.qrCode || (o.crypto && o.crypto.address) || '',
+          payUrl: ''
         });
         loadBilling(true);
       } else {
@@ -3347,7 +3518,18 @@
             loadBilling(true);
             return;
           }
-          if (order.qrCode) {
+          if (order.method === 'crypto' && order.crypto) {
+            const created = Number(order.createdAt) || Date.now();
+            openPayModal({
+              orderId: order.id,
+              amountFen: order.amountFen,
+              crypto: order.crypto,
+              qrCode: order.qrCode || order.crypto.address || '',
+              payUrl: '',
+              createdAt: created,
+              expiresAt: created + PAY_TTL_MS
+            });
+          } else if (order.qrCode) {
             const created = Number(order.createdAt) || Date.now();
             openPayModal({
               orderId: order.id,
@@ -3427,11 +3609,16 @@
 
     const payOverlay = $('#payModal');
     if (payOverlay) {
-      payOverlay.addEventListener('click', (e) => {
+      payOverlay.addEventListener('click', async (e) => {
         if (e.target === payOverlay) { closePayModal(); return; }
         const btn = e.target.closest('[data-action]');
         if (!btn) return;
         const action = btn.dataset.action;
+        if (action === 'copy') {
+          const ok = await copyText(btn.dataset.copy || '');
+          toast(ok ? t('copied') : t('copyFail'), !ok);
+          return;
+        }
         if (action === 'close-pay') { closePayModal(); return; }
         if (action === 'check-pay') {
           const m = state.payModal;
