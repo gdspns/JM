@@ -2347,7 +2347,7 @@ async function pingmeRequest(endpoint, options) {
   const opts = options || {};
   const method = opts.method || 'POST';
   const { base, appKey, timeoutMs } = CONFIG.pingme;
-  if (!pingmeConfigured()) throw new ApiError(503, 'not_configured', '接口 Key 尚未配置：请在 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 后重启服务');
+  if (!pingmeConfigured()) throw new ApiError(503, 'not_configured', '服务暂未完成配置，请联系管理员处理');
   let url = base + endpoint;
   if (opts.query) url += '?' + new URLSearchParams(opts.query).toString();
   const controller = new AbortController();

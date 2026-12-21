@@ -75,8 +75,8 @@
       statusOk: '接口已就绪',
       statusOff: '接口 Key 未配置',
       statusError: '接口连接异常',
-      noticeOffTitle: '接口 Key 尚未配置（功能已做好，审核通过后填环境变量即可）',
-      noticeOffBody: '等 PingMe 审核通过后，在项目根目录新建 <code class="inline">.env</code> 文件（可复制 .env.example），填入下面两项并重启 <code class="inline">node server.js</code>，无需修改任何代码：',
+      noticeOffTitle: '服务暂未开通（配置完成后即可使用）',
+      noticeOffBody: '服务端尚未完成接口配置，请联系管理员处理后再试。',
       tabGet: '获取号码',
       tabNumbers: '我的号码',
       tabInbox: '验证码记录',
@@ -95,7 +95,7 @@
       phReuse: '留空 = 获取新号码；填写旧号码 = 继续使用该号码',
       reuseHint: '同一号码再次接码时填写完整号码；留空则获取新号码（同项目旧号码会被替换）。',
       quoteTitle: '资费预览',
-      quoteLoading: '正在获取 PingMe 官方资费…',
+      quoteLoading: '正在获取最新官方资费…',
       quoteLock: '获取号码',
       quoteFree: '免费',
       quoteFirstSms: '首条短信',
@@ -104,13 +104,13 @@
       quoteSub: '订阅月租（可选）',
       quotePerSms: '/ 条',
       quotePerMonth: '/ 月',
-      quoteBadgeOfficial: 'PingMe 官方价',
+      quoteBadgeOfficial: '官方实时价',
       quoteBadgeExact: '历史同步价',
       quoteBadgeRef: '项目参考价',
       quoteBadgeBase: '获取后确认',
       quoteAfterLock: '获取后显示',
-      quoteNoteOfficial: '按 PingMe 官网当前资费（首条短信、后续每条、续订月租）换算；最终以获取号码后显示的单价为准。',
-      quoteNoteExact: '按该项目上次同步到的 PingMe 价格计算；获取号码后以实际单价为准。',
+      quoteNoteOfficial: '按官方当前资费（首条短信、后续每条、续订月租）换算；最终以获取号码后显示的单价为准。',
+      quoteNoteExact: '按该项目上次同步到的官方价格计算；获取号码后以实际单价为准。',
       quoteNoteRef: '暂未读取到官方价，按该项目历史参考价估算；获取号码后以实际单价为准。',
       quoteNoteBase: '暂未读取到官方价，获取号码后按实际单价计费并显示。',
       quoteError: '暂时无法获取该项目价格，获取号码后会显示实际单价。',
@@ -194,7 +194,7 @@
       appsSearchEmpty: '没有匹配的项目，换个关键词试试',
       btnMoreApps: '显示更多',
       rawFallback: '查看接口原始返回',
-      ncBody: '在项目根目录的 .env 中填写 PINGME_APP_KEY 与 PINGME_USER_ID 并重启服务后即可使用（无需改代码）。',
+      ncBody: '服务暂未完成配置，请联系管理员处理。',
 
       walletDesc: '余额用于接收短信与订阅号码，获取号码免费。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
       walletBalance: '账户余额',
@@ -331,8 +331,8 @@
       statusOk: 'API ready',
       statusOff: 'API key not configured',
       statusError: 'API connection error',
-      noticeOffTitle: 'API key not configured yet (built and ready — just fill env later)',
-      noticeOffBody: 'Once PingMe approves your API, create a <code class="inline">.env</code> file in the project root (copy .env.example), fill in the two values below and restart <code class="inline">node server.js</code>. No code changes needed:',
+      noticeOffTitle: 'Service not activated yet (available once configured)',
+      noticeOffBody: 'The service setup has not been completed yet. Please contact the administrator.',
       tabGet: 'Get a Number',
       tabNumbers: 'My Numbers',
       tabInbox: 'Verification Codes',
@@ -351,7 +351,7 @@
       phReuse: 'Empty = get a new number; fill in = keep using that number',
       reuseHint: 'Enter the full number when receiving another code on the same number; leave empty to get a new number (the old one for this project is replaced).',
       quoteTitle: 'Pricing preview',
-      quoteLoading: 'Loading PingMe official rates…',
+      quoteLoading: 'Loading current official rates…',
       quoteLock: 'Get number',
       quoteFree: 'Free',
       quoteFirstSms: 'First SMS',
@@ -360,13 +360,13 @@
       quoteSub: 'Monthly subscription (optional)',
       quotePerSms: '/ SMS',
       quotePerMonth: '/ month',
-      quoteBadgeOfficial: 'PingMe official',
+      quoteBadgeOfficial: 'Official live rate',
       quoteBadgeExact: 'Synced price',
       quoteBadgeRef: 'Project reference',
       quoteBadgeBase: 'Confirmed after lock',
       quoteAfterLock: 'Shown after lock',
-      quoteNoteOfficial: 'Converted from PingMe’s current official rates (first SMS, additional SMS, monthly renewal); the final rate shown after getting a number applies.',
-      quoteNoteExact: 'Based on the last synced PingMe price for this project; the actual rate shown after getting a number applies.',
+      quoteNoteOfficial: 'Converted from the provider’s current official rates (first SMS, additional SMS, monthly renewal); the final rate shown after getting a number applies.',
+      quoteNoteExact: 'Based on the last synced official price for this project; the actual rate shown after getting a number applies.',
       quoteNoteRef: 'Official rates could not be loaded; estimated from this project’s historical reference price. The actual rate applies after getting a number.',
       quoteNoteBase: 'Official rates could not be loaded; the actual rates are shown and charged after getting a number.',
       quoteError: 'Unable to load the price right now; the actual rate will be shown after getting a number.',
@@ -450,7 +450,7 @@
       appsSearchEmpty: 'No matching project. Try another keyword.',
       btnMoreApps: 'Show more',
       rawFallback: 'Show raw API response',
-      ncBody: 'Fill in PINGME_APP_KEY and PINGME_USER_ID in the .env file at the project root and restart the server to enable it (no code changes needed).',
+      ncBody: 'The service is not configured yet. Please contact the administrator.',
 
       walletDesc: 'Balance pays for SMS and subscriptions; getting a number is free. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
       walletBalance: 'Balance',
@@ -522,7 +522,7 @@
 
   /* 服务端错误码的英文文案（中文直接使用服务端返回的 message） */
   const SERVER_ERR_EN = {
-    not_configured: 'API key is not configured yet. Fill in PINGME_APP_KEY and PINGME_USER_ID in .env and restart the server.',
+    not_configured: 'The service is not configured yet. Please contact the administrator.',
     unauthorized: 'Please log in first',
     too_many_attempts: 'Too many attempts. Try again in 15 minutes.',
     invalid_credentials: 'Incorrect email or password',
@@ -534,7 +534,7 @@
     invalid_number: 'Invalid number format',
     missing_credentials: 'Please enter your email and password',
     upstream_forbidden: 'API access denied (403): check that x-app-key is valid and API access is enabled',
-    upstream_unreachable: 'Cannot reach the verification API. Check the server network or PINGME_API_BASE.',
+    upstream_unreachable: 'Cannot reach the verification service. Please try again later or contact the administrator.',
     upstream_timeout: 'API request timed out, please try again',
     upstream_bad_response: 'The API returned an unreadable response',
     server_error: 'Server internal error',
@@ -1693,8 +1693,7 @@
       notice.hidden = false;
       notice.innerHTML =
         '<strong>' + esc(t('noticeOffTitle')) + '</strong>' +
-        '<p>' + t('noticeOffBody') + '</p>' +
-        '<pre>PINGME_APP_KEY=你的 x-app-key\nPINGME_USER_ID=开通时确定的 userId\nPINGME_API_BASE=' + esc(state.status.apiBase || 'https://api.pingmeapp.net') + '</pre>';
+        '<p>' + esc(t('noticeOffBody')) + '</p>';
     } else {
       notice.hidden = true;
       notice.innerHTML = '';
