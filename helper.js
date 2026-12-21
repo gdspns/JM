@@ -2807,6 +2807,19 @@
     if (scroll) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  // 首页 CTA（立即使用 / 立即在线接码 / 订阅套餐 / 获取虚拟手机号 / 选择您的号码 等）：
+  // 未登录弹出注册登录框，已登录直接进入并回到顶部的验证码助手（获取号码页）
+  function openHelperFromHome() {
+    if (!state.user) {
+      openAuthModal('login');
+      return;
+    }
+    state.tab = 'get';
+    syncTabUI();
+    enterHelper(false);
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+  }
+
   async function refreshSession() {
     if (location.protocol === 'file:') {
       state.offline = true;
@@ -3342,6 +3355,13 @@
   function bindEvents() {
     const authBtn = $('#authBtn');
     if (authBtn) authBtn.addEventListener('click', () => openAuthModal('login'));
+
+    document.addEventListener('click', (e) => {
+      const cta = e.target.closest('[data-cta="helper"]');
+      if (!cta) return;
+      e.preventDefault();
+      openHelperFromHome();
+    });
 
     const userChip = $('#userChip');
     const userDropdown = $('#userDropdown');
