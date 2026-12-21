@@ -531,6 +531,15 @@
             <input id="mlToken" type="password" autocomplete="new-password" style="width:100%" placeholder="${c.mail.hasWebhookToken ? '已保存，留空表示不修改' : '请求头 Authorization: Bearer <token>'}">
             ${c.mail.webhookTokenFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearToken"> 清除已保存的 Token</label>' : ''}</div>
         </div>
+        <h3>用户充值成功通知</h3>
+        <div class="grid2">
+          <div class="field"><label>通知开关</label>
+            <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="mlNotifyRecharge" ${c.mail.notifyRecharge !== false ? 'checked' : ''}> 用户充值成功时发邮件通知我</label>
+          </div>
+          <div class="field"><label for="mlNotifyEmail">通知邮箱（多个用逗号分隔）</label>
+            <input id="mlNotifyEmail" style="width:100%" value="${esc(c.mail.notifyEmail || '')}" placeholder="留空则发送到管理员登录邮箱">
+            <div class="hint" style="margin-top:4px">当前实际收件人：<b>${esc(c.mail.notifyTo || '未配置（请填写通知邮箱）')}</b>；支付宝到账、虚拟币到账、管理员确认充值都会通知。</div></div>
+        </div>
         <div class="toolbar"><button class="btn primary" data-action="save-mail">保存邮件配置</button></div>
         <h3>发送测试邮件</h3>
         <div class="toolbar"><input id="testMailTo" type="email" placeholder="收件邮箱" style="width:220px"><button class="btn sm" data-action="mail-test">发送测试邮件</button></div>
@@ -843,7 +852,9 @@
           webhookUrl: $('#mlWebhook').value.trim(),
           webhookToken: $('#mlToken').value.trim(),
           clearSmtpPass: Boolean($('#mlClearPass') && $('#mlClearPass').checked),
-          clearWebhookToken: Boolean($('#mlClearToken') && $('#mlClearToken').checked)
+          clearWebhookToken: Boolean($('#mlClearToken') && $('#mlClearToken').checked),
+          notifyRecharge: Boolean($('#mlNotifyRecharge') && $('#mlNotifyRecharge').checked),
+          notifyEmail: $('#mlNotifyEmail') ? $('#mlNotifyEmail').value.trim() : ''
         };
         const d = await api('/api/admin/settings', { method: 'POST', body: { mail } });
         toast(d.mail && d.mail.ready ? '邮件配置已保存到数据库，通道：' + d.mail.driver : '已保存到数据库，但当前通道配置不完整，请检查', d.mail && d.mail.ready ? 'good' : 'bad');

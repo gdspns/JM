@@ -1641,7 +1641,10 @@ function settleCryptoOrder(order, result) {
     });
     done = true;
   });
-  if (done) audit(order.userId, 'crypto_paid', `订单 ${order.id} ${order.cryptoMethod} 链上到账 ${fenYuan(order.amountFen)} tx=${txHash}`);
+  if (done) {
+    audit(order.userId, 'crypto_paid', `订单 ${order.id} ${order.cryptoMethod} 链上到账 ${fenYuan(order.amountFen)} tx=${txHash}`);
+    sendRechargeNotify(order.id, '').catch((err) => console.error('[mail] 充值通知异常：', err && err.message ? err.message : err));
+  }
   return done;
 }
 
@@ -1850,7 +1853,10 @@ function settleAlipayOrder(order, tradeNo) {
     });
     done = true;
   });
-  if (done) audit(order.userId, 'alipay_paid', `订单 ${order.id} 支付宝到账 ${fenYuan(order.amountFen)}`);
+  if (done) {
+    audit(order.userId, 'alipay_paid', `订单 ${order.id} 支付宝到账 ${fenYuan(order.amountFen)}`);
+    sendRechargeNotify(order.id, '支付宝').catch((err) => console.error('[mail] 充值通知异常：', err && err.message ? err.message : err));
+  }
   return done;
 }
 
@@ -2286,6 +2292,7 @@ async function handleAdminOrder(req, res, body, action) {
       const o = s.orders.find((x) => x.id === order.id);
       o.status = 'paid'; o.paidAt = Date.now(); o.handledBy = 'admin';
     });
+    sendRechargeNotify(order.id, '管理员确认充值').catch((err) => console.error('[mail] 充值通知异常：', err && err.message ? err.message : err));
   } else {
     mutate((s) => {
       const o = s.orders.find((x) => x.id === order.id);
@@ -2418,6 +2425,17 @@ function normalizeMailInput(input) {
   }
   if (input.webhookToken) next.webhookToken = String(input.webhookToken).trim().slice(0, 500);
   if (input.clearWebhookToken) delete next.webhookToken;
+  if (input.notifyEmail !== undefined) {
+    const raw = String(input.notifyEmail || '').trim();
+    if (raw) {
+      const list = raw.split(/[,;，；\s]+/).map(normalizeEmail).filter(Boolean);
+      if (!list.length || list.length > 5 || list.some((e) => !EMAIL_RE.test(e) || e.length > 254)) {
+        throw new ApiError(400, 'invalid_notify_email', '充值通知邮箱格式不正确，可填多个并用逗号分隔（最多 5 个）');
+      }
+      next.notifyEmail = Array.from(new Set(list)).join(', ');
+    } else delete next.notifyEmail;
+  }
+  if (input.notifyRecharge !== undefined) next.notifyRecharge = Boolean(input.notifyRecharge);
   // QQ/163 等邮箱服务商要求信封发件人（MAIL FROM）与登录账号一致，保存前拦截并给出明确提示
   const mailHost = String(next.smtpHost || '').toLowerCase();
   const strictHosts = ['qq.com', 'foxmail.com', '163.com', '126.com', 'yeah.net', 'sina.com', 'sina.cn', 'sohu.com', 'aliyun.com', 'gmail.com'];
@@ -2559,7 +2577,82 @@ function mailConfigStatus() {
   return Object.assign({}, st, {
     savedInDatabase: Boolean(saved && (saved.driver || saved.smtpHost || saved.webhookUrl || saved.from)),
     smtpPassFromDb: Boolean(saved.smtpPass),
-    webhookTokenFromDb: Boolean(saved.webhookToken)
+    webhookTokenFromDb: Boolean(saved.webhookToken),
+    notifyRecharge: saved.notifyRecharge !== false,
+    notifyEmail: String(saved.notifyEmail || ''),
+    notifyTo: rechargeNotifyRecipients().join(', ')
+  });
+}
+
+/** 充值成功通知邮件的收件人：后台配置的通知邮箱，留空时回退到管理员登录邮箱 */
+function rechargeNotifyRecipients() {
+  const m = (db.settings && db.settings.mail && typeof db.settings.mail === 'object') ? db.settings.mail : {};
+  if (m.notifyRecharge === false) return [];
+  let list = [];
+  const raw = String(m.notifyEmail || '').trim();
+  if (raw) list = raw.split(/[,;，；\s]+/).map(normalizeEmail).filter(Boolean);
+  if (!list.length) {
+    const admins = Array.isArray(db.admins) ? db.admins : [];
+    const owner = admins.find((a) => a && a.status === 'active' && a.email) || admins.find((a) => a && a.email);
+    const fallback = normalizeEmail(CONFIG.adminLogin.email) || normalizeEmail(owner && owner.email);
+    if (fallback) list = [fallback];
+  }
+  return Array.from(new Set(list.filter((e) => EMAIL_RE.test(e)))).slice(0, 5);
+}
+
+/** 用户充值/订单到账成功后，异步发邮件通知管理员（失败只记日志，不影响入账） */
+async function sendRechargeNotify(orderId, channelLabel) {
+  const to = rechargeNotifyRecipients();
+  if (!to.length) return;
+  const order = (db.orders || []).find((o) => o.id === orderId);
+  if (!order || order.status !== 'paid') return;
+  const user = (db.users || []).find((u) => u.id === order.userId);
+  const userEmail = user ? user.email : (order.userId || '未知用户');
+  const amountText = fenYuan(order.amountFen);
+  let methodText = String(channelLabel || '');
+  if (!methodText) {
+    if (order.method === 'alipay') methodText = '支付宝';
+    else if (order.method === 'crypto') {
+      const meta = cryptoPay.methodMeta(order.cryptoMethod);
+      methodText = meta ? meta.nameZh : '虚拟币';
+    } else methodText = order.method || '未知方式';
+  }
+  const tx = String(order.tradeNo || (order.cryptoPaid && order.cryptoPaid.txHash) || '').trim();
+  const paidAt = Number(order.paidAt || Date.now());
+  const timeText = formatDateTimeCN(paidAt) || new Date(paidAt).toISOString();
+  const balanceText = user ? fenYuan(user.balanceFen) : '未知';
+  const base = String(CONFIG.publicBaseUrl || '').replace(/\/+$/, '');
+  const adminUrl = base ? `${base}/admin` : '';
+  const subject = `【JM】用户充值成功 ${amountText} - ${userEmail}`;
+  const lines = [
+    `用户：${userEmail}`,
+    `充值金额：${amountText}`,
+    `支付方式：${methodText}`,
+    `订单号：${order.id}`,
+    tx ? `交易号：${tx}` : '',
+    `到账后余额：${balanceText}`,
+    `到账时间：${timeText}（北京时间）`,
+    adminUrl ? `管理后台：${adminUrl}` : ''
+  ].filter(Boolean);
+  const esc = (s) => escapeHtmlText(s);
+  const html = `<div style="font-family:sans-serif;line-height:1.8;color:#222">` +
+    `<h2 style="margin:0 0 12px">用户充值成功</h2>` +
+    `<p style="margin:0 0 14px"><b style="font-size:22px;color:#c0392b">+${esc(amountText)}</b>　${esc(methodText)}</p>` +
+    `<table style="border-collapse:collapse;font-size:14px">` +
+    `<tr><td style="padding:4px 12px 4px 0;color:#666">用户邮箱</td><td><b>${esc(userEmail)}</b></td></tr>` +
+    `<tr><td style="padding:4px 12px 4px 0;color:#666">订单号</td><td>${esc(order.id)}</td></tr>` +
+    (tx ? `<tr><td style="padding:4px 12px 4px 0;color:#666">交易号</td><td>${esc(tx)}</td></tr>` : '') +
+    `<tr><td style="padding:4px 12px 4px 0;color:#666">到账后余额</td><td>${esc(balanceText)}</td></tr>` +
+    `<tr><td style="padding:4px 12px 4px 0;color:#666">到账时间</td><td>${esc(timeText)}（北京时间）</td></tr>` +
+    `</table>` +
+    (adminUrl ? `<p style="margin-top:16px"><a href="${esc(adminUrl)}">打开管理后台</a></p>` : '') +
+    `<p style="color:#999;font-size:12px">此邮件由 JM 系统在充值到账时自动发送，可在后台「邮件与支付」关闭或修改通知邮箱。</p>` +
+    `</div>`;
+  const results = await Promise.allSettled(to.map((email) => mailer.send(mailer.buildMail({
+    to: email, subject, text: lines.join('\n'), html
+  }))));
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') console.error('[mail] 充值通知发送失败：', to[i], r.reason && r.reason.message ? r.reason.message : r.reason);
   });
 }
 function handleAdminPrices(req, res, url) {

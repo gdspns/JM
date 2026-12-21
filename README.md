@@ -45,7 +45,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 
 > 支付宝商户参数（应用 APPID、应用私钥、支付宝公钥、正式/沙箱模式、回调地址）推荐直接在 `/admin.html` 的「邮件与支付」页面填写并保存：配置写入数据库 `jm_settings` 表，保存后即时生效、无需重启，后台接口只返回掩码与「已保存」标记，绝不下发明文密钥。`.env` 中的 `ALIPAY_*` 仅作为数据库未填写时的兜底。
 >
-> 邮件通道同理：在后台「邮件与支付」选择 `console` / `smtp` / `webhook`，填写发件人、SMTP 或 Webhook 参数并保存，配置写入 `jm_settings` 的 `mail` 字段；密码与 Token 不回传浏览器，留空表示不修改，保存后可直接点「发送测试邮件」验证。`.env` 中的 `MAIL_*` / `SMTP_*` 仅作兜底。
+> 邮件通道同理：在后台「邮件与支付」选择 `console` / `smtp` / `webhook`，填写发件人、SMTP 或 Webhook 参数并保存，配置写入 `jm_settings` 的 `mail` 字段；密码与 Token 不回传浏览器，留空表示不修改，保存后可直接点「发送测试邮件」验证。`.env` 中的 `MAIL_*` / `SMTP_*` 仅作兜底。后台同一页可配置「用户充值成功通知」：开启后，用户支付宝到账、虚拟币链上到账或管理员确认充值成功时自动发邮件到通知邮箱（多个用逗号分隔，最多 5 个；留空则回退到管理员登录邮箱 `ADMIN_LOGIN_EMAIL`）。
 >
 > 虚拟币收款（TRX / USDT-TRC20 / USDT-BEP20）在后台「邮件与支付 → 虚拟币收款」配置收款地址、汇率模式与手动兜底汇率（网络手续费无需后台配置），写入 `jm_settings.crypto`；最后一次成功的币安汇率存在 `jm_settings.cryptoLastRates`。以下环境变量仅用于测试/私有节点覆盖（一般不用填）：`BINANCE_P2P_URL`、`BINANCE_PRODUCT_URL`、`BINANCE_SPOT_URL`、`BINANCE_SPOT_FALLBACK_URL`、`TRON_API_BASE`、`BSC_RPC_URL` / `BSC_RPC_URLS`、`BSC_CONFIRMATIONS`（默认 12）、`CRYPTO_HTTP_FALLBACK=0`（关闭 Node fetch 失败时的系统 curl 回退）。
 
