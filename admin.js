@@ -245,17 +245,19 @@
     const f = (key, label, hint) => `<div class="field"><label>${label}</label><input type="number" min="0" step="1" id="set_${key}" value="${Number(s[key] || 0)}"><div class="hint">${hint}</div></div>`;
     // 金额类字段后台统一按「元」填写与展示（保存时换算为分存库）
     const y = (key, label, hint) => `<div class="field"><label>${label}</label><input type="number" min="0" step="0.01" id="set_${key}" value="${(Number(s[key] || 0) / 100).toFixed(2)}"><div class="hint">${hint}</div></div>`;
+    const r = (key, label, hint) => `<div class="field"><label>${label}</label><input type="number" min="0.01" step="0.0001" id="set_${key}" value="${Number(s[key] || 0)}"><div class="hint">${hint}</div></div>`;
     $('#content').innerHTML = `
       <div class="panel"><h2>资费与额度</h2>
         <div class="grid2">
-          ${y('priceSub', '订阅月租（元）', '例如 5 = ¥5.00/月；不能为 0，否则用户无法订阅')}
-          ${y('priceSms', '每条短信（元）', '例如 0.8 = ¥0.80/条；余额低于该值时号码打码显示且不返回短信')}
+          ${r('usdRate', '美元汇率（1 美元 = ? 元）', 'PingMe 原价为美元，按此汇率换算成人民币；默认 7.20，可随时调整')}
+          ${y('priceSub', '订阅月租加价（元）', '最终月租 = PingMe 月租原价 × 汇率 + 此加价；例如 $0.50×7.20+5.00 = ¥8.60/月')}
+          ${y('priceSms', '每条短信加价（元）', '最终每条 = PingMe 短信原价 × 汇率 + 此加价；例如 $0.10×7.20+0.80 = ¥1.52/条')}
           ${f('quotaDailyLock', '每日获取号码上限', '0 表示不限制；获取号码免费，此项用于防止刷号')}
           ${f('quotaMaxNumbers', '同时持有号码上限', '0 表示不限制；同项目重新获取会替换旧号码')}
           ${y('arrearsLimit', '欠费阈值（元）', '余额低于该值视为欠费停用')}
         </div>
         <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
-        <p class="hint">金额均按「元」填写，支持两位小数（如 0.80）。获取号码固定免费（号码不好用可重新获取，同项目旧号码自动替换）。短信按条计费；余额低于一条短信费用时，服务端只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。所有扣费都在服务端完成；订阅价格必须大于 0。</p>
+        <p class="hint">收费公式：站内售价 = PingMe 原价（美元 × 汇率）+ 这里填写的加价（元）。PingMe 原价按每个号码自动读取（短信费率 codeRate 与订阅月租 subRent），不同平台原价不同则售价随之不同；若上游暂未返回某号码的原价，先按 $0.10/条、$0.50/月 估算，等待下次读取后自动修正。金额按「元」填写，支持两位小数。获取号码固定免费；短信按条按号码计费；余额低于该号码一条短信费用时，只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。修改后立即对新扣费生效。</p>
       </div>`;
   }
 
@@ -486,6 +488,7 @@
         ['quotaDailyLock', 'quotaMaxNumbers'].forEach((k) => {
           body[k] = Math.max(0, Math.round(Number($('#set_' + k).value || 0)));
         });
+        body.usdRate = Math.max(0, Math.round(Number($('#set_usdRate').value || 0) * 10000) / 10000);
         await api('/api/admin/settings', { method: 'POST', body });
         toast('设置已保存', 'good'); render();
       } else if (action === 'save-mail') {

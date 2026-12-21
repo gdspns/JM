@@ -96,6 +96,10 @@ const MAX_CALLBACK_BODY = 256 * 1024;
 const MAX_MESSAGES_PER_OWNER = 200;
 const MAX_MESSAGES_TOTAL = 20000;
 const CODE_TTL_MS = 5 * 60 * 1000;
+// 站内售价 = PingMe 原价（美元 × 汇率）+ 后台加价；上游未返回某号码原价时的兜底估算
+const DEFAULT_USD_RATE = 7.2;
+const DEFAULT_CODE_RATE_USD = 0.1;
+const DEFAULT_SUB_RENT_USD = 0.5;
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -265,6 +269,22 @@ function migratePricingV2() {
   });
 }
 migratePricingV2();
+
+/**
+ * 计费模型升级（v3）：priceSub / priceSms 改为「在 PingMe 原价基础上的加价（分）」，
+ * 新增 usdRate（1 美元兑人民币，默认 7.20）。PingMe 原价按号码从 getNumberList 的
+ * codeRate / subRent 读取；最终售价 = 原价(USD) × usdRate + 加价。
+ */
+function migratePricingV3() {
+  const cur = db.settings || {};
+  if (Number(cur.pricingVersion) >= 3 && Number(cur.usdRate) > 0) return;
+  mutate((s) => {
+    const set = s.settings;
+    if (!(Number(set.usdRate) > 0)) set.usdRate = DEFAULT_USD_RATE;
+    set.pricingVersion = Math.max(3, Number(set.pricingVersion) || 0);
+  });
+}
+migratePricingV3();
 
 function emptyDb() { return store.load(); }
 
@@ -669,9 +689,104 @@ function checkQuota(user, app) {
 }
 function fenYuan(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
 
+/* ------------------------------------------------------------------ *
+ * 资费计算：PingMe 原价（USD）× 汇率 + 后台加价（分）
+ * ------------------------------------------------------------------ */
+/** 解析 PingMe 价格：支持数字（如 lockNumber 的 price: 0.5）或字符串（如 "$0.1 / SMS"） */
+function parseUsdPrice(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
+  const m = String(value == null ? '' : value).replace(/,/g, '').match(/([0-9]+(?:\.[0-9]+)?)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+function usdRate() {
+  const r = Number(db.settings && db.settings.usdRate);
+  return r > 0 ? r : DEFAULT_USD_RATE;
+}
+function usdToFen(usd) {
+  return Math.max(0, Math.round(Number(usd || 0) * usdRate() * 100));
+}
+function numberBaseUsd(rec, keys, fallback) {
+  if (rec) {
+    for (const k of keys) {
+      const v = rec[k];
+      if (v === null || v === undefined || v === '') continue;
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) return n;
+    }
+  }
+  return fallback;
+}
+/** 某号码每条短信的站内售价（分）= codeRate 原价 × 汇率 + priceSms 加价 */
+function smsFeeForRecord(rec) {
+  const baseUsd = numberBaseUsd(rec, ['codeRateUsd'], DEFAULT_CODE_RATE_USD);
+  return usdToFen(baseUsd) + Math.max(0, Math.round(Number(db.settings.priceSms || 0)));
+}
+/** 某号码订阅月租的站内售价（分）= subRent 原价 × 汇率 + priceSub 加价 */
+function subFeeForRecord(rec) {
+  const baseUsd = numberBaseUsd(rec, ['subRentUsd', 'monthRentUsd'], DEFAULT_SUB_RENT_USD);
+  return usdToFen(baseUsd) + Math.max(0, Math.round(Number(db.settings.priceSub || 0)));
+}
+/** 给前端展示的参考资费：用户当前持有号码的最低售价；没有号码时按兜底原价计算 */
+function displayFeesForUser(userId) {
+  const recs = userId ? db.numbers.filter((n) => n.ownerId === userId && n.to === null) : [];
+  if (!recs.length) return { smsFen: smsFeeForRecord(null), subFen: subFeeForRecord(null) };
+  return {
+    smsFen: Math.min.apply(null, recs.map((n) => smsFeeForRecord(n))),
+    subFen: Math.min.apply(null, recs.map((n) => subFeeForRecord(n)))
+  };
+}
+/** 把 PingMe getNumberList 的价格字段记到号码记录，供后续按号码计费 */
+function applyUpstreamPricing(rec, item) {
+  if (!rec || !item || typeof item !== 'object') return;
+  const codeRate = parseUsdPrice(item.codeRate);
+  if (codeRate !== null) { rec.codeRateUsd = codeRate; rec.codeRateText = String(item.codeRate); }
+  const subRent = parseUsdPrice(item.subRent);
+  if (subRent !== null) { rec.subRentUsd = subRent; rec.subRentText = String(item.subRent); }
+  const monthRent = parseUsdPrice(item.monthRent);
+  if (monthRent !== null) { rec.monthRentUsd = monthRent; rec.monthRentText = String(item.monthRent); }
+  rec.pricingAt = Date.now();
+}
+function normalizeNumberList(result) {
+  if (Array.isArray(result)) return result;
+  if (result && Array.isArray(result.numbers)) return result.numbers;
+  if (result && Array.isArray(result.list)) return result.list;
+  return [];
+}
+/** 在一次 mutate 中把上游价格写进当前用户仍有效的对应号码记录 */
+function rememberUpstreamPricing(numbers, ownerId, app) {
+  if (!Array.isArray(numbers) || !numbers.length) return;
+  const scope = String(app || '').trim().toLowerCase();
+  mutate((s) => {
+    for (const item of numbers) {
+      if (!item || typeof item !== 'object') continue;
+      const p = normPhone(item.phone !== undefined ? item.phone : item.number);
+      if (!p) continue;
+      const rec = s.numbers.find((n) => n.phone === p && n.ownerId === ownerId && n.to === null && (!scope || String(n.app || '').toLowerCase() === scope));
+      if (rec) applyUpstreamPricing(rec, item);
+    }
+  });
+}
+/** 锁定新号码后尽力回查一次 getNumberList，拿到该号码真实的 codeRate / subRent */
+async function hydrateNumberPricing(rec, app) {
+  if (!rec || !pingmeConfigured()) return;
+  try {
+    const scope = app || rec.app || '';
+    const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app: scope } });
+    const numbers = normalizeNumberList(result);
+    if (!numbers.length) return;
+    syncOwnedNumbers(numbers, scope);
+    rememberUpstreamPricing(numbers, rec.ownerId, scope);
+  } catch (err) {
+    console.warn('[pricing] 读取 PingMe 原价失败：', err && err.message ? err.message : err);
+  }
+}
+
 function handleBillingSummary(req, res) {
   const user = requireUser(req);
-  const s = db.settings;
+  const fees = displayFeesForUser(user.id);
+  const gate = smsGate(user, fees.smsFen);
   sendJson(res, 200, {
     ok: true,
     balanceFen: Number(user.balanceFen || 0),
@@ -679,13 +794,15 @@ function handleBillingSummary(req, res) {
     arrears: !!user.arrears,
     prices: {
       lockFen: 0, lockText: fenYuan(0),
-      subFen: Number(s.priceSub || 0), subText: fenYuan(s.priceSub),
-      smsFen: Number(s.priceSms || 0), smsText: fenYuan(s.priceSms)
+      subFen: fees.subFen, subText: fenYuan(fees.subFen),
+      smsFen: fees.smsFen, smsText: fenYuan(fees.smsFen)
     },
-    quota: { dailyLock: Number(s.quotaDailyLock || 0), maxNumbers: Number(s.quotaMaxNumbers || 0) },
+    quota: { dailyLock: Number(db.settings.quotaDailyLock || 0), maxNumbers: Number(db.settings.quotaMaxNumbers || 0) },
     usage: { lockedToday: lockCountToday(user.id), activeNumbers: activeOwnerCount(user.id) },
-    canReceiveSms: !smsGate(user).gated,
-    smsFeeFen: Number(s.priceSms || 0)
+    canReceiveSms: !gate.gated,
+    smsFeeFen: fees.smsFen,
+    usdRate: usdRate(),
+    markups: { smsFen: Number(db.settings.priceSms || 0), subFen: Number(db.settings.priceSub || 0) }
   });
 }
 function handleLedger(req, res, url) {
@@ -1370,6 +1487,11 @@ function handleAdminSettings(req, res, body) {
       patch[k] = v;
     }
   }
+  if (body.usdRate !== undefined) {
+    const r = Number(body.usdRate);
+    if (!Number.isFinite(r) || r <= 0 || r > 1000) throw new ApiError(400, 'invalid_value', 'usdRate 美元汇率不合法（需为 0~1000 之间的正数）');
+    patch.usdRate = Math.round(r * 10000) / 10000;
+  }
   let alipayNext = null;
   if (body.alipay !== undefined) alipayNext = normalizeAlipayInput(body.alipay);
   let mailNext = null;
@@ -1720,14 +1842,15 @@ function extractCode(text) {
 function normPhone(value) { return String(value || '').replace(/\D/g, ''); }
 
 /* ------------------------------------------------------------------ *
- * 短信计费网关：获取号码免费，短信按条计费。
- * 余额低于 priceSms 时只返回打码号码，完整号码与短信内容仅保存在服务端，
+ * 短信计费网关：获取号码免费，短信按条按号码计价。
+ * fee 省略时按兜底原价计算；对具体号码请传 smsFeeForRecord(rec)。
+ * 余额低于该号码一条短信费用时只返回打码号码，完整号码与短信内容仅保存在服务端，
  * 所有展示接口一律不返回完整号码，避免只在前端打码被直接调接口绕过。
  * ------------------------------------------------------------------ */
-function smsGate(user) {
-  const fee = Number(db.settings.priceSms || 0);
+function smsGate(user, fee) {
+  const f = fee === undefined ? smsFeeForRecord(null) : Math.max(0, Math.round(Number(fee) || 0));
   const balance = Number(user && user.balanceFen !== undefined ? user.balanceFen : 0) || 0;
-  return { fee, balance, gated: fee > 0 && balance < fee };
+  return { fee: f, balance, gated: f > 0 && balance < f };
 }
 function maskPhoneNumber(phone) {
   const digits = normPhone(phone);
@@ -1804,7 +1927,7 @@ function bindNumber(phone, app, ownerId) {
 }
 /** 结合当前余额生成「获取号码」返回体：余额不足只给打码号码，绝不返回完整号码 */
 function buildLockView(rec, user, extra) {
-  const gate = smsGate(user);
+  const gate = smsGate(user, smsFeeForRecord(rec));
   const lockFee = 0; // 获取号码固定免费（号码不好用可重新获取）
   const view = {
     ok: true,
@@ -1884,6 +2007,12 @@ function findNumberRecords(phone) {
   }
   return recs;
 }
+/** 找一条短信所属号码的记录（用于按号码读取 PingMe 原价计算短信费） */
+function ownerNumberRecordForMessage(m, userId) {
+  const recs = findNumberRecords(m && m.to).filter((n) => n.ownerId === userId);
+  if (!recs.length) return null;
+  return recs.find((n) => n.to === null) || recs.slice().sort((a, b) => (b.from || 0) - (a.from || 0))[0];
+}
 function resolveMessageOwner(phone, time) {
   const recs = findNumberRecords(phone);
   if (!recs.length) return null;
@@ -1955,14 +2084,15 @@ function serveStatic(req, res, rawPath) {
  * PingMe 代理接口（均需登录）
  * ------------------------------------------------------------------ */
 function handleStatus(req, res) {
-  requireUser(req);
+  const user = requireUser(req);
+  const fees = displayFeesForUser(user.id);
   sendJson(res, 200, {
     ok: true, configured: pingmeConfigured(), apiBase: CONFIG.pingme.base,
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
     mailDriver: mailer.getConfig().driver,
     prices: {
-      lockText: fenYuan(0), subText: fenYuan(db.settings.priceSub), smsText: fenYuan(db.settings.priceSms)
+      lockText: fenYuan(0), subText: fenYuan(fees.subFen), smsText: fenYuan(fees.smsFen)
     }
   });
 }
@@ -1986,14 +2116,15 @@ async function handleLock(req, res) {
   if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
   assertBillingActive(user, 0); // 获取号码固定免费，不再校验/扣除锁号费
   if (number) {
-    // 复用旧号码必须带完整号码；余额不足短信费时直接拦截，既提示充值也避免被用来试探号码
-    const gate = smsGate(user);
+    // 复用旧号码必须带完整号码；余额不足该号码的短信费时直接拦截，既提示充值也避免被用来试探号码
+    const reusePhone = normPhone(number);
+    const reuseRec = activeOwnerRecord(reusePhone);
+    const gate = smsGate(user, smsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
     if (gate.gated) throw insufficientSmsError(gate);
     assertGuessAllowed(user.id);
-    const phone = normPhone(number);
-    const existing = activeOwnerRecord(phone);
+    const phone = reusePhone;
     const everOwned = db.numbers.some((n) => n.phone === phone && n.ownerId === user.id);
-    if (!everOwned || (existing && existing.ownerId !== user.id)) {
+    if (!everOwned || (reuseRec && reuseRec.ownerId !== user.id)) {
       recordGuessFailure(user.id);
       throw new ApiError(404, 'number_not_owned', '号码不可用或不属于你，请留空获取新号码');
     }
@@ -2010,9 +2141,20 @@ async function handleLock(req, res) {
     recordLockUse(rec && rec.id);
     releaseSupersededNumbers(user.id, app, phone);
   }
+  // 记录 PingMe 本次锁号原价（仅作成本记录，站内获取号码仍免费）
+  const lockPriceUsd = result ? parseUsdPrice(result.price) : null;
+  if (lockPriceUsd !== null) {
+    mutate((s) => {
+      const r = s.numbers.find((n) => n.id === rec.id);
+      if (r) { r.lockPriceUsd = lockPriceUsd; r.lockPriceText = String(result.price); }
+    });
+  }
+  // 回查该号码在 PingMe 的 codeRate / subRent，按号码计算最终售价
+  await hydrateNumberPricing(rec, app);
+  const pricedRec = db.numbers.find((n) => n.id === rec.id) || rec;
   audit(user.id, 'lock', `获取号码 ${phone} / ${app}`, req);
   const fresh = walletOf(user.id) || user;
-  sendJson(res, 200, buildLockView(rec, fresh, { price: null }));
+  sendJson(res, 200, buildLockView(pricedRec, fresh, { price: null }));
 }
 function handleLockStatus(req, res, url) {
   const user = requireUser(req);
@@ -2025,21 +2167,28 @@ async function handleNumbers(req, res, url) {
   const user = requireUser(req);
   const app = String(url.searchParams.get('app') || '').trim();
   const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
-  let numbers = [];
-  if (Array.isArray(result)) numbers = result;
-  else if (result && Array.isArray(result.numbers)) numbers = result.numbers;
-  else if (result && Array.isArray(result.list)) numbers = result.list;
+  const numbers = normalizeNumberList(result);
   syncOwnedNumbers(numbers, app);
-  const gate = smsGate(user);
+  // 同步 PingMe 当前的 codeRate / subRent 到号码记录，作为按号码计费的原价
+  rememberUpstreamPricing(numbers, user.id, app);
   const out = [];
+  let minSms = null;
+  let minSub = null;
   for (const item of numbers) {
     if (!item || typeof item !== 'object') continue;
     const p = normPhone(item.phone !== undefined ? item.phone : item.number);
     const rec = p ? activeOwnerRecord(p) : null;
     if (!rec || rec.ownerId !== user.id) continue;
+    const fee = smsFeeForRecord(rec);
+    const subFee = subFeeForRecord(rec);
+    const gate = smsGate(user, fee);
     const copy = Object.assign({}, item);
     const maskedText = maskPhoneNumber(p);
     copy.id = rec.id;
+    copy.smsFeeFen = fee;
+    copy.smsFeeText = fenYuan(fee);
+    copy.subFeeFen = subFee;
+    copy.subFeeText = fenYuan(subFee);
     copy.masked = gate.gated;
     copy.canReceive = !gate.gated;
     if (gate.gated) {
@@ -2056,11 +2205,18 @@ async function handleNumbers(req, res, url) {
       copy.phone = p;
     }
     out.push(copy);
+    minSms = minSms === null ? fee : Math.min(minSms, fee);
+    minSub = minSub === null ? subFee : Math.min(minSub, subFee);
   }
+  const topFee = minSms === null ? smsFeeForRecord(null) : minSms;
+  const topGate = smsGate(user, topFee);
   sendJson(res, 200, {
     ok: true, numbers: out,
-    masked: gate.gated, canReceive: !gate.gated,
-    smsFeeFen: gate.fee, smsFeeText: fenYuan(gate.fee), balanceFen: gate.balance
+    masked: out.length ? out.every((o) => o.masked) : topGate.gated,
+    canReceive: out.length ? out.some((o) => o.canReceive) : !topGate.gated,
+    smsFeeFen: topFee, smsFeeText: fenYuan(topFee),
+    subFeeFen: minSub === null ? subFeeForRecord(null) : minSub,
+    balanceFen: topGate.balance
   });
 }
 function readSubParams(body) {
@@ -2073,18 +2229,25 @@ function readSubParams(body) {
 async function handleSub(req, res) {
   const user = requireUser(req);
   const { app, number } = readSubParams(await readJsonBody(req));
-  const price = Number(db.settings.priceSub || 0);
-  if (!(price > 0)) throw new ApiError(503, 'pricing_missing', '订阅资费尚未配置，暂不能订阅，请联系管理员在后台设置价格');
-  // 先校验余额再校验号码归属：余额不足时不暴露号码是否存在，避免被当作号码猜测接口
-  assertBillingActive(user, price);
+  // 先按兜底月租校验余额再校验号码归属：余额不足时不暴露号码是否存在，避免被当作号码猜测接口
+  const prePrice = subFeeForRecord(null);
+  if (!(prePrice > 0)) throw new ApiError(503, 'pricing_missing', '订阅资费尚未配置，暂不能订阅，请联系管理员在后台设置价格');
+  assertBillingActive(user, prePrice);
   assertGuessAllowed(user.id);
   let rec;
   try { rec = requireOwnedNumber(user, app, number); }
   catch (err) { if (err && err.code === 'number_not_owned') recordGuessFailure(user.id); throw err; }
+  // 缺少该号码的 PingMe 月租原价时，先回查 getNumberList 补全再计算最终售价
+  if (rec.subRentUsd === undefined || rec.subRentUsd === null) {
+    await hydrateNumberPricing(rec, app);
+    rec = db.numbers.find((n) => n.id === rec.id) || rec;
+  }
+  const price = subFeeForRecord(rec);
+  assertBillingActive(walletOf(user.id) || user, price);
   await pingmeRequest('/thirdparty/subNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number: rec.phone } });
   charge(user.id, 'sub', price, rec.phone, `订阅 ${app}`);
   audit(user.id, 'sub', `订阅号码 ${rec.phone}`, req);
-  sendJson(res, 200, { ok: true, chargedFen: price });
+  sendJson(res, 200, { ok: true, chargedFen: price, chargedText: fenYuan(price) });
 }
 async function handleUnsub(req, res) {
   const user = requireUser(req);
@@ -2106,7 +2269,6 @@ function normalizeMessage(m) {
 }
 function handleMessages(req, res, url) {
   const user = requireUser(req);
-  const gate = smsGate(user);
   const to = String(url.searchParams.get('to') || '').trim();
   const app = String(url.searchParams.get('app') || '').trim();
   const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
@@ -2120,67 +2282,83 @@ function handleMessages(req, res, url) {
     if (app && String(m.app || '') !== app) return false;
     return true;
   };
+  // 每条短信按所属号码的售价计费：PingMe codeRate 原价 × 汇率 + priceSms 加价
+  const feeCache = new Map();
+  const feeOf = (m) => {
+    const key = String(m.id);
+    if (!feeCache.has(key)) feeCache.set(key, smsFeeForRecord(ownerNumberRecordForMessage(m, user.id)));
+    return feeCache.get(key);
+  };
   // 已付费凭证：新模型为 m.charged；旧模型在回调时已扣费但没有标记，用流水 ref 兼容识别，避免重复扣费
   const paidByLedger = new Set();
   for (const l of db.ledger) {
     if (l.userId === user.id && l.type === 'sms' && l.amountFen < 0) paidByLedger.add(String(l.ref));
   }
   const isPaid = (m) => m.charged === true || paidByLedger.has(String(m.id));
-  const fee = gate.fee;
-  if (fee > 0) {
-    // 只对本次会展示的最新 limit 条里尚未付费的短信扣费：最新优先，余额不足即停，未付费的不会返回
-    const pending = db.messages.filter(match)
-      .sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0))
-      .slice(0, limit)
-      .filter((m) => !isPaid(m));
-    if (pending.length) {
-      const ids = pending.map((m) => m.id);
-      mutate((s) => {
-        const u = s.users.find((x) => x.id === user.id);
-        if (!u) return;
-        let bal = Number(u.balanceFen || 0);
-        for (const id of ids) {
-          if (bal < fee) break;
-          const msg = s.messages.find((x) => x.id === id && x.ownerId === user.id);
-          if (!msg || msg.charged === true) continue;
-          bal -= fee;
-          u.balanceFen = bal;
-          if (bal < 0) u.arrears = true;
-          msg.charged = true;
-          msg.chargedFen = fee;
+  // 只对本次会展示的最新 limit 条里尚未付费的短信扣费：最新优先，逐条按各自号码的价格判断余额，不足即停
+  const pending = db.messages.filter(match)
+    .sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0))
+    .slice(0, limit)
+    .filter((m) => !isPaid(m))
+    .map((m) => ({ id: m.id, fee: feeOf(m) }));
+  if (pending.length) {
+    mutate((s) => {
+      const u = s.users.find((x) => x.id === user.id);
+      if (!u) return;
+      let bal = Number(u.balanceFen || 0);
+      for (const p of pending) {
+        const fee = Math.max(0, Math.round(Number(p.fee) || 0));
+        if (fee > 0 && bal < fee) break;
+        const msg = s.messages.find((x) => x.id === p.id && x.ownerId === user.id);
+        if (!msg || msg.charged === true) continue;
+        bal -= fee;
+        u.balanceFen = bal;
+        if (bal < 0) u.arrears = true;
+        msg.charged = true;
+        msg.chargedFen = fee;
+        if (fee > 0) {
           s.ledger.push({
             id: 'l_' + rand(6), userId: user.id, type: 'sms',
-            amountFen: -fee, balanceAfterFen: bal, ref: String(id),
+            amountFen: -fee, balanceAfterFen: bal, ref: String(p.id),
             note: `短信 ${msg.app || ''}`.slice(0, 120), createdAt: Date.now()
           });
           if (s.ledger.length > 20000) s.ledger = s.ledger.slice(-20000);
         }
-      });
-    }
+      }
+    });
   }
   // 重新读取最新数据，只返回已付费（含刚扣费成功）的短信
   const freshUser = walletOf(user.id) || user;
-  const freshGate = smsGate(freshUser);
+  const freshBalance = Number(freshUser.balanceFen || 0);
   const freshPaid = new Set();
   for (const l of db.ledger) {
     if (l.userId === user.id && l.type === 'sms' && l.amountFen < 0) freshPaid.add(String(l.ref));
   }
   const all = db.messages.filter(match);
+  const isPaidNow = (m) => m.charged === true || freshPaid.has(String(m.id));
   const revealed = all
-    .filter((m) => m.charged === true || freshPaid.has(String(m.id)))
+    .filter(isPaidNow)
     .sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
+  const unpaid = all
+    .filter((m) => !isPaidNow(m))
+    .sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
+  const newestUnpaidFee = unpaid.length ? feeOf(unpaid[0]) : 0;
   // 已付费的短信始终可看；余额不足只拦截「未付费的新短信」，并给出充值提示
-  const hasUnpaid = all.some((m) => !(m.charged === true || freshPaid.has(String(m.id))));
-  if (freshGate.gated && revealed.length === 0) throw insufficientSmsError(freshGate);
-  const limited = hasUnpaid && freshGate.gated;
+  if (unpaid.length && revealed.length === 0 && freshBalance < newestUnpaidFee) {
+    throw insufficientSmsError(smsGate(freshUser, newestUnpaidFee));
+  }
+  const limited = unpaid.some((m) => freshBalance < feeOf(m));
+  const displayFee = unpaid.length
+    ? newestUnpaidFee
+    : (revealed.length ? feeOf(revealed[0]) : smsFeeForRecord(null));
   sendJson(res, 200, {
     ok: true,
     messages: revealed.slice(0, limit).map(normalizeMessage),
     limited,
     needRecharge: limited,
-    smsFeeFen: freshGate.fee,
-    smsFeeText: fenYuan(freshGate.fee),
-    balanceFen: freshGate.balance
+    smsFeeFen: displayFee,
+    smsFeeText: fenYuan(displayFee),
+    balanceFen: freshBalance
   });
 }
 async function handleCallback(req, res, url) {

@@ -206,7 +206,7 @@ server {
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
 - `GET /api/admin/user/detail?userId=...`
 - `POST /api/admin/mail/test`（body `{email}`）
-- `POST /api/admin/settings`（body 可含 `priceSub/priceSms/quotaDailyLock/quotaMaxNumbers/arrearsLimit`，单位分；`priceLock` 已废弃，获取号码固定免费）
+- `POST /api/admin/settings`（body 可含 `usdRate/priceSub/priceSms/quotaDailyLock/quotaMaxNumbers/arrearsLimit`；`priceSub`、`priceSms` 为「在 PingMe 原价基础上的加价」，单位分；`usdRate` 为 1 美元兑人民币汇率，默认 7.2；`priceLock` 已废弃，获取号码固定免费）
 - `GET /api/admin/reconcile?from=...&to=...&format=csv`（CSV 对账导出）
 
 ### 健康检查
@@ -221,13 +221,16 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 - **短信归属**：回调按收信号码 + 短信时间匹配归属区间；号码重新分配后旧短信仍归原主。
 - **过期回收**：号码从上游列表消失时关闭归属区间。
 
-## 计费说明（v2：锁号免费 + 短信按条）
+## 计费说明（v3：PingMe 原价 × 汇率 + 后台加价）
 
-- **获取号码免费**：`POST /api/pingme/lock` 不再收锁号费，号码不好用可免费重新获取；同一项目重新获取会释放并替换旧号码，避免占额度。每日获取上限/同时持有上限仍生效（首次升级自动放宽为 20 次/天、10 个）。
-- **短信按条计费**：余额 ≥ `priceSms`（默认 80 分）时下发完整号码与短信；短信在真正展示时按条扣费，重复刷新不会重复扣费。
-- **余额不足只给打码号码**：余额 < `priceSms` 时，服务端只返回 `maskedNumber`（如 `+1 ******2836`，仅保留后 4 位）和充值提示，`number` 为 `null`，`/numbers`、`/messages`、`/lock-status` 也不会下发完整号码或短信内容；充值到账后轮询 `/api/pingme/lock-status` 自动解锁并补扣未付费短信。
+- **售价公式**：短信每条售价 = 该号码的 PingMe `codeRate`（美元）× `usdRate` + `priceSms` 加价；订阅月租 = 该号码的 `subRent`（美元）× `usdRate` + `priceSub` 加价。`priceSms` 默认 80 分（加价 ¥0.80）、`priceSub` 默认 500 分（加价 ¥5.00）、`usdRate` 默认 7.2。
+- **PingMe 原价来源**：锁号成功回查一次 `getNumberList`，并在每次拉取「我的号码」时同步，把每个号码的 `codeRate / subRent / monthRent` 写入号码记录；上游暂未返回时按 `$0.10/条`、`$0.50/月` 兜底估算，下次同步后自动修正。不同平台原价不同，售价也随之不同。
+- **获取号码免费**：`POST /api/pingme/lock` 不收锁号费，号码不好用可免费重新获取；同一项目重新获取会释放并替换旧号码。每日获取上限/同时持有上限仍生效（首次升级为 20 次/天、10 个）。
+- **短信按条按号码计费**：余额 ≥ 该号码一条短信售价时下发完整号码与短信；短信在真正展示时由服务端按条扣费，重复刷新不会重复扣费。
+- **余额不足只给打码号码**：余额低于该号码一条短信售价时，服务端只返回 `maskedNumber`（如 `+1 ******2836`，仅保留后 4 位）和充值提示，`number` 为 `null`，`/numbers`、`/messages`、`/lock-status` 也不会下发完整号码或短信内容；充值到账后轮询 `/api/pingme/lock-status` 自动解锁并补扣未付费短信。
+- **订阅扣费**：点击订阅时按该号码的月租售价扣费（记为 `sub` 流水）。
 - **回调不扣费**：PingMe 短信回调只入库（`charged: false`），避免余额不足时被扣成欠费。
-- **防爆破**：复用号码、订阅、取消订阅时输错号码计失败次数，15 分钟内失败 6 次锁定并返回 429；订阅先校验余额再校验号码归属，余额不足时不暴露号码是否存在。
+- **防爆破**：复用号码、订阅、取消订阅时输错号码计失败次数，15 分钟内失败 6 次锁定并返回 429；订阅先按兜底月租校验余额再校验号码归属，余额不足时不暴露号码是否存在。
 
 ## 自动续费说明
 

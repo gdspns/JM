@@ -2158,9 +2158,10 @@
     if (!masked) {
       meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
       if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
-      const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
+      const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
       if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
-      if (n.codeRate) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(n.codeRate) + '</span>');
+      const rateText = n.smsFeeText || n.codeRate;
+      if (rateText) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(rateText) + '</span>');
     }
 
     return '' +
@@ -2200,7 +2201,7 @@
     const label = appZh(app, name || app);
     const subscribed = !masked && Number(n.subStatus) === 1;
     const busy = state.busyAction === numberKey(n);
-    const rent = subscribed ? (n.monthRent || n.subRent) : n.subRent;
+    const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
     const expireText = n.expireDate || n.expiredDate || n.expireAt || '';
     const note = numberNotes[phone] || '';
     const appText = label + (app && label !== app ? ' (' + app + ')' : '');
@@ -2613,7 +2614,7 @@
       if (!window.confirm(t('confirmUnsub', { number: number }))) return;
     } else {
       const n = findNumber(key);
-      const rent = n ? (n.monthRent || n.subRent || '') : '';
+      const rent = n ? (n.subFeeText || n.monthRent || n.subRent || '') : '';
       const msg = rent
         ? t('subConfirmRent', { number: number, rent: rent })
         : t('subConfirmNoRent', { number: number });
