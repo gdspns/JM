@@ -59,7 +59,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 ### 计费体系
 - 余额、充值订单、消费流水、按次定价、每日/持有数量额度、欠费停用、对账导出。
 - 扣费全部在服务端完成：获取号码、订阅号码、收到短信时自动记账，前端无法篡改。
-- 充值支持**支付宝官方网关**与人工充值：支付宝订单由官方异步通知 + 主动查单双重确认后自动入账；人工订单由管理员确认。
+- 充值支持**支付宝官方网关**与虚拟币（TRX/USDT-TRC20/USDT-BEP20）：支付宝订单由官方异步通知 + 主动查单双重确认后自动入账；虚拟币订单由服务端查链上到账后自动入账。用户端已下线人工充值入口（`/api/billing/pay-methods` 不再返回 `manual`，新建 `manual` 订单返回 400 `manual_recharge_disabled`），历史人工订单仍可在后台确认或拒绝。
 - 支付宝 RSA2 签名（请求签名内容包含 `sign_type=RSA2`，与官方网关校验串一致；异步通知验签按规范排除 `sign`/`sign_type`）、通知验签、金额校验、订单状态与余额同锁写入（幂等），人工无法重复确认支付宝订单。
 - 扫码充值走 `alipay.trade.precreate`（当面付），并按二维码轮询查单自动入账；「手机直付」与降级二维码统一使用手机网站支付 `alipay.trade.wap.pay`（电脑/手机浏览器均可打开，不依赖未签约的电脑网站支付）。
 - 价格与额度可由管理员在运行时调整，无需改代码。
@@ -196,7 +196,7 @@ server {
 - `GET /api/auth/captcha` 图形验证码；`POST /api/auth/send-code` 发送邮箱验证码（用途 register/reset/verify）
 - `POST /api/auth/register`（邮箱验证码 + 图形验证码 + 同意协议）、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
-- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|manual|crypto`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码；虚拟币传 `method: "crypto"` + `cryptoMethod: "trx|usdt_trc20|usdt_bep20"`，返回 `order.crypto` 含 `payableFen/payableCnyText/coinAmount/sendAmount/feeCoin/rateCnyPerCoin/rateSource/address/networkLabel` 等）
+- `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|crypto`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码；虚拟币传 `method: "crypto"` + `cryptoMethod: "trx|usdt_trc20|usdt_bep20"`，返回 `order.crypto` 含 `payableFen/payableCnyText/coinAmount/sendAmount/feeCoin/rateCnyPerCoin/rateSource/address/networkLabel` 等；人工充值已下线，传 `manual` 或其他未知方式返回 400 `manual_recharge_disabled`）
 - `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单；虚拟币订单查链上到账并自动入账；前端支付弹窗支付宝每 3 秒、虚拟币每 5 秒轮询到账并刷新余额）
 - `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，虚拟币订单先查链上，已付款会自动入账并拒绝删除，未付款则支付宝尝试关闭交易/虚拟币直接删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）
 - `GET /api/pingme/status`、`GET /api/pingme/quote?app=&countryCode=`、`POST /api/pingme/apps`、`POST /api/pingme/lock`、`GET /api/pingme/lock-status?id=...`、`GET /api/pingme/numbers`、`POST /api/pingme/sub`、`POST /api/pingme/unsub`、`GET /api/pingme/messages`
@@ -212,7 +212,7 @@ server {
 - `GET /api/admin/admins`、`POST /api/admin/admins`（新增管理员）、`POST /api/admin/admins/reset-password`、`POST /api/admin/admins/status`（启用/停用）
 - `GET /api/admin/overview`、`GET /api/admin/config`（邮件/支付/PingMe 配置状态，密钥不下发）
 - `GET /api/admin/users`、`/orders`、`/ledger`、`/audit`
-- `POST /api/admin/order/confirm`、`/order/reject`（人工订单与虚拟币待支付订单可用；虚拟币确认前会先查链上，命中则按链上交易入账；支付宝订单不可人工确认，body `{orderId}`）
+- `POST /api/admin/order/confirm`、`/order/reject`（历史人工订单与虚拟币待支付订单可用；虚拟币确认前会先查链上，命中则按链上交易入账；支付宝订单不可人工确认，body `{orderId}`）
 - `POST /api/admin/order/query`（支付宝官方查单或虚拟币链上查单，body `{orderId}`，返回 `paid/tradeStatus/order/crypto`）
 - `POST /api/admin/crypto/rate`（立即刷新币安实时汇率 USDT/CNY 与 TRX/USDT，写入 `jm_settings.cryptoLastRates` 并返回 `rates` 与 `crypto` 状态；失败返回 502 `crypto_rate_failed`）
 - `POST /api/admin/settings` 支持 `crypto` 字段（三种方式各自 `enabled/address/rateMode/manualRate/fee/apiKey/rpcUrl`；API Key 留空保留、`clearApiKey: true` 清除；`cryptoRateFill: true` 仅按最后一次实时汇率填入空的兜底汇率）

@@ -196,7 +196,7 @@
       rawFallback: '查看接口原始返回',
       ncBody: '服务暂未完成配置，请联系管理员处理。',
 
-      walletDesc: '余额用于接收短信与订阅号码，获取号码免费。支付宝充值由官方网关确认后自动到账，人工订单需管理员确认；所有扣费均在服务端完成。',
+      walletDesc: '余额用于接收短信与订阅号码，获取号码免费。充值由支付渠道确认后自动到账；所有扣费均在服务端完成。',
       walletBalance: '账户余额',
       walletArrears: '欠费停用中，请先充值恢复',
       walletPrices: '当前资费',
@@ -214,14 +214,13 @@
       walletAmountMax: '单笔充值不能超过 ¥100,000.00',
       invalid_amount: '请输入有效的充值金额',
       walletRechargeNow: '立即充值 {amount}',
-      walletManualCreated: '人工充值订单已提交，请等待管理员确认到账',
       walletOrderCreated: '订单已创建，请在支付宝完成支付',
       walletMethod: '支付方式',
       walletMethodAlipay: '支付宝',
       walletMethodAlipayNote: '推荐 · 扫码自动到账',
       walletMethodManual: '人工充值',
-      walletMethodManualNote: '管理员确认到账',
-      walletMethodUnavailable: '支付宝尚未配置，可选人工充值',
+      walletMethodUnavailable: '当前暂无可用支付方式，请联系管理员',
+      walletNoMethod: '当前暂无可用充值方式，请联系管理员',
       walletMethodRequired: '请选择支付方式',
       walletPayCreated: '已打开支付宝收银台；支付完成后点「查询到账」',
       walletPayChecking: '正在向支付宝查询订单状态…',
@@ -481,7 +480,7 @@
       rawFallback: 'Show raw API response',
       ncBody: 'The service is not configured yet. Please contact the administrator.',
 
-      walletDesc: 'Balance pays for SMS and subscriptions; getting a number is free. Alipay recharge is credited automatically after official confirmation; manual orders need admin approval. All charges happen server-side.',
+      walletDesc: 'Balance pays for SMS and subscriptions; getting a number is free. Recharges are credited automatically once the payment channel confirms. All charges happen server-side.',
       walletBalance: 'Balance',
       walletArrears: 'Suspended due to arrears. Please recharge.',
       walletPrices: 'Current pricing',
@@ -499,14 +498,13 @@
       walletAmountMax: 'The maximum single recharge is ¥100,000.00',
       invalid_amount: 'Please enter a valid recharge amount',
       walletRechargeNow: 'Recharge {amount} now',
-      walletManualCreated: 'Manual recharge order submitted. Please wait for admin confirmation.',
       walletOrderCreated: 'Order created. Please complete payment in Alipay.',
       walletMethod: 'Payment method',
       walletMethodAlipay: 'Alipay',
       walletMethodAlipayNote: 'Recommended · auto-credit',
       walletMethodManual: 'Manual top-up',
-      walletMethodManualNote: 'Confirmed by admin',
-      walletMethodUnavailable: 'Alipay is not configured; manual recharge is available',
+      walletMethodUnavailable: 'No payment method is available right now. Please contact the administrator.',
+      walletNoMethod: 'No recharge method is available right now. Please contact the administrator.',
       walletMethodRequired: 'Please choose a payment method',
       walletPayCreated: 'Alipay checkout opened. Click "Check payment" after paying.',
       walletPayChecking: 'Checking order status with Alipay…',
@@ -2651,15 +2649,16 @@
           '<div class="wallet-metric"><strong>' + esc(usage.activeNumbers || 0) + '/' + esc(quota.maxNumbers || '∞') + '</strong><span>' + esc(t('walletActiveNumbers')) + '</span></div>' +
         '</div>' +
       '</div>';
-    const methods = state.payMethods || [];
+    const methods = (state.payMethods || []).filter((m) => m && m.id !== 'manual');
+    const hasAvail = methods.some((m) => m.available);
     const methodTiles = methods.map((m) => {
       const avail = !!m.available;
       const on = avail && state.payMethod === m.id;
       const cryptoM = isCryptoMethodId(m.id);
-      const label = m.id === 'alipay' ? t('walletMethodAlipay') : (m.id === 'manual' ? t('walletMethodManual') : (cryptoM ? cryptoMethodLabel(m.id) : (m.name || m.id)));
+      const label = m.id === 'alipay' ? t('walletMethodAlipay') : (cryptoM ? cryptoMethodLabel(m.id) : (m.name || m.id));
       const note = !avail
         ? (m.note || t('walletMethodUnavailable'))
-        : (m.id === 'alipay' ? t('walletMethodAlipayNote') : (m.id === 'manual' ? t('walletMethodManualNote') : (cryptoM ? cryptoMethodNote(m.id) : '')));
+        : (m.id === 'alipay' ? t('walletMethodAlipayNote') : (cryptoM ? cryptoMethodNote(m.id) : ''));
       const ic = m.id === 'alipay'
         ? '<span class="rc-method-ic is-alipay" aria-hidden="true">支</span>'
         : (cryptoM
@@ -2689,7 +2688,8 @@
         (methods.length
           ? '<div><div class="rc-label">' + esc(t('walletMethod')) + '</div><div class="rc-methods">' + methodTiles + '</div></div>'
           : '') +
-        '<button class="h-btn rc-submit" type="submit" id="rechargeSubmit">' + esc(rcSubmitLabel()) + '</button>' +
+        '<button class="h-btn rc-submit" type="submit" id="rechargeSubmit"' + (hasAvail ? '' : ' disabled') + '>' + esc(rcSubmitLabel()) + '</button>' +
+        (hasAvail ? '' : '<div class="rc-hint">' + esc(t('walletNoMethod')) + '</div>') +
         '<div class="rc-hint">' + esc(t('walletAmountHint')) + '</div>' +
       '</form>';
     const orders = (state.orders || []).map((o) => {
@@ -3287,7 +3287,8 @@
     const yuan = state.rcPreset !== null ? Number(state.rcPreset) : Number(String(state.rcCustom || '').trim());
     if (!Number.isFinite(yuan) || yuan < 1) { toast(t('invalid_amount'), true); return; }
     if (yuan > 100000) { toast(t('walletAmountMax'), true); return; }
-    const method = state.payMethod || 'manual';
+    const method = state.payMethod || '';
+    if (!method) { toast(t('walletNoMethod'), true); return; }
     state.rcBusy = true;
     const btn = $('#rechargeSubmit');
     if (btn) btn.disabled = true;
@@ -3316,8 +3317,7 @@
         });
         loadBilling(true);
       } else {
-        toast(t('walletManualCreated'));
-        loadBilling(true);
+        toast(t('walletNoMethod'), true);
       }
     } catch (err) { toast(err.message, true); }
     finally {

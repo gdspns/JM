@@ -1641,13 +1641,14 @@ async function handleCreateOrder(req, res) {
   }
   const rawMethod = String(body.method || '').trim().toLowerCase();
   const cryptoMethod = cryptoPay.isCryptoMethod(body.cryptoMethod) ? String(body.cryptoMethod) : (cryptoPay.isCryptoMethod(rawMethod) ? rawMethod : '');
-  const method = cryptoMethod ? 'crypto' : (rawMethod === 'alipay' ? 'alipay' : 'manual');
+  const method = cryptoMethod ? 'crypto' : (rawMethod === 'alipay' ? 'alipay' : '');
+  if (!method) throw new ApiError(400, 'manual_recharge_disabled', '人工充值已下线，请选择支付宝或虚拟币支付');
   const wantQr = body.channel === 'qr';
   const orderId = 'o_' + rand(8);
   const subject = `JM 余额充值 ${orderId}`;
   let payUrl = '';
   let qrCode = '';
-  let payChannel = method === 'manual' ? 'manual' : 'page';
+  let payChannel = 'page';
   let cryptoFields = null;
   if (method === 'crypto') {
     const meta = cryptoPay.methodMeta(cryptoMethod);
@@ -1735,8 +1736,7 @@ function handlePayMethods(req, res) {
         const cfg = cryptoMethodCfg(id);
         const autoFee = Number(cfg.fee) > 0 ? ` · 含网络手续费约 ${cfg.fee} ${meta.coin}` : '';
         return { id, name: meta.nameZh, available: true, note: `${meta.networkLabel} · 链上自动到账${autoFee}`, group: 'crypto' };
-      }),
-      { id: 'manual', name: '人工充值', available: true, note: '创建订单后由管理员确认到账' }
+      })
     ],
     alipay: alipay.configStatus()
   });
