@@ -3518,11 +3518,43 @@ function nextSmsFeeForRecord(rec) {
   if (!rec) return firstSmsFeeForRecord(null);
   return recordHasMessages(rec) ? smsFeeForRecord(rec) : firstSmsFeeForRecord(rec);
 }
+/**
+ * 解析 PingMe 回调时间：上游回调 time 常为无时区的 UTC 文本（如 "2026-12-21 15:22:03"，对应北京时间 23:22:03），
+ * 不能按服务器本地时区解析；纯数字按秒/毫秒时间戳处理。
+ */
+function parseCallbackTimeMs(value) {
+  if (value === null || value === undefined || value === '') return NaN;
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+  const s = String(value).trim();
+  if (/^\d{10,13}$/.test(s)) { const n = Number(s); return n < 1e12 ? n * 1000 : n; }
+  const bare = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?$/);
+  if (bare) {
+    return Date.UTC(Number(bare[1]), Number(bare[2]) - 1, Number(bare[3]), Number(bare[4]), Number(bare[5]), Number(bare[6] || 0), Number((bare[7] || '0').padEnd(3, '0')));
+  }
+  return Date.parse(s);
+}
+/** 把回调里的无时区时间文本补成 UTC ISO（带 Z），供前端按浏览器本地时区正确显示 */
+function normalizeCallbackTimeText(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const s = String(value).trim();
+  const bare = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?$/);
+  if (bare) {
+    const p = (n, w) => String(n).padStart(w, '0');
+    const ms = bare[7] ? '.' + String(bare[7]).padEnd(3, '0') : '';
+    return `${p(bare[1], 4)}-${p(bare[2], 2)}-${p(bare[3], 2)}T${p(bare[4], 2)}:${p(bare[5], 2)}:${p(bare[6] || 0, 2)}${ms}Z`;
+  }
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    const d = new Date(n < 1e12 ? n * 1000 : n);
+    return isNaN(d.getTime()) ? s : d.toISOString();
+  }
+  return s;
+}
 function resolveMessageOwner(phone, time) {
   const recs = findNumberRecords(phone);
   if (!recs.length) return null;
-  let ts = Date.parse(String(time || ''));
-  if (!Number.isFinite(ts)) ts = Number.isFinite(Number(time)) ? Number(time) : NaN;
+  let ts = parseCallbackTimeMs(time);
+  if (!Number.isFinite(ts)) ts = NaN;
   if (Number.isFinite(ts)) {
     const hit = recs.find((n) => ts >= (n.from || 0) && (n.to === null || ts < n.to));
     if (hit) return hit.ownerId;
@@ -4065,7 +4097,7 @@ async function handleRestore(req, res) {
 function normalizeMessage(m) {
   return {
     id: m.id, app: m.app || '', from: m.from || '', to: m.to || '',
-    text: m.text || '', time: m.time || '', code: m.code || extractCode(m.text),
+    text: m.text || '', time: normalizeCallbackTimeText(m.time) || '', code: m.code || extractCode(m.text),
     risk: !!m.risk, receivedAt: m.receivedAt || 0
   };
 }
