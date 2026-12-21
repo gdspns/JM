@@ -1737,6 +1737,8 @@
     state.lastReuse = '';
     resetQuote();
     state.tab = 'get';
+    state.numbersView = 'numbers';
+    writeRouteHash('get', 'numbers');
     state.selectedKey = null;
     state.inboxFilterNumber = '';
     const loginForm = $('#loginForm');
@@ -1778,6 +1780,9 @@
     state.busyAction = null;
     state.inboxFilterNumber = '';
     resetQuote();
+    state.tab = 'get';
+    state.numbersView = 'numbers';
+    writeRouteHash('get', 'numbers');
     closeDrawer(true);
     closePayModal();
     stopPolling();
@@ -1803,6 +1808,9 @@
     state.busyAction = null;
     state.inboxFilterNumber = '';
     resetQuote();
+    state.tab = 'get';
+    state.numbersView = 'numbers';
+    writeRouteHash('get', 'numbers');
     closeDrawer(true);
     closePayModal();
     stopPolling();
@@ -2975,6 +2983,37 @@
   /* ------------------------------------------------------------------ *
    * 验证码助手：交互
    * ------------------------------------------------------------------ */
+  /* 菜单路由：把当前菜单写入地址栏 hash，刷新后停留在原菜单页面；首页默认回到最顶部验证码助手 */
+  const HELPER_ROUTE_TABS = ['get', 'numbers', 'inbox', 'apps', 'wallet'];
+  function parseRouteHash() {
+    const raw = String(location.hash || '').replace(/^#/, '').trim().toLowerCase();
+    const parts = raw.split('/').filter(Boolean);
+    let tab = parts[0] || 'get';
+    let numbersView = 'numbers';
+    if (tab === 'history') { tab = 'numbers'; numbersView = 'history'; }
+    else if (tab === 'numbers' && parts[1] === 'history') { numbersView = 'history'; }
+    if (HELPER_ROUTE_TABS.indexOf(tab) < 0) tab = 'get';
+    return { tab: tab, numbersView: numbersView };
+  }
+  function routeHashFor(tab, numbersView) {
+    if (!tab || tab === 'get') return '';
+    if (tab === 'numbers' && numbersView === 'history') return '#numbers/history';
+    return '#' + tab;
+  }
+  function writeRouteHash(tab, numbersView) {
+    if (location.protocol === 'file:') return;
+    const next = routeHashFor(tab || state.tab, numbersView || state.numbersView);
+    if ((location.hash || '') === next) return;
+    try { history.replaceState(null, '', location.pathname + location.search + next); }
+    catch (e) { /* 忽略地址栏更新失败 */ }
+  }
+  function applyRouteHashToState() {
+    const r = parseRouteHash();
+    state.tab = r.tab;
+    state.numbersView = r.numbersView;
+    return r;
+  }
+
   function syncTabUI() {
     $$('.helper-tab').forEach((b) => {
       const on = b.dataset.tab === state.tab;
@@ -2985,6 +3024,7 @@
 
   function switchTab(tab) {
     state.tab = tab;
+    writeRouteHash(tab, state.numbersView);
     syncTabUI();
     renderPanel();
     loadTabData(tab, true);
@@ -3049,6 +3089,8 @@
       return;
     }
     state.tab = 'get';
+    state.numbersView = 'numbers';
+    writeRouteHash('get', 'numbers');
     syncTabUI();
     enterHelper(false);
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
@@ -3069,7 +3111,11 @@
       if (err.code === 'network') state.offline = true;
     }
     renderHeader();
-    if (state.user) enterHelper(false);
+    if (state.user) {
+      enterHelper(false);
+      // 刷新/首次进入时先定位到最顶部（验证码助手区域），不沿用浏览器记忆的滚动位置
+      try { window.scrollTo(0, 0); } catch (e) { /* 忽略 */ }
+    }
   }
 
   async function handleSubAction(action, app, number) {
@@ -3098,6 +3144,7 @@
       if (action === 'unsub') {
         // 取消订阅后号码移入「订阅记录」，直接切换到订阅记录便于恢复
         state.numbersView = 'history';
+        writeRouteHash('numbers', 'history');
         if (!state.subHistoryYm) state.subHistoryYm = currentMonthStr();
         await loadNumbers(true); // 保留现有列表与抽屉，加载完成后原地更新状态
         await loadSubHistory(true);
@@ -3769,6 +3816,7 @@
         if (action === 'numbers-view') {
           const view = btn.dataset.view === 'history' ? 'history' : 'numbers';
           state.numbersView = view;
+          writeRouteHash('numbers', view);
           if (view === 'history') {
             if (!state.subHistoryYm) state.subHistoryYm = currentMonthStr();
             loadSubHistory(!(state.subHistory && state.subHistory.ym === state.subHistoryYm));
@@ -4000,6 +4048,16 @@
       closeUserMenu();
     });
 
+    window.addEventListener('hashchange', () => {
+      if (!state.user) return;
+      const r = parseRouteHash();
+      if (r.tab === state.tab && (r.tab !== 'numbers' || r.numbersView === state.numbersView)) return;
+      state.numbersView = r.numbersView;
+      if (r.tab === 'numbers' && r.numbersView === 'history' && !state.subHistoryYm) state.subHistoryYm = currentMonthStr();
+      if (r.tab === 'inbox') state.inboxFilterNumber = '';
+      switchTab(r.tab);
+    });
+
     document.addEventListener('jm:langchange', (e) => {
       lang = e.detail && e.detail.lang === 'en' ? 'en' : 'zh';
       applyStatic();
@@ -4016,6 +4074,11 @@
    * 启动
    * ------------------------------------------------------------------ */
   function init() {
+    if (typeof history !== 'undefined' && 'scrollRestoration' in history) {
+      try { history.scrollRestoration = 'manual'; } catch (e) { /* 忽略 */ }
+    }
+    // 先按地址栏 hash 恢复菜单，再渲染/拉取数据：刷新后停留在原菜单页面（无 hash 时默认验证码助手）
+    applyRouteHashToState();
     applyStatic();
     updateModalMode();
     renderHeader();
