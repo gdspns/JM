@@ -1348,8 +1348,8 @@ function cryptoMethodCfg(id) {
     address: String(r.address || '').trim(),
     rateMode: String(r.rateMode || 'live').toLowerCase() === 'manual' ? 'manual' : 'live',
     manualRate: String(r.manualRate || '').trim(),
-    // TRX 网络费由波场从付款方钱包自动扣除，收款方全额到账，不参与提币数量计算
-    fee: noFee ? '0' : String(r.fee === undefined || r.fee === null || r.fee === '' ? (meta ? meta.feeDefault : '0') : r.fee).trim(),
+    // 网络手续费固定使用默认值：TRX 由波场从付款方钱包自动扣除（0），TRC20 / BEP20 由前端提币教程说明
+    fee: noFee ? '0' : (meta ? meta.feeDefault : '0'),
     apiKey: String(r.apiKey || '').trim(),
     rpcUrl: String(r.rpcUrl || '').trim()
   };
@@ -1502,12 +1502,6 @@ function normalizeCryptoInput(input) {
           m.manualRate = norm;
         } else m.manualRate = '';
       }
-      if (raw.fee !== undefined && !meta.noFee) {
-        const s = String(raw.fee === null ? '' : raw.fee).trim();
-        const norm = s ? cryptoPay.normalizeDecimalString(s, { max: 100000 }) : '';
-        if (!norm) throw new ApiError(400, 'invalid_crypto_fee', `${meta.nameZh} 网络手续费格式不正确（例如 2 或 0.01）`);
-        m.fee = norm;
-      }
       if (raw.apiKey !== undefined) {
         const k = String(raw.apiKey || '').trim().slice(0, 200);
         if (k) m.apiKey = k; // 留空表示保留已保存的 Key
@@ -1520,7 +1514,7 @@ function normalizeCryptoInput(input) {
       }
     }
     m.rateMode = m.rateMode === 'manual' ? 'manual' : 'live';
-    m.fee = meta.noFee ? '0' : String(m.fee === undefined || m.fee === null || m.fee === '' ? meta.feeDefault : m.fee).trim();
+    m.fee = meta.noFee ? '0' : meta.feeDefault;
     // 兜底汇率留空时自动填入最后一次成功的实时汇率（1 币 = ? 元）
     if (!m.manualRate) {
       const last = cryptoLastRates();
@@ -1531,7 +1525,7 @@ function normalizeCryptoInput(input) {
     if (m.rateMode === 'manual' && !m.manualRate) throw new ApiError(400, 'invalid_crypto_rate', `${meta.nameZh} 选择了手动汇率，请填写兜底汇率`);
     next[id] = {
       enabled: Boolean(m.enabled), address: String(m.address || ''),
-      rateMode: m.rateMode, manualRate: String(m.manualRate || ''), fee: meta.noFee ? '0' : String(m.fee || meta.feeDefault),
+      rateMode: m.rateMode, manualRate: String(m.manualRate || ''), fee: meta.noFee ? '0' : meta.feeDefault,
       apiKey: String(m.apiKey || ''), rpcUrl: String(m.rpcUrl || '')
     };
   }
@@ -1677,7 +1671,7 @@ async function handleCreateOrder(req, res) {
   const alloc = allocateCryptoAmount(cryptoMethod, amountFen, rateRes.coinCny, 2);
     if (!alloc) throw new ApiError(500, 'crypto_amount_failed', '无法生成本次应付金额，请稍后重试');
     const cfg = cryptoMethodCfg(cryptoMethod);
-    const feeCoin = meta.noFee ? '0' : (cryptoPay.normalizeDecimalString(cfg.fee || meta.feeDefault, { max: 100000 }) || meta.feeDefault);
+    const feeCoin = meta.noFee ? '0' : meta.feeDefault;
     const sendAmount = meta.noFee ? alloc.coinAmount : cryptoPay.addCoinAmount(alloc.coinAmount, feeCoin, 6);
     payChannel = 'crypto';
     qrCode = cfg.address;
@@ -1745,7 +1739,7 @@ function handlePayMethods(req, res) {
       ...CRYPTO_METHODS.filter((id) => cryptoMethodReady(id)).map((id) => {
         const meta = cryptoPay.methodMeta(id);
         const cfg = cryptoMethodCfg(id);
-        const autoFee = Number(cfg.fee) > 0 ? ` · 含网络手续费约 ${cfg.fee} ${meta.coin}` : '';
+        const autoFee = Number(cfg.fee) > 0 ? ` · 提币另需网络手续费约 ${cfg.fee} ${meta.coin}` : '';
         return { id, name: meta.nameZh, available: true, note: `${meta.networkLabel} · 链上自动到账${autoFee}`, group: 'crypto' };
       })
     ],
@@ -3704,7 +3698,7 @@ function listenOn(port, attempt) {
     console.log(`  支付宝支付:    ${alipay.configured() ? '已配置（' + (alipay.configStatus().source === 'database' ? '后台数据库' : '环境变量') + '，' + alipay.getConfig().gateway + '）' : '未配置（可在管理后台「邮件与支付」填写并保存）'}`);
     console.log(`  支付宝回调:    ${CONFIG.publicBaseUrl ? CONFIG.publicBaseUrl + '/api/alipay/notify' : '需配置 PUBLIC_BASE_URL 后提供给支付宝'}`);
     console.log(`  短信回调地址:  ${base}/api/pingme/callback${CONFIG.pingme.callbackToken ? '?token=***' : ''}`);
-    console.log(`  虚拟币收款:    ${CRYPTO_METHODS.map((id) => `${cryptoPay.methodMeta(id).nameZh}${cryptoMethodReady(id) ? '✓' : '✗'}`).join(' ')}（后台「邮件与支付」可配置收款地址/汇率/手续费）`);
+    console.log(`  虚拟币收款:    ${CRYPTO_METHODS.map((id) => `${cryptoPay.methodMeta(id).nameZh}${cryptoMethodReady(id) ? '✓' : '✗'}`).join(' ')}（后台「邮件与支付」可配置收款地址/汇率）`);
     console.log('');
     initPriceScheduler();
     initCryptoPoller();

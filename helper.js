@@ -270,9 +270,9 @@
       payCryptoTitle: '虚拟币充值',
       payCryptoNetwork: '充值网络',
       payCryptoPayLabel: '应付金额（精确到小数点后 2 位）',
-      payCryptoSendLabel: '实际提币数量（已含网络手续费）',
+      payCryptoSendLabel: '实际提币数量（未加手续费，实际到账数量）',
       payCryptoSendLabelNoFee: '转账数量',
-      payCryptoFeeLine: '含网络手续费约 {fee} {coin}',
+      payCryptoFeeLine: '提币另需网络手续费约 {fee} {coin}',
       payCryptoOnlyNetwork: '仅限通过 {network} 网络转入，选错网络资产将无法找回',
       payCryptoAddress: '收款地址',
       payCryptoCopyAddress: '复制地址',
@@ -282,7 +282,7 @@
       payCryptoStep1: '打开币安 App 或官网登录，进入「买币」用人民币买入 {coin}；如已持有 USDT，可在「闪兑」中兑换为 {coin}。',
       payCryptoStep2: '本次应付 {coinAmount} {coin}（对应 ¥{payable}，金额尾数随机用于系统识别订单，请勿改动）。',
       payCryptoStep3: '进入「钱包 → 提币」，选择币种 {coin}，网络必须选择 {network}。',
-      payCryptoStep4: '粘贴收款地址，提币数量直接填写 {sendAmount} {coin}（= 应付 {coinAmount} + 网络手续费 {fee} {coin}），数量少于该值将无法到账。',
+      payCryptoStep4: '粘贴收款地址，提币数量填写 {sendAmount} {coin}（= 实际到账 {coinAmount} + 网络手续费 {fee} {coin}），平台扣除手续费后转出，实际到账必须正好为 {coinAmount} {coin}，请勿增减数量。',
       payCryptoStep4NoFee: '粘贴收款地址，提币数量填写 {sendAmount} {coin}。',
       payCryptoStep4Trx: '粘贴收款地址，转账数量直接填写 {sendAmount} {coin}。网络手续费由波场从付款方钱包的 TRX 余额自动扣除（钱包内请额外保留少量 TRX 作为网络费），收款方实收全额 {sendAmount} {coin}，请勿增减数量。',
       payCryptoStep5: '核对地址、网络和数量后提交，等待区块确认；到账后本页面会自动提示成功。',
@@ -556,9 +556,9 @@
       payCryptoTitle: 'Crypto top-up',
       payCryptoNetwork: 'Network',
       payCryptoPayLabel: 'Amount due (2 decimals)',
-      payCryptoSendLabel: 'Amount to withdraw (fee included)',
+      payCryptoSendLabel: 'Amount to withdraw (fee not included — actual amount received)',
       payCryptoSendLabelNoFee: 'Amount to send',
-      payCryptoFeeLine: 'Includes network fee ≈ {fee} {coin}',
+      payCryptoFeeLine: 'Network fee ≈ {fee} {coin} payable separately on withdrawal',
       payCryptoOnlyNetwork: 'Send via {network} only. Using another network may cause permanent loss.',
       payCryptoAddress: 'Receiving address',
       payCryptoCopyAddress: 'Copy address',
@@ -568,7 +568,7 @@
       payCryptoStep1: 'Open Binance (app or web) and buy {coin} with CNY via "Buy Crypto"; if you already hold USDT, convert it to {coin} with Convert.',
       payCryptoStep2: 'Amount due: {coinAmount} {coin} (≈ ¥{payable}). The random decimals identify your order — do not round or change it.',
       payCryptoStep3: 'Go to Wallet → Withdraw, choose {coin} and select the {network} network.',
-      payCryptoStep4: 'Paste the receiving address and withdraw exactly {sendAmount} {coin} (= {coinAmount} due + {fee} {coin} network fee). Sending less will not be credited.',
+      payCryptoStep4: 'Paste the receiving address and withdraw {sendAmount} {coin} (= {coinAmount} to be received + {fee} {coin} network fee). The platform deducts the fee before sending; the amount received must be exactly {coinAmount} {coin}. Do not change it.',
       payCryptoStep4NoFee: 'Paste the receiving address and withdraw {sendAmount} {coin}.',
       payCryptoStep4Trx: 'Paste the receiving address and send exactly {sendAmount} {coin}. The TRON network fee is deducted automatically from your wallet\'s TRX balance (keep a small extra TRX for the network fee); the recipient receives the full {sendAmount} {coin}. Do not change the amount.',
       payCryptoStep5: 'Check the address, network and amount, then submit. This page updates automatically after confirmation.',
@@ -3112,6 +3112,8 @@
         ? (c.rateSource === 'binance' ? 'Binance live rate' : (c.rateSource === 'last_binance' ? 'last Binance live rate' : (c.rateSource === 'manual' ? 'admin manual rate' : '')))
         : (c.rateSourceText || '');
       const amountCoin = c.coinAmountText || c.coinAmount || '';
+      // 页面展示的实际提币数量 = 实际到账数量（不含网络手续费），手续费仅在教程中另行说明
+      const displayCoin = amountCoin;
       const sendCoin = c.sendAmountText || c.sendAmount || amountCoin;
       const feeCoin = c.feeCoinText || c.feeCoin || '0';
       const hasFee = Number(feeCoin) > 0;
@@ -3143,8 +3145,8 @@
           '<div class="pay-crypto-k">' + esc(t('payCryptoPayLabel')) + '</div>' +
           '<div class="pay-crypto-big"><strong>' + esc(amountCoin) + '</strong> ' + esc(coin) + '</div>' +
           '<div class="pay-crypto-cny">≈ ¥' + esc(c.payableCnyText || '') + (hasFee ? ' · ' + esc(t('payCryptoFeeLine', { fee: feeCoin, coin: coin })) : '') + '</div>' +
-          '<div class="pay-crypto-send"><span>' + esc(hasFee ? t('payCryptoSendLabel') : t('payCryptoSendLabelNoFee')) + '</span><strong>' + esc(sendCoin) + ' ' + esc(coin) + '</strong>' +
-            '<button class="pay-copy-btn" type="button" data-action="copy" data-copy="' + esc(sendCoin) + '">' + esc(t('payCryptoCopyAmount')) + '</button>' +
+          '<div class="pay-crypto-send"><span>' + esc(hasFee ? t('payCryptoSendLabel') : t('payCryptoSendLabelNoFee')) + '</span><strong>' + esc(displayCoin) + ' ' + esc(coin) + '</strong>' +
+            '<button class="pay-copy-btn" type="button" data-action="copy" data-copy="' + esc(displayCoin) + '">' + esc(t('payCryptoCopyAmount')) + '</button>' +
           '</div>' +
         '</div>' +
         '<p class="pay-crypto-warn">' + esc(t('payCryptoOnlyNetwork', { network: network })) + '</p>' +
