@@ -3640,18 +3640,26 @@ async function handleSubHistory(req, res, url) {
     });
   }
   rows.sort((a, b) => (b.dateTs || 0) - (a.dateTs || 0));
-  // 每个号码只有最新一条记录（且为删除号码、未过期、当前无人使用）才可恢复
-  const latestTs = new Map();
-  const latestType = new Map();
+  // 判断可恢复不能简单看「最新一条记录是不是删除号码」：
+  // 调用 subNumber 恢复已删除号码时，PingMe 会生成一条 nextPaymentDate 为过期日的 type=1 订阅垃圾记录，
+  // 它虽排在最新，却并不代表号码真的重新订阅成功（getNumberList 里查不到该号码）。
+  // 这类过期日订阅记录必须视为无效，否则真正未到期的删除记录就永远拿不到恢复按钮。
+  const genuineSubAfter = new Map(); // phone -> 最近一条「有效订阅」记录时间戳
   for (const r of rows) {
-    const p = r.phone;
-    if (!latestTs.has(p) || (r.dateTs || 0) > (latestTs.get(p) || 0)) {
-      latestTs.set(p, r.dateTs || 0);
-      latestType.set(p, r.type);
-    }
+    if (r.type !== 1 || r.expired) continue;
+    const prev = genuineSubAfter.get(r.phone) || 0;
+    if ((r.dateTs || 0) > prev) genuineSubAfter.set(r.phone, r.dateTs || 0);
+  }
+  // 每个号码只保留最新一条「未到期、当前无人使用、且之后没有有效订阅」的删除记录显示恢复按钮
+  const eligibleByPhone = new Map(); // phone -> record
+  for (const r of rows) {
+    if (r.type !== 100 || r.active || r.activeOther || r.expired) continue;
+    if ((r.dateTs || 0) <= (genuineSubAfter.get(r.phone) || 0)) continue;
+    const prev = eligibleByPhone.get(r.phone);
+    if (!prev || (r.dateTs || 0) > (prev.dateTs || 0)) eligibleByPhone.set(r.phone, r);
   }
   for (const r of rows) {
-    r.canRestore = r.type === 100 && latestType.get(r.phone) === 100 && !r.active && !r.activeOther && !r.expired;
+    r.canRestore = eligibleByPhone.get(r.phone) === r;
     // 到期时间不直接下发时间戳也无妨，下发便于前端提示
     delete r.dateTs;
   }
