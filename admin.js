@@ -13,7 +13,8 @@
     pricesPage: 0,
     pricesChangedOnly: false,
     pricesPollTimer: null,
-    pricesStatus: null
+    pricesStatus: null,
+    pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
@@ -434,10 +435,45 @@
       </div>`;
   }
 
+  function pingmeWebHtml(pw) {
+    const sw = state.pingmeWeb || {};
+    if (pw && pw.configured) {
+      return `<div class="panel"><h2>PingMe 网页端登录（恢复号码） ${tag('已登录', 'ok')}</h2>
+        <p class="hint">已登录账号：<b>${esc(pw.email || '—')}</b>　更新于：<b>${pw.updatedAt ? fmtTime(pw.updatedAt) : '—'}</b><br>
+        用户在「订阅记录」点「恢复号码」时，服务端会调用 PingMe 网页端恢复接口 <code>/web/reSubVerificationCodePhone</code>（与网页端手动点恢复完全一致）；token 超过 12 小时自动调用 <code>/web/refreshToken</code> 续期，无需重启服务。</p>
+        <div class="toolbar"><button class="btn sm" data-action="pingme-web-logout">退出 PingMe 网页登录</button></div>
+        <p class="hint">退出后恢复号码只会回退用第三方 lockNumber（对已被上游释放的号码会失败，提示「该号码已过期或无法恢复」），一般无需退出。</p>
+      </div>`;
+    }
+    const captchaBox = sw.svg
+      ? `<span data-action="pingme-web-captcha" title="点击刷新" style="cursor:pointer;border:1px solid #3a3a3a;border-radius:6px;background:#f5f5f5;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;height:48px;min-width:120px">${sw.svg}</span>`
+      : `<span data-action="pingme-web-captcha" title="点击获取" style="cursor:pointer;border:1px dashed #555;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;height:48px;min-width:120px;font-size:12px;color:#9aa">点击获取图形验证码</span>`;
+    return `<div class="panel"><h2>PingMe 网页端登录（用于恢复号码） ${tag('未登录', 'bad')}</h2>
+      <p class="hint">PingMe 官方第三方 API 只有「取消订阅 unSubNumber」，<b>没有开放「恢复号码」接口</b>；网页端「恢复」走的是内部接口 <code>/web/reSubVerificationCodePhone</code>，需要网页登录态。<br>
+      用 PingMe 主账号在下方登录一次（图形验证码 + 邮箱 4 位验证码），本站「恢复号码」就会同步调用网页端恢复接口并自动续期 token，<b>用户无需自己去 PingMe 网页端</b>。<br>
+      token 仅保存在服务端数据库（jm_settings.pingmeWeb），不会下发到任何前台页面。</p>
+      <div class="grid2">
+        <div class="field"><label for="pwEmail">PingMe 账号邮箱</label><input id="pwEmail" type="email" style="width:100%" placeholder="登录 messages.pingmeapp.net 使用的邮箱" value="${esc(sw.email || '')}"></div>
+        <div class="field"><label for="pwCaptcha">图形验证码</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="pwCaptcha" style="flex:1;min-width:90px" placeholder="输入右侧字符">
+            ${captchaBox}
+          </div>
+        </div>
+      </div>
+      <div class="toolbar"><button class="btn primary" data-action="pingme-web-send-code">获取邮箱验证码</button></div>
+      <div class="grid2" style="margin-top:6px">
+        <div class="field"><label for="pwCode">邮箱验证码（4 位）</label><input id="pwCode" maxlength="4" inputmode="numeric" style="width:100%" placeholder="查看 PingMe 账号邮箱收件箱"></div>
+      </div>
+      <div class="toolbar"><button class="btn primary" data-action="pingme-web-login">登录并接入网页恢复</button></div>
+    </div>`;
+  }
+
   async function renderChannels() {
     const c = await api('/api/admin/config');
     const ready = (ok) => ok ? tag('可用', 'ok') : tag('不可用', 'bad');
     $('#content').innerHTML = `
+      ${pingmeWebHtml(c.pingmeWeb)}
       ${pingmeCallbackHtml(c.pingmeCallback, c.pingme)}
       <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
         <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：<b>${esc(c.mail.from)}</b>　配置来源：${c.mail.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
@@ -731,6 +767,41 @@
           try { input.focus(); input.select(); copied = document.execCommand('copy'); } catch (_) { copied = false; }
         }
         toast(copied ? '回调地址已复制，请粘贴到 PingMe 网页端账户的 API 管理栏（回调 URL）并保存' : '复制未成功，请手动选中地址复制', copied ? 'good' : 'bad');
+      } else if (action === 'pingme-web-captcha') {
+        const emailEl = $('#pwEmail');
+        if (emailEl) state.pingmeWeb.email = emailEl.value.trim();
+        const d = await api('/api/admin/pingme-web/captcha');
+        state.pingmeWeb.captchaId = d.captchaId;
+        state.pingmeWeb.svg = d.svg;
+        await render();
+      } else if (action === 'pingme-web-send-code') {
+        const email = ($('#pwEmail') ? $('#pwEmail').value : '').trim();
+        const captchaText = ($('#pwCaptcha') ? $('#pwCaptcha').value : '').trim();
+        if (!state.pingmeWeb.captchaId) throw new Error('请先点击右侧获取图形验证码');
+        if (!email) throw new Error('请输入 PingMe 账号邮箱');
+        if (!captchaText) throw new Error('请输入图形验证码');
+        state.pingmeWeb.email = email;
+        await api('/api/admin/pingme-web/send-code', { method: 'POST', body: { email, captchaId: state.pingmeWeb.captchaId, captchaText } });
+        // 图形验证码已使用，自动换一张并保留邮箱
+        const d = await api('/api/admin/pingme-web/captcha');
+        state.pingmeWeb.captchaId = d.captchaId;
+        state.pingmeWeb.svg = d.svg;
+        await render();
+        toast('邮箱验证码已发送，请查看 PingMe 账号邮箱（4 位数字）', 'good');
+      } else if (action === 'pingme-web-login') {
+        const email = ($('#pwEmail') ? $('#pwEmail').value : state.pingmeWeb.email || '').trim();
+        const code = ($('#pwCode') ? $('#pwCode').value : '').trim();
+        if (!email) throw new Error('请输入 PingMe 账号邮箱');
+        if (!/^\d{4}$/.test(code)) throw new Error('请输入 4 位邮箱验证码');
+        await api('/api/admin/pingme-web/login', { method: 'POST', body: { email, code } });
+        state.pingmeWeb = { captchaId: '', svg: '', email };
+        await render();
+        toast('PingMe 网页端登录成功，恢复号码已接入网页端接口', 'good');
+      } else if (action === 'pingme-web-logout') {
+        await api('/api/admin/pingme-web/logout', { method: 'POST', body: {} });
+        state.pingmeWeb = { captchaId: '', svg: '', email: '' };
+        await render();
+        toast('已退出 PingMe 网页登录', 'good');
       } else if (action === 'refresh-pingme-callback') {
         await render();
         toast('已刷新回调状态', 'good');

@@ -2487,6 +2487,7 @@ function publicSettings(settings) {
   delete s.crypto;
   delete s.cryptoLastRates;
   delete s.pingmeCallback;
+  delete s.pingmeWeb;
   return s;
 }
 
@@ -2654,11 +2655,59 @@ function handleAdminConfig(req, res) {
       hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
     },
     pingmeCallback: adminPingmeCallbackStatus(req),
+    pingmeWeb: pingmeWebStatus(),
     compliance: CONFIG.compliance,
     crypto: adminCryptoStatus(),
     settings: publicSettings(db.settings),
     store: store.kind
   });
+}
+/* ---------------- PingMe 网页端登录（用于恢复号码） ---------------- */
+async function handleAdminPingmeWebCaptcha(req, res) {
+  requireAdmin(req);
+  const captchaId = 'jm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const r = await pingmeWebFetch('/captcha', { method: 'GET', params: { captchaId } });
+  const svg = (r.text && r.text.trim().startsWith('<svg')) ? r.text.trim() : (r.data && typeof r.data === 'string' && r.data.trim().startsWith('<svg') ? r.data.trim() : '');
+  if (!svg) throw new ApiError(502, 'captcha_failed', r.retmsg || '获取 PingMe 图形验证码失败');
+  sendJson(res, 200, { ok: true, captchaId, svg });
+}
+async function handleAdminPingmeWebSendCode(req, res, body) {
+  requireAdmin(req);
+  const email = normalizeEmail(body.email);
+  const captchaId = String(body.captchaId || '').trim();
+  const captchaText = String(body.captchaText || '').trim();
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入 PingMe 账号的有效邮箱');
+  if (!captchaId || !captchaText) throw new ApiError(400, 'invalid_captcha', '请先输入图形验证码');
+  const r = await pingmeWebFetch('/preLogin', { method: 'POST', body: { captchaId, captchaText, email, type: 0 } });
+  if (r.status === 601) throw new ApiError(400, 'captcha_invalid', '图形验证码错误，请点击图片刷新后重试');
+  if (!r.ok) throw new ApiError(400, 'pingme_web_error', r.retmsg || `PingMe 网页接口返回异常（HTTP ${r.status}）`);
+  audit('', 'pingme_web_send_code', `发送 PingMe 网页登录验证码到 ${email}`, req);
+  sendJson(res, 200, { ok: true });
+}
+async function handleAdminPingmeWebLogin(req, res, body) {
+  requireAdmin(req);
+  const email = normalizeEmail(body.email);
+  const code = String(body.code || '').trim();
+  if (!EMAIL_RE.test(email)) throw new ApiError(400, 'invalid_email', '请输入 PingMe 账号的有效邮箱');
+  if (!/^\d{4}$/.test(code)) throw new ApiError(400, 'invalid_code', '请输入 4 位邮箱验证码');
+  const r = await pingmeWebFetch('/login', {
+    method: 'POST',
+    body: {
+      email, code, appName: 'pingme',
+      browserName: 'Chrome', browserVersion: '131.0.0.0', osName: 'Windows', osVersion: '10'
+    }
+  });
+  const token = r.ok && r.data && r.data.token ? String(r.data.token) : '';
+  if (!token) throw new ApiError(400, 'pingme_web_login_failed', r.retmsg || 'PingMe 网页登录失败，请确认邮箱验证码正确且未过期');
+  savePingmeWebToken(token, email);
+  audit('', 'pingme_web_login', `PingMe 网页端登录成功（${email}），恢复号码已接入网页端接口`, req);
+  sendJson(res, 200, { ok: true, pingmeWeb: pingmeWebStatus() });
+}
+function handleAdminPingmeWebLogout(req, res) {
+  requireAdmin(req);
+  clearPingmeWebToken();
+  audit('', 'pingme_web_logout', '清除 PingMe 网页登录态', req);
+  sendJson(res, 200, { ok: true, pingmeWeb: pingmeWebStatus() });
 }
 async function handleAdminMailTest(req, res, body) {
   requireAdmin(req);
@@ -2858,6 +2907,121 @@ async function pingmeRequest(endpoint, options) {
     throw new ApiError(400, Number.isFinite(code) ? 'retcode_' + code : 'retcode_unknown', msg);
   }
   return data.result !== undefined ? data.result : data;
+}
+
+/* ------------------------------------------------------------------ *
+ * PingMe 网页端（messages.pingmeapp.net）内部接口
+ * 官方第三方 API 只有「取消订阅 unSubNumber」，没有「恢复号码」接口；
+ * 网页端的「恢复」走私有接口 POST /web/reSubVerificationCodePhone（需要网页登录态 x-auth-token）。
+ * 这里用主账号在网页端登录一次拿到 token（存服务端 jm_settings.pingmeWeb），
+ * 之后恢复号码与 token 续期全部由服务端自动完成，token 不下发到任何前端页面。
+ * ------------------------------------------------------------------ */
+const PINGME_WEB_VERSION = '202612211000';
+const PINGME_WEB_ORIGIN = 'https://messages.pingmeapp.net';
+const PINGME_WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const PINGME_WEB_TOKEN_TTL_MS = 12 * 3600 * 1000; // 网页端 token 超过 12 小时会续期
+function pingmeWebState() {
+  const w = db.settings && db.settings.pingmeWeb;
+  return (w && typeof w === 'object') ? w : {};
+}
+function pingmeWebToken() { return String(pingmeWebState().token || ''); }
+function pingmeWebStatus() {
+  const w = pingmeWebState();
+  return { configured: Boolean(w.token), email: String(w.email || ''), updatedAt: Number(w.updatedAt || 0) };
+}
+function savePingmeWebToken(token, email) {
+  const cur = pingmeWebState();
+  const next = { token: String(token || ''), email: String(email || cur.email || ''), updatedAt: Date.now() };
+  mutate((s) => { s.settings.pingmeWeb = next; });
+  return next;
+}
+function clearPingmeWebToken() {
+  mutate((s) => { delete s.settings.pingmeWeb; });
+}
+function decodeJwtIat(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length < 2) return 0;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+    return Number(payload && payload.iat) || 0;
+  } catch { return 0; }
+}
+/** 调用 PingMe 网页端接口；不抛业务错误，返回 {status, ok, retcode, retmsg, data, text} 由调用方判断 */
+async function pingmeWebFetch(pathname, opts) {
+  const o = opts || {};
+  const method = String(o.method || 'GET').toUpperCase();
+  const qs = new URLSearchParams(Object.assign({}, o.params || {}, {
+    t: String(Date.now()),
+    webVersion: PINGME_WEB_VERSION,
+    languagecode: o.languagecode || 'zh_cn'
+  }));
+  const url = `${CONFIG.pingme.base}/web${pathname}?${qs.toString()}`;
+  const headers = {
+    accept: 'application/json, text/plain, */*',
+    origin: PINGME_WEB_ORIGIN,
+    referer: PINGME_WEB_ORIGIN + '/',
+    'user-agent': PINGME_WEB_UA
+  };
+  let body;
+  if (o.body !== undefined && method !== 'GET' && method !== 'HEAD') {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(Object.assign({ platform: 'pingme' }, o.body)); // 网页端 eo() 会为 POST/PUT 自动附带 platform
+  }
+  if (o.token) headers['x-auth-token'] = o.token;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CONFIG.pingme.timeoutMs);
+  let resp, text;
+  try {
+    resp = await fetch(url, { method, headers, body, signal: controller.signal });
+    text = await resp.text();
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new ApiError(504, 'upstream_timeout', 'PingMe 网页接口请求超时，请稍后重试');
+    throw new ApiError(502, 'upstream_unreachable', '无法连接 PingMe 网页接口，请检查服务器网络');
+  } finally { clearTimeout(timer); }
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+  const retcode = json && json.retcode !== undefined ? Number(json.retcode) : (json ? 0 : undefined);
+  const retmsg = json && json.retmsg ? String(json.retmsg) : (json && json.message ? String(json.message) : '');
+  const data = json && typeof json === 'object' ? (json.result !== undefined ? json.result : json) : null;
+  return { status: resp.status, ok: resp.status >= 200 && resp.status < 300, retcode, retmsg, data, text, json };
+}
+/** token 超过 12 小时则调用 /web/refreshToken 续期并写回数据库；失败时返回原 token 由调用方处理 100012 */
+async function ensurePingmeWebToken() {
+  const token = pingmeWebToken();
+  if (!token) return '';
+  const iat = decodeJwtIat(token);
+  if (iat && Date.now() - iat * 1000 < PINGME_WEB_TOKEN_TTL_MS) return token;
+  try {
+    const r = await pingmeWebFetch('/refreshToken', { method: 'GET', token });
+    const nt = r.ok && r.data && r.data.token ? String(r.data.token) : '';
+    if (nt) {
+      savePingmeWebToken(nt, pingmeWebState().email || '');
+      return nt;
+    }
+  } catch (err) { /* 续期失败则继续用旧 token 尝试，若已失效会返回 100012 */ }
+  return token;
+}
+/** 等待号码重新出现在上游有效列表（恢复后 getNumberList 回查） */
+async function waitPingmeNumberRestored(phone, maxTries, delayMs) {
+  const tries = Number(maxTries) > 0 ? Number(maxTries) : 5;
+  const gap = Number(delayMs) >= 0 ? Number(delayMs) : 800;
+  const now = Date.now();
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, gap));
+    try {
+      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } });
+      const list = normalizeNumberList(result);
+      const hit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone);
+      if (hit) {
+        const npdText = String(hit.nextPaymentDate || '');
+        const npd = parseUpstreamDateMs(npdText);
+        const looksExpired = /\bexpir/i.test(npdText) || (npd && npd <= now);
+        if (!looksExpired) return hit;
+      }
+    } catch (err) { /* retry */ }
+  }
+  return null;
 }
 async function pingmeGetAppList() {
   const userId = CONFIG.pingme.userId;
@@ -3715,48 +3879,80 @@ async function handleRestore(req, res) {
   if (max > 0 && activeOwnerCount(user.id) + 1 > max) {
     throw new ApiError(429, 'quota_exceeded', `当前最多持有 ${max} 个号码，请先取消订阅/等待过期后再获取`);
   }
-  // 真正的恢复方式：用官方第三方接口 lockNumber 并带上原号码。
-  // 官方文档明确：lockNumber 的 number 参数「有值表示是以前用过的」——即重新锁定该号码，
-  // 会把它真正恢复到有效订阅列表并续上原本的有效期；而 subNumber 对已删除记录只会生成
-  // 过期日垃圾订阅、号码实际不生效，因此恢复必须走 lockNumber。
-  // 复用旧号码前先做短信余额门槛校验，避免余额不足时误触发锁定。
-  const reuseRec = activeOwnerRecord(phone);
-  const gate = smsGate(user, nextSmsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
-  if (gate.gated) throw insufficientSmsError(gate);
-  try {
-    await pingmeRequest('/thirdparty/lockNumber', {
-      method: 'POST', body: { userId: CONFIG.pingme.userId, app: appUse, number: phone }
-    });
-  } catch (err) {
-    if (err && (err.code === 'retcode_500002' || /过期|不存在/.test(String(err.message || '')))) {
-      throw new ApiError(400, 'number_expired', '该号码已过期或无法恢复');
-    }
-    if (err && err.code === 'retcode_100000') throw new ApiError(400, 'restore_failed', '恢复失败：上游暂时无法恢复该号码（可能已过期）');
-    throw err;
-  }
-  // 核对 lockNumber 恢复确已生效：getNumberList 只返回未过期的有效号码。
-  // 注意：app 过滤不稳定（恢复后号码的 app 归属可能与本地记录不一致），
-  // 因此这里不带 app 参数查全部有效列表，只按号码匹配；「号码重新出现在列表中」即代表恢复生效，
-  // 额外排除明确带过期日/Expiry 的条目即可。
+  // 恢复号码的优先级：
+  // 1) PingMe 网页端私有接口 POST /web/reSubVerificationCodePhone（与网页端「恢复」按钮完全一致，
+  //    能真正恢复已被取消订阅/释放的号码）——使用后台保存的网页登录 token，过期自动 /web/refreshToken 续期。
+  // 2) 回退：官方第三方 lockNumber 带原号码「复用以前用过的号码」——仅对上游仍保留的号码有效，
+  //    对已被 unSubNumber 释放的号码上游会返回 500002（这就是之前「该号码已过期或无法恢复」的原因）。
+  const webToken = await ensurePingmeWebToken();
   let restoredItem = null;
-  for (let i = 0; i < 5 && !restoredItem; i++) {
-    if (i) await new Promise((resolve) => setTimeout(resolve, 800));
+  let webExpired = false;
+  let webFailMsg = '';
+  if (webToken) {
+    let delRec = null;
     try {
-      const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } });
-      const list = normalizeNumberList(result);
-      const hit = list.find((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === phone);
-      if (hit) {
-        const npdText = String(hit.nextPaymentDate || '');
-        const npd = parseUpstreamDateMs(npdText);
-        const looksExpired = /\bexpir/i.test(npdText) || (npd && npd <= now);
-        if (!looksExpired) restoredItem = hit;
+      for (const ym of [currentMonthCN(), shiftMonthCN(currentMonthCN(), -1)]) {
+        const hist = await pingmeSubHistoryList(ym);
+        const hits = hist.list
+          .filter((h) => Number(h.type) === 100 && h._id && normPhone(h.phone) === phone && (!h.app || !appUse || String(h.app).toLowerCase() === appUse.toLowerCase()))
+          .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
+        if (hits.length) { delRec = hits[0]; break; }
       }
-    } catch (err) { /* retry */ }
+    } catch (err) { /* 查删除记录失败则回退 lockNumber */ }
+    if (delRec) {
+      let tokenNow = webToken;
+      for (let attempt = 0; attempt < 2 && !restoredItem; attempt++) {
+        let r = null;
+        try {
+          r = await pingmeWebFetch('/reSubVerificationCodePhone', {
+            method: 'POST', token: tokenNow,
+            body: { historyId: String(delRec._id), date: String(delRec.date || '') }
+          });
+        } catch (err) { webFailMsg = (err && err.message) || 'PingMe 网页恢复接口请求失败'; break; }
+        if (r.status === 401 || r.retcode === 100012) {
+          webExpired = true;
+          if (attempt === 0) {
+            try {
+              const rf = await pingmeWebFetch('/refreshToken', { method: 'GET', token: tokenNow });
+              const nt = rf.ok && rf.data && rf.data.token ? String(rf.data.token) : '';
+              if (nt) { savePingmeWebToken(nt, pingmeWebState().email || ''); tokenNow = nt; webExpired = false; continue; }
+            } catch (err) { /* refresh 失败，直接回退 */ }
+          }
+          break;
+        }
+        if (!r.ok) { webFailMsg = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`; break; }
+        // 接口返回成功：回查有效列表确认已生效（网页恢复通常立即生效）
+        restoredItem = await waitPingmeNumberRestored(phone);
+        if (!restoredItem) webFailMsg = 'PingMe 网页恢复接口已受理，但号码暂未出现在有效列表';
+        break;
+      }
+    }
   }
   if (!restoredItem) {
-    audit(user.id, 'restore_failed', `恢复号码未生效 ${phone}`, req);
-    // 本地记录显示未到期却没查到，多半是上游同步延迟或 app 归属变化，而不是号码过期
-    throw new ApiError(400, 'restore_failed', '恢复请求已提交，但号码暂时未生效，请稍后刷新「我的号码」查看；若仍未出现请联系客服');
+    // 回退：lockNumber 带原号码复用旧号。复用旧号码前先做短信余额门槛校验，避免余额不足时误触发锁定。
+    const reuseRec = activeOwnerRecord(phone);
+    const gate = smsGate(user, nextSmsFeeForRecord(reuseRec && reuseRec.ownerId === user.id ? reuseRec : null));
+    if (gate.gated) throw insufficientSmsError(gate);
+    let lockErr = null;
+    try {
+      await pingmeRequest('/thirdparty/lockNumber', {
+        method: 'POST', body: { userId: CONFIG.pingme.userId, app: appUse, number: phone }
+      });
+    } catch (err) { lockErr = err; }
+    if (!lockErr) restoredItem = await waitPingmeNumberRestored(phone);
+    if (!restoredItem) {
+      audit(user.id, 'restore_failed', `恢复号码未生效 ${phone}${webFailMsg ? '（网页恢复：' + webFailMsg + '）' : ''}${webExpired ? '（网页登录已过期）' : ''}`, req);
+      if (webExpired) throw new ApiError(400, 'restore_failed', '恢复失败：PingMe 网页登录已过期，请管理员在后台重新登录后重试');
+      if (lockErr) {
+        if (lockErr.code === 'retcode_100000') throw new ApiError(400, 'restore_failed', '恢复失败：上游暂时无法恢复该号码（可能已过期）');
+        if (lockErr.code === 'retcode_500002' || /过期|不存在/.test(String(lockErr.message || ''))) {
+          throw new ApiError(400, 'number_expired', '该号码已过期或无法恢复');
+        }
+        throw lockErr;
+      }
+      // 本地记录显示未到期却没查到，多半是上游同步延迟或 app 归属变化，而不是号码过期
+      throw new ApiError(400, 'restore_failed', '恢复请求已提交，但号码暂时未生效，请稍后刷新「我的号码」查看；若仍未出现请联系客服');
+    }
   }
   const rec = bindNumber(phone, appUse, user.id, latest.countryCode || '');
   mutate((s) => {
@@ -4090,6 +4286,10 @@ async function handleApi(req, res, url) {
     'POST /api/admin/user/reset-password': async () => handleAdminUserResetPassword(req, res, await bodyFor()),
     'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),
     'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
+    'GET /api/admin/pingme-web/captcha': async () => handleAdminPingmeWebCaptcha(req, res),
+    'POST /api/admin/pingme-web/send-code': async () => handleAdminPingmeWebSendCode(req, res, await bodyFor()),
+    'POST /api/admin/pingme-web/login': async () => handleAdminPingmeWebLogin(req, res, await bodyFor()),
+    'POST /api/admin/pingme-web/logout': async () => handleAdminPingmeWebLogout(req, res),
     'POST /api/admin/alipay/test': () => handleAdminAlipayTest(req, res),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
     'POST /api/admin/crypto/rate': async () => handleAdminCryptoRate(req, res),

@@ -257,8 +257,13 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 
 - 没有单独的「续费」接口。`subNumber` 即按月订阅，上游会在 `nextPaymentDate` 自动从 PingMe 账户余额扣费。
 - `unSubNumber` 停止自动续费（页面右侧抽屉的「取消订阅」）。按 PingMe 规则，取消订阅即停止使用该号码：号码从「我的号码」移出并进入「订阅记录」，期间无法接收验证码，未到期前可恢复。
-- **订阅记录 / 恢复号码**：`GET /api/pingme/sub-history?ym=YYYY-MM` 读取上游 `getSubHistory`（`ym` 为月份），只返回当前用户名下号码的订阅/删除记录（`type=1` 订阅号码、`type=100` 删除号码），附带到到期日与是否可恢复；`POST /api/pingme/restore` 从订阅记录恢复未到期的删除号码：先回查 `getNumberList`，若号码**已在 PingMe 网页端/后台恢复为有效订阅**（`subStatus=1` 且非过期日）则直接重新激活本地记录返回成功；否则用官方第三方接口 **`lockNumber` 并带上原号码**（`{ userId, app, number }`）真正恢复——PingMe API 文档明确 `lockNumber` 的 `number` 参数「有值表示是以前用过的」，即重新锁定该号并续上原本有效期；恢复后再用 `getNumberList` 核对确已生效（已过期的号码会返回失败或查不到，此时提示恢复失败）。恢复前同样做短信余额门槛校验；成功后新建该用户的持有记录且**不额外扣费**（到期前恢复）；若号码已被其他用户占用或已过期则拒绝。
-  - 注意：不要改用 `subNumber` 恢复已删除号码——它对「已删除记录」只会生成一条 `nextPaymentDate` 为过期日的垃圾订阅记录（号码实际不生效），反复恢复会累积垃圾记录。（PingMe 网页端的 `/reSubVerificationCodePhone` 虽能恢复，但需网页登录态，第三方 API 不提供，本站已改用 `lockNumber` 方案，无需网页 token。）用户在 PingMe 网页端/后台恢复号码后，本站也能自动识别并同步。
+- **订阅记录 / 恢复号码**：`GET /api/pingme/sub-history?ym=YYYY-MM` 读取上游 `getSubHistory`（`ym` 为月份），只返回当前用户名下号码的订阅/删除记录（`type=1` 订阅号码、`type=100` 删除号码），附带到到期日与是否可恢复；`POST /api/pingme/restore` 从订阅记录恢复未到期的删除号码：
+  1. 先回查 `getNumberList`，若号码**已在上游恢复为有效订阅**（`subStatus=1` 且非过期日）则直接重新激活本地记录返回成功；
+  2. 若后台已登录 PingMe 网页端（`jm_settings.pingmeWeb.token`），调用网页端恢复接口 `POST /web/reSubVerificationCodePhone`（body `{ historyId: 删除记录._id, date: 删除记录.date, platform: "pingme" }`，header `x-auth-token`，带 `Origin/Referer: https://messages.pingmeapp.net`）——与 PingMe 网页端「恢复」按钮完全一致，可真正恢复已取消订阅/被释放的号码；调用前 token 超过 12 小时自动用 `GET /web/refreshToken` 续期并写回数据库，返回会话过期（100012）时先续期重试一次，仍失败则提示管理员在后台重新登录；
+  3. 回退：用官方第三方接口 `lockNumber` 带原号码（`{ userId, app, number }`）复用旧号——仅对上游仍保留的号码有效，已被 `unSubNumber` 释放的号码上游返回 500002。
+  恢复后都会用 `getNumberList` 回查确已生效；成功后新建该用户的持有记录且**不额外扣费**（到期前恢复）；若号码已被其他用户占用或已过期则拒绝。
+  - 注意：**不要用 `subNumber` 恢复已删除号码**——它对「已删除记录」只会生成一条 `nextPaymentDate` 为过期日的垃圾订阅记录（号码实际不生效）。PingMe 官方第三方 API 文档只开放 `getAppList / lockNumber / subNumber / unSubNumber / getNumberList / 短信回调`，**没有恢复接口**；「恢复」只有网页端私有接口 `/web/reSubVerificationCodePhone` 能做。
+  - **后台登录网页端（恢复号码前置）**：管理后台「邮件与支付」页新增「PingMe 网页端登录」面板与接口 `GET /api/admin/pingme-web/captcha`（图形验证码 SVG）、`POST /api/admin/pingme-web/send-code`（`/web/preLogin`，邮箱 4 位验证码）、`POST /api/admin/pingme-web/login`（`/web/login`，保存 token）、`POST /api/admin/pingme-web/logout`（清除 token）。用 PingMe 主账号登录一次即可，token 仅存服务端数据库，`publicSettings` 与后台配置接口都不会下发 token；用户端恢复按钮自动同步上游，无需用户自己去 PingMe 网页端。用户在 PingMe 网页端/后台手动恢复号码后，本站也能自动识别并同步。
 - 用户端「我的号码」顶部新增「我的号码 / 订阅记录」切换：订阅记录按月查看（上/下月切换），删除号码在到期前显示「恢复号码」按钮，恢复成功提示「号码恢复成功！您现在可以继续使用 … 接收验证码了！」，取消订阅确认框提示停止使用与移入订阅记录。
 - **恢复校验**：回查号码是否生效时**不按 app 过滤**（上游 `getNumberList` 的 app 归属可能与本地记录不一致，过滤会误判为未生效），只按号码匹配；号码重新出现在有效列表且未带过期日即视为恢复成功，重试 5 次×800ms 以容忍上游同步延迟。仅当上游明确返回过期日才拒绝恢复；若提交成功但暂未查到，会提示「稍后刷新我的号码查看」而非误报过期。
 - **上游恢复自动同步**：`GET /api/pingme/numbers` 会先用上游有效列表（`subStatus=1` 且非过期日）重新激活本用户已关闭但仍在上游有效的号码记录（`reactivateUpstreamOwnedNumbers`），再按上游列表同步并关闭失效号码。因此用户在 PingMe 网页端/后台恢复号码后，回到本站刷新「我的号码」即可看到该号码，订阅记录里也显示为「使用中」而非「已过期」。重新激活只作用于当前用户自己的、未被其他活动记录占用的号码，避免误激活已释放或被他人占用的号码。
