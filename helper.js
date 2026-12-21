@@ -588,9 +588,7 @@
     return { cc: '', local: digits };
   }
   function groupLocal(cc, local) {
-    if (local.indexOf('*') !== -1) return local;
-    if (cc === '+1' && local.length === 10) return local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6);
-    if (cc === '+44' && local.length === 10) return local.slice(0, 4) + ' ' + local.slice(4);
+    // 本地号码按整串连贯显示，不在中间插入空格；仅国家码单独拆成标签（复制仍为纯数字）
     return local;
   }
   function phoneHtml(raw) {
