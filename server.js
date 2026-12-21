@@ -1391,16 +1391,20 @@ function handleBillingSummary(req, res) {
 function handleLedger(req, res, url) {
   const user = requireUser(req);
   const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
-  const list = db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, limit).map((l) => ({
-    id: l.id, type: l.type, amountFen: l.amountFen, amountText: fenYuan(Math.abs(l.amountFen)),
-    direction: l.amountFen >= 0 ? 'in' : 'out', balanceAfterFen: l.balanceAfterFen,
-    ref: l.ref, note: l.note, createdAt: l.createdAt
-  }));
+  const list = db.ledger.filter((l) => l.userId === user.id).slice()
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
+    .slice(0, limit).map((l) => ({
+      id: l.id, type: l.type, amountFen: l.amountFen, amountText: fenYuan(Math.abs(l.amountFen)),
+      direction: l.amountFen >= 0 ? 'in' : 'out', balanceAfterFen: l.balanceAfterFen,
+      ref: l.ref, note: l.note, createdAt: l.createdAt
+    }));
   sendJson(res, 200, { ok: true, ledger: list });
 }
 function handleOrders(req, res) {
   const user = requireUser(req);
-  const list = db.orders.filter((o) => o.userId === user.id).slice().reverse().map(decorateOrder);
+  const list = db.orders.filter((o) => o.userId === user.id).slice()
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
+    .map(decorateOrder);
   sendJson(res, 200, { ok: true, orders: list });
 }
 /* ------------------------------------------------------------------ *
@@ -2262,8 +2266,8 @@ function handleAdminList(req, res, url, kind) {
   requireAdmin(req);
   let list = [];
   if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) }));
-  else if (kind === 'orders') list = db.orders.slice().reverse();
-  else if (kind === 'ledger') list = db.ledger.slice().reverse();
+  else if (kind === 'orders') list = db.orders.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  else if (kind === 'ledger') list = db.ledger.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'audit') list = db.audit.slice().reverse();
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
   sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });

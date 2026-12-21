@@ -2938,7 +2938,9 @@
         (hasAvail ? '' : '<div class="rc-hint">' + esc(t('walletNoMethod')) + '</div>') +
         '<div class="rc-hint">' + esc(t('walletAmountHint')) + '</div>' +
       '</form>';
-    const orders = (state.orders || []).map((o) => {
+    const orders = (state.orders || []).slice()
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
+      .map((o) => {
       const statusText = (t('walletOrderStatus')[o.status]) || o.status;
       const crypto = o.crypto || null;
       const canCheck = (o.method === 'alipay' || o.method === 'crypto') && o.status === 'pending';
@@ -2958,7 +2960,9 @@
         '<span class="amount is-in">' + esc('¥' + (o.amountFen / 100).toFixed(2)) + '</span>' +
         '<span class="wallet-row-side">' + esc(statusText) + ' ' + extra + ' ' + delBtn + '</span></div>';
     }).join('');
-    const ledger = (state.ledger || []).map((l) => {
+    const ledger = (state.ledger || []).slice()
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
+      .map((l) => {
       const typeText = (t('walletType')[l.type]) || l.type;
       return '<div class="ledger-row"><span class="ledger-main">' + esc(fmtTime(l.createdAt)) + ' · ' + esc(typeText) + (l.note ? ' · ' + esc(l.note) : '') + '</span>' +
         '<span class="amount ' + (l.direction === 'in' ? 'is-in' : 'is-out') + '">' + (l.direction === 'in' ? '+' : '−') + esc(l.amountText) + '</span></div>';
