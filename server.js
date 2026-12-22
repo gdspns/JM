@@ -141,7 +141,7 @@ function sendJson(res, status, payload, extraHeaders) {
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'SAMEORIGIN'
   }, extraHeaders || {});
-  if (isHttps(reqRef)) headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  if (isHttps(res._jmRequest)) headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   res.writeHead(status, headers);
   res.end(JSON.stringify(payload));
 }
@@ -151,8 +151,6 @@ function sendText(res, status, text, contentType) {
   res.writeHead(status, { 'Content-Type': contentType || 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
   res.end(text);
 }
-
-let reqRef = null; // 当前请求（用于 sendJson 判断 HTTPS；每次请求开始时赋值）
 
 function isHttps(req) {
   if (!req) return false;
@@ -462,16 +460,25 @@ function issueCode(email, purpose, req) {
 }
 function consumeCode(email, code, purpose) {
   const key = sha(String(code || '') + '|' + email);
-  let matched = null;
+  let candidate = null;
   for (let i = db.codeLog.length - 1; i >= 0; i--) {
     const rec = db.codeLog[i];
-    if (rec.email === email && rec.purpose === purpose && !rec.consumed && rec.hash === key) { matched = rec; break; }
+    if (rec.email === email && rec.purpose === purpose && !rec.consumed) { candidate = rec; break; }
   }
-  if (!matched) throw new ApiError(400, 'invalid_code', '验证码不正确或已过期');
-  if (matched.expiresAt <= Date.now()) throw new ApiError(400, 'invalid_code', '验证码已过期，请重新获取');
-  if (matched.attempts >= 5) throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请重新获取验证码');
+  if (!candidate) throw new ApiError(400, 'invalid_code', '验证码不正确或已过期');
+  if (candidate.expiresAt <= Date.now()) throw new ApiError(400, 'invalid_code', '验证码已过期，请重新获取');
+  if (candidate.attempts >= 5) throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请重新获取验证码');
+  if (candidate.hash !== key) {
+    let attempts = 0;
+    mutate((s) => {
+      const rec = s.codeLog.find((r) => r.id === candidate.id);
+      if (rec) { rec.attempts = Number(rec.attempts || 0) + 1; attempts = rec.attempts; }
+    });
+    if (attempts >= 5) throw new ApiError(429, 'too_many_attempts', '尝试次数过多，请重新获取验证码');
+    throw new ApiError(400, 'invalid_code', '验证码不正确或已过期');
+  }
   mutate((s) => {
-    const rec = s.codeLog.find((r) => r.id === matched.id);
+    const rec = s.codeLog.find((r) => r.id === candidate.id);
     if (rec) { rec.consumed = true; rec.attempts += 1; }
   });
   return true;
@@ -4386,7 +4393,12 @@ async function handleCallback(req, res, url) {
   const token = CONFIG.pingme.callbackToken;
   const got = url.searchParams.get('token') || String(req.headers['x-callback-token'] || '');
   const ip = pingmeCallbackIp(req);
-  if (token && got !== token) {
+  if (!token) {
+    console.error('[pingme/callback] PINGME_CALLBACK_TOKEN 未配置，已拒绝公网回调');
+    recordPingmeCallback({ outcome: 'rejected_token', note: '服务端未配置 PINGME_CALLBACK_TOKEN，回调已拒绝', ip });
+    return sendJson(res, 503, { retcode: 503, retmsg: 'callback token is not configured' });
+  }
+  if (got !== token) {
     console.warn('[pingme/callback] token mismatch, ip=', ip.slice(0, 60));
     recordPingmeCallback({ outcome: 'rejected_token', note: '回调地址 token 不匹配，请核对 PingMe 后台回调地址是否与本站一致', ip });
     return sendJson(res, 401, { retcode: 403, retmsg: 'invalid token' });
@@ -4573,7 +4585,8 @@ async function handleApi(req, res, url) {
  * 启动
  * ------------------------------------------------------------------ */
 const server = http.createServer(async (req, res) => {
-  reqRef = req;
+  // 把请求与它自己的响应关联，避免并发请求共用全局 req 导致 HTTPS 判断串扰。
+  res._jmRequest = req;
   const url = (() => { try { return new URL(req.url || '/', 'http://localhost'); } catch { return null; } })();
   if (!url) return sendText(res, 400, 'Bad Request');
   try {
@@ -4588,8 +4601,6 @@ const server = http.createServer(async (req, res) => {
     }
     console.error('[server error]', err);
     sendJson(res, 500, { ok: false, code: 'server_error', message: '服务器内部错误' });
-  } finally {
-    reqRef = null;
   }
 });
 
