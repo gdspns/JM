@@ -3718,7 +3718,7 @@ function serveStatic(req, res, rawPath) {
       'Disallow: /admin',
       'Disallow: /admin.html',
       'Disallow: /api/',
-      'Disallow: /.well-known/',
+      'Disallow: /.well-known/acme-challenge/',
       '',
       'Sitemap: ' + base + '/sitemap.xml',
       ''

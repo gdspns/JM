@@ -3,6 +3,6 @@ Allow: /
 Disallow: /admin
 Disallow: /admin.html
 Disallow: /api/
-Disallow: /.well-known/
+Disallow: /.well-known/acme-challenge/
 
 Sitemap: https://www.911f.top/sitemap.xml
