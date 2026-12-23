@@ -3693,24 +3693,65 @@ const MIME = {
   '.gif': 'image/gif', '.ico': 'image/x-icon'
 };
 const STATIC_ALLOW = /^\/(?:index\.html|admin\.html|helper\.js|admin\.js|terms\.html|privacy\.html|assets\/[A-Za-z0-9._-]+\.(?:png|svg|webp|jpg|jpeg|gif|css|js))$/;
+function publicSiteBase(req) {
+  return String(CONFIG.publicBaseUrl || requestOrigin(req) || 'https://www.911f.top').replace(/\/+$/, '');
+}
+function xmlDate(file) {
+  try { return fs.statSync(path.join(ROOT, file)).mtime.toISOString().slice(0, 10); }
+  catch { return new Date().toISOString().slice(0, 10); }
+}
 function serveStatic(req, res, rawPath) {
   let pathname;
   try { pathname = decodeURIComponent(rawPath); } catch { return sendText(res, 400, 'Bad Request'); }
   if (pathname === '/') pathname = '/index.html';
   // 后台入口：/admin 与 /admin/ 都指向同一个登录页 admin.html
   if (pathname === '/admin' || pathname === '/admin/') pathname = '/admin.html';
-  if (pathname === '/favicon.ico') { res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' }); return res.end(); }
+  if (pathname === '/favicon.ico') {
+    res.writeHead(301, { Location: '/assets/favicon.svg', 'Cache-Control': 'public, max-age=86400' });
+    return res.end();
+  }
+  if (pathname === '/robots.txt') {
+    const base = publicSiteBase(req);
+    const text = [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin',
+      'Disallow: /admin.html',
+      'Disallow: /api/',
+      'Disallow: /.well-known/',
+      '',
+      'Sitemap: ' + base + '/sitemap.xml',
+      ''
+    ].join('\n');
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(req.method === 'HEAD' ? undefined : text);
+  }
+  if (pathname === '/sitemap.xml') {
+    const base = publicSiteBase(req);
+    const pages = [
+      { loc: '/', file: 'index.html', changefreq: 'weekly', priority: '1.0' },
+      { loc: '/privacy.html', file: 'privacy.html', changefreq: 'monthly', priority: '0.4' },
+      { loc: '/terms.html', file: 'terms.html', changefreq: 'monthly', priority: '0.4' }
+    ];
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+      pages.map((p) => `  <url><loc>${base}${p.loc}</loc><lastmod>${xmlDate(p.file)}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`).join('\n') +
+      '\n</urlset>\n';
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(req.method === 'HEAD' ? undefined : xml);
+  }
   if (!STATIC_ALLOW.test(pathname)) return sendText(res, 404, 'Not Found');
   const filePath = path.join(ROOT, pathname);
   if (!filePath.startsWith(ROOT + path.sep)) return sendText(res, 404, 'Not Found');
   fs.readFile(filePath, (err, content) => {
     if (err) return sendText(res, 404, 'Not Found');
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': ext === '.png' || ext === '.webp' || ext === '.svg' || ext === '.jpg' ? 'public, max-age=3600' : 'no-cache'
-    });
+    };
+    if (pathname === '/admin.html') headers['X-Robots-Tag'] = 'noindex, nofollow';
+    res.writeHead(200, headers);
     if (req.method === 'HEAD') return res.end();
     res.end(content);
   });
