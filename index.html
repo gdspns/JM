@@ -342,6 +342,18 @@ button{font-family:inherit}
 .sphere-item.is-hovered .orb-name{background:var(--teal);color:#fff}
 .sphere-item.is-hovered .orb-cat{opacity:1;transform:translateY(0)}
 .sphere-item.paused-bob .orb-inner{animation-play-state:paused}
+.resources{padding-top:20px;padding-bottom:64px}
+.resources-sub{margin-top:44px}
+.resources-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;max-width:1080px;margin:0 auto}
+.resource-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:104px;padding:14px 10px;border:1px solid var(--border);border-radius:14px;background:rgba(33,21,9,.72);color:var(--ink);font-size:13px;font-weight:600;text-align:center;transition:border-color .2s,transform .2s}
+.resource-card:hover{border-color:var(--teal);transform:translateY(-2px);text-decoration:none}
+.resource-card img{width:42px;height:42px;object-fit:contain;border-radius:10px;background:rgba(255,255,255,.92);padding:6px}
+.resource-fallback{display:flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:10px;background:linear-gradient(135deg,var(--teal),#0097a0);color:#fff;font-size:11px;font-weight:900}
+.resources-links{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;max-width:920px;margin:0 auto}
+.resources-links a{border:1px solid var(--border);background:rgba(33,21,9,.72);border-radius:10px;padding:9px 14px;font-size:13px;color:var(--ink)}
+.resources-links a:hover{border-color:var(--teal);color:var(--teal-dark);text-decoration:none}
+.resources-more{margin-top:22px}
+.resources-more a{color:var(--gold)}
 .platforms-note{max-width:860px;margin:0 auto;padding:0 24px;text-align:center;color:var(--muted);font-size:13px;line-height:1.8}
 .platforms-cta{text-align:center;padding-top:6px}
 
@@ -1238,6 +1250,41 @@ button{font-family:inherit}
     <p class="platforms-note">支持 Amazon、Google、Apple、TikTok、微信、Netflix、Discord、Etsy、Temu、eBay、Bilibili、小红书等全球 100+ 热门平台的手机号注册与短信验证码接收。</p>
     <div class="platforms-cta">
       <a class="btn-primary" href="#helperSection" data-cta="helper" data-i18n="platformsBtn">立即使用短信验证码助手</a>
+    </div>
+  </div>
+</section>
+
+<!-- ======== 平台教程与国家号码入口（静态内链，便于搜索引擎抓取） ======== -->
+<section class="section resources" id="resources">
+  <div class="section-inner">
+    <h2 class="section-title">热门平台验证码教程</h2>
+    <div class="resources-grid">
+      <a class="resource-card" href="/guides/apple-id.html"><img src="assets/Apple.png" alt="Apple ID 验证码" loading="lazy"><span>Apple ID 验证码</span></a>
+      <a class="resource-card" href="/guides/tiktok.html"><img src="assets/TikTok.png" alt="TikTok 验证码" loading="lazy"><span>TikTok 验证码</span></a>
+      <a class="resource-card" href="/guides/wechat.html"><img src="assets/WeChat.png" alt="微信验证码" loading="lazy"><span>微信验证码</span></a>
+      <a class="resource-card" href="/guides/google.html"><img src="assets/Google.png" alt="Google 验证码" loading="lazy"><span>Google 验证码</span></a>
+      <a class="resource-card" href="/guides/amazon.html"><img src="assets/Amazon.png" alt="Amazon 验证码" loading="lazy"><span>Amazon 验证码</span></a>
+      <a class="resource-card" href="/guides/whatsapp.html"><span class="resource-fallback">WhatsApp 验证码</span></a>
+      <a class="resource-card" href="/guides/discord.html"><img src="assets/Discord.png" alt="Discord 验证码" loading="lazy"><span>Discord 验证码</span></a>
+      <a class="resource-card" href="/guides/claude.html"><img src="assets/Claude.svg" alt="Claude 验证码" loading="lazy"><span>Claude 验证码</span></a>
+      <a class="resource-card" href="/guides/netflix.html"><img src="assets/Netflix.png" alt="Netflix 验证码" loading="lazy"><span>Netflix 验证码</span></a>
+      <a class="resource-card" href="/guides/ebay.html"><img src="assets/eBay.png" alt="eBay 验证码" loading="lazy"><span>eBay 验证码</span></a>
+      <a class="resource-card" href="/guides/etsy.html"><img src="assets/Etsy.png" alt="Etsy 验证码" loading="lazy"><span>Etsy 验证码</span></a>
+      <a class="resource-card" href="/guides/x-twitter.html"><span class="resource-fallback">X（Twitter）验证码</span></a>
+    </div>
+    <h2 class="section-title resources-sub">按国家/地区选择虚拟手机号</h2>
+    <div class="resources-links">
+      <a href="/numbers/us.html">美国虚拟手机号 +1</a>
+      <a href="/numbers/ca.html">加拿大虚拟手机号 +1</a>
+      <a href="/numbers/uk.html">英国虚拟手机号 +44</a>
+      <a href="/numbers/au.html">澳大利亚虚拟手机号 +61</a>
+      <a href="/numbers/hk.html">中国香港虚拟手机号 +852</a>
+    </div>
+    <div class="resources-links resources-more">
+      <a href="/guides/">全部平台教程 →</a>
+      <a href="/numbers/">全部国家号码 →</a>
+      <a href="/solutions/">使用场景与解决方案 →</a>
+      <a href="/en/" hreflang="en">English →</a>
     </div>
   </div>
 </section>
