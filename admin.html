@@ -108,6 +108,7 @@ tr:hover td{background:rgba(224,170,90,.04)}
       <button data-section="orders"><span class="ico">▤</span>充值订单</button>
       <button data-section="ledger"><span class="ico">≡</span>流水对账</button>
       <button data-section="audit"><span class="ico">⌁</span>审计日志</button>
+      <button data-section="visitors"><span class="ico">◎</span>访客记录</button>
       <button data-section="settings"><span class="ico">⚙</span>资费与额度</button>
       <button data-section="prices"><span class="ico">◇</span>平台原价</button>
       <button data-section="account"><span class="ico">⚿</span>账号安全</button>
@@ -123,6 +124,12 @@ tr:hover td{background:rgba(224,170,90,.04)}
     <div class="top">
       <div><h1 id="sectionTitle">总览</h1><div class="sub" id="sectionSub">运营数据与系统状态</div></div>
       <div class="top-actions">
+        <button class="btn sm" id="autoRefreshBtn">自动刷新：关</button>
+        <select id="autoRefreshInterval" title="自动刷新间隔">
+          <option value="10">10 秒</option>
+          <option value="30" selected>30 秒</option>
+          <option value="60">60 秒</option>
+        </select>
         <button class="btn sm" id="refreshBtn">刷新</button>
         <button class="btn sm" id="logoutBtn">退出后台</button>
       </div>

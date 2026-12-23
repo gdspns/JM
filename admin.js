@@ -14,6 +14,9 @@
     pricesChangedOnly: false,
     pricesPollTimer: null,
     pricesStatus: null,
+    autoRefresh: false,
+    autoRefreshMs: 30000,
+    autoRefreshTimer: null,
     pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
   const TITLES = {
@@ -22,6 +25,7 @@
     orders: ['充值订单', '订单确认与支付宝官方查单'],
     ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
     audit: ['审计日志', '关键操作记录'],
+    visitors: ['访客记录', '访客 IP、地区、停留时间、访问页面、来源应用与设备，支持单独删除与自动刷新'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
     prices: ['平台原价', 'PingMe 平台原价库，每周一 04:00 自动更新'],
     account: ['账号安全', '管理员账号存数据库，支持后台修改密码与多管理员'],
@@ -37,6 +41,13 @@
     if (!ts) return '—';
     const d = new Date(ts);
     return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString('zh-CN', { hour12: false });
+  }
+  function fmtDuration(ms) {
+    const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    if (s < 60) return s + ' 秒';
+    const m = Math.floor(s / 60), r = s % 60;
+    if (m < 60) return m + ' 分 ' + r + ' 秒';
+    return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
   }
   function yuan(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
   function usdText(v) {
@@ -268,6 +279,74 @@
         <div class="table-wrap"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="5">${empty('暂无日志')}</td></tr>`}</tbody></table></div>
       </div>`;
+  }
+
+  async function loadVisitors() {
+    const d = await api('/api/admin/visitors?limit=300');
+    const st = d.stats || {};
+    const stats = $('#visitorStats');
+    if (stats) stats.innerHTML = `
+      <div class="card"><div class="k">累计访客</div><div class="v">${esc(st.total || 0)}</div></div>
+      <div class="card"><div class="k">今日访客</div><div class="v">${esc(st.today || 0)}</div></div>
+      <div class="card"><div class="k">当前在线</div><div class="v">${esc(st.online || 0)}</div></div>
+      <div class="card"><div class="k">平均停留</div><div class="v small">${fmtDuration(st.avgDurationMs)}</div></div>`;
+    const rows = (d.visitors || []).map((v) => {
+      const online = !v.leftAt && Date.now() - (v.lastAt || 0) < 60000;
+      const page = String(v.page || '/').replace(/^https?:\/\/[^/]+/, '');
+      const pages = Array.isArray(v.pages) ? v.pages : [];
+      return `<tr>
+        <td class="mono">${esc(v.ip || '—')}</td>
+        <td>${esc(v.region || '未知地区')}</td>
+        <td>${fmtTime(v.firstAt)}</td>
+        <td>${fmtDuration(v.durationMs)}${online ? ' <span class="tag ok">在线</span>' : ''}</td>
+        <td title="${esc(pages.join('\n'))}">${esc(page)}${pages.length > 1 ? ` <span class="hint" style="display:inline">+${pages.length - 1} 页</span>` : ''}</td>
+        <td>${esc(v.app || '—')}${v.source && v.source !== '直接访问' ? `<div class="hint" style="font-size:11px;margin:2px 0 0">来自 ${esc(v.source)}</div>` : ''}</td>
+        <td>${esc(v.device || '—')}</td>
+        <td><button class="btn sm danger" data-action="visitor-delete" data-id="${esc(v.id)}">删除</button></td>
+      </tr>`;
+    }).join('');
+    const wrap = $('#visitorTableWrap');
+    if (wrap) wrap.innerHTML = `<table><thead><tr><th>访客 IP</th><th>地区</th><th>访问时间</th><th>停留时间</th><th>访问页面</th><th>来源应用</th><th>设备</th><th>操作</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8">${empty('暂无访客记录')}</td></tr>`}</tbody></table>`;
+    const autoBtn = $('#visitorsAutoBtn');
+    if (autoBtn) autoBtn.textContent = '自动刷新：' + (state.autoRefresh ? '开' : '关');
+  }
+
+  async function renderVisitors() {
+    $('#content').innerHTML = `
+      <div class="cards" id="visitorStats"></div>
+      <div class="panel"><h2>访客记录
+        <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn sm" data-action="visitors-refresh">刷新列表</button>
+          <button class="btn sm" id="visitorsAutoBtn" data-action="toggle-auto-refresh">自动刷新：${state.autoRefresh ? '开' : '关'}</button>
+        </span></h2>
+        <div class="hint">按最近活跃倒序；停留时间由页面心跳与离开事件统计，仅记录前台公开页面，不记录后台。单条记录可独立删除。</div>
+        <div class="table-wrap" id="visitorTableWrap"><div class="empty">加载中…</div></div>
+      </div>`;
+    await loadVisitors();
+  }
+
+  function syncAutoRefresh() {
+    clearInterval(state.autoRefreshTimer);
+    state.autoRefreshTimer = null;
+    const btn = $('#autoRefreshBtn');
+    if (btn) {
+      btn.textContent = '自动刷新：' + (state.autoRefresh ? '开' : '关');
+      btn.classList.toggle('primary', state.autoRefresh);
+    }
+    const autoBtn = $('#visitorsAutoBtn');
+    if (autoBtn) autoBtn.textContent = '自动刷新：' + (state.autoRefresh ? '开' : '关');
+    if (state.autoRefresh && state.authed) {
+      state.autoRefreshTimer = setInterval(() => {
+        if (state.section === 'visitors' && $('#visitorTableWrap')) loadVisitors().catch(() => {});
+        else render().catch(() => {});
+      }, state.autoRefreshMs);
+    }
+  }
+  function toggleAutoRefresh() {
+    state.autoRefresh = !state.autoRefresh;
+    syncAutoRefresh();
+    toast(state.autoRefresh ? `已开启自动刷新（每 ${Math.round(state.autoRefreshMs / 1000)} 秒）` : '已关闭自动刷新', 'good');
   }
 
   async function renderSettings() {
@@ -671,6 +750,7 @@
   async function render() {
     clearTimeout(state.pricesPollTimer);
     state.pricesPollTimer = null;
+    syncAutoRefresh();
     const [title, sub] = TITLES[state.section] || TITLES.overview;
     $('#sectionTitle').textContent = title;
     $('#sectionSub').textContent = sub;
@@ -681,6 +761,7 @@
       else if (state.section === 'orders') await renderOrders();
       else if (state.section === 'ledger') await renderLedger();
       else if (state.section === 'audit') await renderAudit();
+      else if (state.section === 'visitors') await renderVisitors();
       else if (state.section === 'settings') await renderSettings();
       else if (state.section === 'prices') await renderPrices();
       else if (state.section === 'account') await renderAccount();
@@ -968,7 +1049,15 @@
         state.pricesPage = Math.max(0, (state.pricesPage || 0) - 1); await render();
       } else if (action === 'prices-next') {
         state.pricesPage = (state.pricesPage || 0) + 1; await render();
-      } else if (action === 'close-drawer') { closeDrawer(); }
+      } else if (action === 'toggle-auto-refresh') { toggleAutoRefresh(); }
+      else if (action === 'visitors-refresh') { await loadVisitors(); toast('访客记录已刷新', 'good'); }
+      else if (action === 'visitor-delete') {
+        if (!window.confirm('确定删除这条访客记录吗？删除后不可恢复。')) return;
+        await api('/api/admin/visitor/delete', { method: 'POST', body: { id } });
+        toast('该条访客记录已删除', 'good');
+        await loadVisitors();
+      }
+      else if (action === 'close-drawer') { closeDrawer(); }
     } catch (err) { toast(err.message, 'bad'); }
   }
 
@@ -980,9 +1069,17 @@
     if (btn) { onAction(btn.dataset.action, btn); return; }
   });
   $('#refreshBtn').addEventListener('click', () => render());
+  $('#autoRefreshBtn').addEventListener('click', toggleAutoRefresh);
+  $('#autoRefreshInterval').addEventListener('change', (e) => {
+    state.autoRefreshMs = Math.max(5, Number(e.target.value) || 30) * 1000;
+    syncAutoRefresh();
+    if (state.autoRefresh) toast(`自动刷新间隔已调整为 ${Math.round(state.autoRefreshMs / 1000)} 秒`, 'good');
+  });
   $('#logoutBtn').addEventListener('click', async () => {
     try { await api('/api/admin/logout', { method: 'POST' }); } catch { /* ignore */ }
     state.authed = false;
+    state.autoRefresh = false;
+    syncAutoRefresh();
     document.body.classList.remove('authed');
     $('#content').innerHTML = '';
     showLogin();

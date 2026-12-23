@@ -321,6 +321,200 @@ function audit(userId, action, detail, req) {
 }
 
 /* ------------------------------------------------------------------ *
+ * 访客记录：埋点采集、UA/地区解析、停留时间统计
+ * ------------------------------------------------------------------ */
+const VISITOR_SESSION_MS = 30 * 60 * 1000;
+const VISITOR_ONLINE_MS = 60 * 1000;
+const MAX_VISITORS = 3000;
+const GEO_CACHE = new Map();
+const COUNTRY_CN = {
+  CN: '中国', HK: '中国香港', MO: '中国澳门', TW: '中国台湾',
+  US: '美国', JP: '日本', KR: '韩国', SG: '新加坡', GB: '英国',
+  CA: '加拿大', AU: '澳大利亚', DE: '德国', FR: '法国', RU: '俄罗斯',
+  IN: '印度', ID: '印度尼西亚', TH: '泰国', VN: '越南', MY: '马来西亚',
+  PH: '菲律宾', BR: '巴西', NL: '荷兰', IT: '意大利', ES: '西班牙'
+};
+const UA_APPS = [
+  [/MicroMessenger\//i, '微信'],
+  [/AlipayClient\//i, '支付宝'],
+  [/Baiduspider/i, '百度蜘蛛'],
+  [/Googlebot/i, 'Google 蜘蛛'],
+  [/bingbot/i, 'Bing 蜘蛛'],
+  [/Sogou/i, '搜狗蜘蛛'],
+  [/YisouSpider/i, '神马蜘蛛'],
+  [/Bytespider/i, '字节蜘蛛'],
+  [/Google-InspectionTool/i, 'Google 检查工具'],
+  [/curl\//i, 'curl'],
+  [/PostmanRuntime/i, 'Postman'],
+  [/Edg\//i, 'Edge'],
+  [/OPR\//i, 'Opera'],
+  [/Firefox\//i, 'Firefox'],
+  [/Chrome\//i, 'Chrome'],
+  [/Safari\//i, 'Safari']
+];
+
+function normalizeVisitorIp(ip) {
+  let s = String(ip || '').trim();
+  if (s.startsWith('::ffff:')) s = s.slice(7);
+  if (s === '::1') return '127.0.0.1';
+  return s.slice(0, 64) || 'unknown';
+}
+
+function visitorIp(req) {
+  const cf = String(req.headers['cf-connecting-ip'] || '').split(',')[0].trim();
+  if (cf) return normalizeVisitorIp(cf);
+  const remote = String((req.socket && req.socket.remoteAddress) || '');
+  if (CONFIG.trustProxy || /^127\.|^::1$|^::ffff:127\./.test(remote)) {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (xff) return normalizeVisitorIp(xff);
+  }
+  return normalizeVisitorIp(remote);
+}
+
+function parseVisitorUa(ua) {
+  const s = String(ua || '');
+  let app = '其他客户端';
+  for (const [re, name] of UA_APPS) {
+    if (re.test(s)) { app = name; break; }
+  }
+  let device = /bot|spider|crawler|InspectionTool/i.test(s) ? '爬虫'
+    : /iPad|Tablet/i.test(s) ? '平板'
+    : /Mobile|Android|iPhone|iPod/i.test(s) ? '手机'
+    : '桌面端';
+  const os = /iPhone|iPad|iPod/i.test(s) ? 'iOS'
+    : /Android/i.test(s) ? 'Android'
+    : /Windows NT/i.test(s) ? 'Windows'
+    : /Mac OS X/i.test(s) ? 'macOS'
+    : /Linux/i.test(s) ? 'Linux'
+    : '';
+  return { app, device: os ? `${device} · ${os}` : device };
+}
+
+function visitorSource(ref, req) {
+  const s = String(ref || '').trim();
+  if (!s) return '直接访问';
+  try {
+    const host = new URL(s).hostname.replace(/^www\./i, '');
+    const self = String(req.headers.host || '').split(':')[0].replace(/^www\./i, '');
+    if (host === self || host === '911f.top') return '站内访问';
+    return host.slice(0, 120);
+  } catch {
+    return '直接访问';
+  }
+}
+
+function resolveVisitorRegion(req, ip) {
+  const cc = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+  if (cc && cc !== 'XX' && cc !== 'T1') return COUNTRY_CN[cc] || cc;
+  if (ip === '127.0.0.1' || ip === 'unknown' || /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return '本地/内网';
+  const hit = GEO_CACHE.get(ip);
+  if (hit && Date.now() - hit.at < 86400000 && hit.region && hit.region !== '查询中') return hit.region;
+  if (!hit) {
+    GEO_CACHE.set(ip, { at: 0, region: '查询中' });
+    setImmediate(() => {
+      const url = `http://ip-api.com/json/${encodeURIComponent(ip)}?lang=zh-CN&fields=status,country,regionName,city`;
+      const r = http.get(url, { timeout: 2500 }, (resp) => {
+        let raw = '';
+        resp.on('data', (c) => { raw += c; if (raw.length > 4096) resp.destroy(); });
+        resp.on('end', () => {
+          try {
+            const j = JSON.parse(raw);
+            const parts = j.status === 'success' ? [j.country, j.regionName, j.city].filter((x, i, arr) => x && arr.indexOf(x) === i) : [];
+            const region = parts.length ? parts.join(' · ').slice(0, 100) : '未知地区';
+            GEO_CACHE.set(ip, { at: Date.now(), region });
+            if (region !== '未知地区') {
+              mutate((s) => {
+                for (const v of (s.visitors || [])) if (v.ip === ip && (!v.region || v.region === '未知地区' || v.region === '查询中')) v.region = region;
+              });
+            }
+          } catch { GEO_CACHE.set(ip, { at: Date.now() - 86400000 + 60000, region: '未知地区' }); }
+        });
+      });
+      r.on('error', () => GEO_CACHE.set(ip, { at: Date.now() - 86400000 + 60000, region: '未知地区' }));
+      r.on('timeout', () => { try { r.destroy(); } catch {} GEO_CACHE.set(ip, { at: Date.now() - 86400000 + 60000, region: '未知地区' }); });
+    });
+  }
+  return (hit && hit.region && hit.region !== '查询中') ? hit.region : '未知地区';
+}
+
+function handleVisitorTrack(req, res, body) {
+  const type = ['visit', 'ping', 'leave'].includes(body.type) ? body.type : 'visit';
+  const sid = String(body.sid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  if (!sid) return sendJson(res, 200, { ok: true });
+  const page = (String(body.page || '/').replace(/\s+/g, ' ').slice(0, 300) || '/');
+  const ip = visitorIp(req);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 400);
+  const { app, device } = parseVisitorUa(ua);
+  const source = visitorSource(body.ref, req);
+  const region = resolveVisitorRegion(req, ip);
+  const now = Date.now();
+  let id = '';
+  mutate((s) => {
+    if (!Array.isArray(s.visitors)) s.visitors = [];
+    let v = s.visitors.find((x) => x.sid === sid && x.ip === ip && now - (x.lastAt || x.firstAt || 0) < VISITOR_SESSION_MS);
+    if (!v) {
+      v = {
+        id: 'v_' + rand(8), sid, ip, region, firstAt: now, lastAt: now,
+        durationMs: 0, page, pages: [page], hits: 1, app, device, source,
+        ua, leftAt: type === 'leave' ? now : 0
+      };
+      s.visitors.push(v);
+    } else {
+      const delta = Math.max(0, Math.min(60000, now - (v.lastAt || now)));
+      if (type === 'ping' && delta < 15000) { id = v.id; return; }
+      v.lastAt = now;
+      v.durationMs = Math.min(86400000, (Number(v.durationMs) || 0) + delta);
+      v.page = page;
+      if (!Array.isArray(v.pages)) v.pages = [];
+      if (v.pages.length < 30 && !v.pages.includes(page)) v.pages.push(page);
+      if (type === 'visit') v.hits = (Number(v.hits) || 0) + 1;
+      if (type === 'leave') v.leftAt = now;
+      else v.leftAt = 0;
+      if (source && source !== '直接访问' && (!v.source || v.source === '直接访问')) v.source = source;
+      if (region && region !== '未知地区' && region !== '查询中') v.region = region;
+    }
+    id = v.id;
+    if (s.visitors.length > MAX_VISITORS) s.visitors = s.visitors.slice(-MAX_VISITORS);
+  });
+  sendJson(res, 200, { ok: true, id });
+}
+
+function handleAdminVisitors(req, res, url) {
+  requireAdmin(req);
+  const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
+  const all = Array.isArray(db.visitors) ? db.visitors : [];
+  const now = Date.now();
+  const dayStart = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
+  const online = all.filter((v) => !v.leftAt && now - (v.lastAt || 0) < VISITOR_ONLINE_MS).length;
+  const totalDuration = all.reduce((n, v) => n + (Number(v.durationMs) || 0), 0);
+  const list = all.slice().sort((a, b) => Number(b.lastAt || b.firstAt || 0) - Number(a.lastAt || a.firstAt || 0)).slice(0, limit);
+  sendJson(res, 200, {
+    ok: true, visitors: list,
+    stats: {
+      total: all.length,
+      today: all.filter((v) => (v.firstAt || 0) >= dayStart).length,
+      online,
+      avgDurationMs: all.length ? Math.round(totalDuration / all.length) : 0
+    }
+  });
+}
+
+function handleAdminDeleteVisitor(req, res, body) {
+  const auth = requireAdmin(req);
+  const id = String(body.id || '');
+  if (!id) throw new ApiError(400, 'invalid_id', '缺少记录 ID');
+  let removed = null;
+  mutate((s) => {
+    if (!Array.isArray(s.visitors)) return;
+    const idx = s.visitors.findIndex((v) => v.id === id);
+    if (idx >= 0) removed = s.visitors.splice(idx, 1)[0];
+  });
+  if (!removed) throw new ApiError(404, 'not_found', '访客记录不存在');
+  audit(auth.adminId || '', 'visitor_delete', `删除访客记录 ${removed.ip}（${removed.region || '未知地区'}）`, req);
+  sendJson(res, 200, { ok: true });
+}
+
+/* ------------------------------------------------------------------ *
  * 认证：scrypt 密码哈希 + 服务端会话 + 邮箱验证 + 找回密码
  * ------------------------------------------------------------------ */
 const SCRYPT_OPTS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
@@ -4571,6 +4765,9 @@ async function handleApi(req, res, url) {
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
     'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
     'GET /api/admin/audit': () => handleAdminList(req, res, url, 'audit'),
+    'GET /api/admin/visitors': () => handleAdminVisitors(req, res, url),
+    'POST /api/admin/visitor/delete': async () => handleAdminDeleteVisitor(req, res, await bodyFor()),
+    'POST /api/track': async () => handleVisitorTrack(req, res, await bodyFor()),
     'GET /api/admin/reconcile': () => handleAdminReconcile(req, res, url),
     'POST /api/admin/order/confirm': async () => handleAdminOrder(req, res, await bodyFor(), 'confirm'),
     'POST /api/admin/order/reject': async () => handleAdminOrder(req, res, await bodyFor(), 'reject'),

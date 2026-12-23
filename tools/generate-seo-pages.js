@@ -320,6 +320,7 @@ ${hreflang}
   <p class="note">${t.disclaimer}</p>
 </div>
 <footer><div class="wrap"><span>© ${new Date().getFullYear()} JM · ${t.ctaTitle}</span><span><a href="/privacy.html">${t.privacy}</a> · <a href="/terms.html">${t.terms}</a></span></div></footer>
+<script src="/assets/visitor-track.js"></script>
 </body>
 </html>
 `;

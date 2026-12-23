@@ -98,6 +98,15 @@ create table if not exists public.jm_audit (
   updated_at timestamptz not null default now()
 );
 
+-- ---------- 访客记录（IP、地区、停留、页面、来源应用、设备） ----------
+create table if not exists public.jm_visitors (
+  id text primary key,
+  data jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists jm_visitors_created_at_idx on public.jm_visitors (created_at desc);
+
 -- ---------- PingMe 平台原价缓存（每周自动同步） ----------
 create table if not exists public.jm_app_prices (
   id text primary key,
@@ -145,6 +154,7 @@ alter table public.jm_ledger enable row level security;
 alter table public.jm_codelog enable row level security;
 alter table public.jm_kyc enable row level security;
 alter table public.jm_audit enable row level security;
+alter table public.jm_visitors enable row level security;
 alter table public.jm_app_prices enable row level security;
 alter table public.jm_price_changes enable row level security;
 alter table public.jm_settings enable row level security;
@@ -155,7 +165,7 @@ declare t text;
 begin
   foreach t in array array[
     'jm_admins','jm_admin_sessions','jm_users','jm_sessions','jm_numbers','jm_messages',
-    'jm_orders','jm_ledger','jm_codelog','jm_kyc','jm_audit','jm_app_prices','jm_price_changes','jm_settings','jm_state'
+    'jm_orders','jm_ledger','jm_codelog','jm_kyc','jm_audit','jm_visitors','jm_app_prices','jm_price_changes','jm_settings','jm_state'
   ]
   loop
     execute format('revoke all on public.%I from anon, authenticated', t);
