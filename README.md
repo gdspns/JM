@@ -26,7 +26,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `PINGME_CALLBACK_TOKEN` | 短信回调 URL 校验口令，公网务必设置 |
 | `PINGME_TIMEOUT_MS` | 上游请求超时，默认 15000 |
 | `JM_STORE` | `auto`（默认：填了 Supabase 配置则用 Supabase，否则优先 SQLite）/ `supabase` / `sqlite` / `json` |
-| `SUPABASE_URL` / `SUPABASE_SECRET_KEY` | Supabase 项目地址与服务端专用密钥（`sb_secret_` 开头），只保存在服务端 |
+| `SUPABASE_URL` / `SUPABASE_SECRET_KEY` | Supabase 项目地址与服务端专用密钥（`sb_secret_` 开头，或 service_role JWT），只保存在服务端 |
 | `SUPABASE_TIMEOUT_MS` | Supabase 单次请求超时，默认 20000 |
 | `JM_DATA_DIR` | 数据目录，默认项目下 `data/`；使用 Supabase 时不需要 |
 | `ADMIN_LOGIN_EMAIL` / `ADMIN_LOGIN_SALT` / `ADMIN_LOGIN_HASH` | 初始管理员种子：首次启动若 `jm_admins` 无此邮箱则写入一次；之后以数据库为准（后台可改密/新增/停用） |
@@ -94,7 +94,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `jm_price_changes` | 平台调价记录（同步时对比旧价发现变化后写入） |
 | `jm_settings` | 资费与额度配置（含平台原价同步摘要） |
 
-3. 在 **Settings → API** 取得 Project URL（`https://xxx.supabase.co`）与 `sb_secret_` 开头的 secret key，填到 `.env` 的 `SUPABASE_URL` / `SUPABASE_SECRET_KEY`，重启服务；`JM_STORE=auto` 会自动切换到 Supabase，也可显式设 `supabase`。
+3. 在 **Settings → API** 取得 Project URL（`https://xxx.supabase.co`）与服务端密钥（`sb_secret_` 开头的 secret key，或兼容旧的 service_role JWT），填到 `.env` 的 `SUPABASE_URL` / `SUPABASE_SECRET_KEY`，重启服务；`JM_STORE=auto` 会自动切换到 Supabase，也可显式设 `supabase`。
 4. 校验：`GET /api/health` 返回 `"store":"supabase"`；管理后台「总览」显示存储引擎；在 Supabase Table Editor 可直接看到上述表的数据行。
 5. 启动时会自动把旧 `jm_state` 单行数据迁移到新表（仅当新表为空且旧数据非空）；之后只读写新表。
 6. SQLite / JSON 仅用于本地开发与测试（如无 Supabase 凭证），管理员与所有业务数据同样保存在本地存储文件中。
@@ -125,7 +125,7 @@ TRUST_PROXY=1
 JM_STORE=supabase
 JM_DATA_DIR=/www/bt-apps/data/jm   # 仅 JSON 回退时使用，运维已建目录并授权 www 可写
 SUPABASE_URL=                      # Supabase 项目地址
-SUPABASE_SECRET_KEY=               # Supabase 服务端密钥（sb_secret_ 开头）
+SUPABASE_SECRET_KEY=               # Supabase 服务端密钥（sb_secret_ 开头，或 service_role JWT）
 ```
 
 其余按功能填写：`PINGME_APP_KEY`、`PINGME_USER_ID`、`PINGME_CALLBACK_TOKEN`、`PINGME_API_BASE`；`ADMIN_LOGIN_EMAIL` / `ADMIN_LOGIN_SALT` / `ADMIN_LOGIN_HASH`（首次初始化管理员）；`MAIL_*` / `SMTP_*`、`ALIPAY_*` 可留空，直接在管理后台「邮件与支付」填写并保存到数据库。
