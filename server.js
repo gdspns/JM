@@ -3690,8 +3690,10 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-  '.gif': 'image/gif', '.ico': 'image/x-icon'
+  '.gif': 'image/gif', '.ico': 'image/x-icon', '.xml': 'application/xml; charset=utf-8', '.txt': 'text/plain; charset=utf-8'
 };
+// 允许搜索引擎站点所有权验证文件（Google / 百度 / Bing / 搜狗 / 360 / Yandex）
+const SEO_VERIFY_FILE = /^\/(?:google[A-Za-z0-9_-]+\.html|baidu_verify_[A-Za-z0-9_-]+\.html|BingSiteAuth\.xml|(?:sogou|so\.com|360|yandex)_[A-Za-z0-9_-]+\.html)$/;
 const STATIC_ALLOW = /^\/(?:index\.html|admin\.html|helper\.js|admin\.js|terms\.html|privacy\.html|assets\/[A-Za-z0-9._-]+\.(?:png|svg|webp|jpg|jpeg|gif|css|js)|(?:guides|numbers|solutions)\/(?:[a-z0-9-]+\.html|)|en\/(?:index\.html|(?:guides|numbers|solutions)\/(?:[a-z0-9-]+\.html|))?)$/;
 function publicSiteBase(req) {
   return String(CONFIG.publicBaseUrl || requestOrigin(req) || 'https://www.911f.top').replace(/\/+$/, '');
@@ -3734,7 +3736,8 @@ function serveStatic(req, res, rawPath) {
     });
     return;
   }
-  if (!STATIC_ALLOW.test(pathname)) return sendText(res, 404, 'Not Found');
+  const isVerifyFile = SEO_VERIFY_FILE.test(pathname);
+  if (!STATIC_ALLOW.test(pathname) && !isVerifyFile) return sendText(res, 404, 'Not Found');
   const filePath = path.join(ROOT, pathname);
   if (!filePath.startsWith(ROOT + path.sep)) return sendText(res, 404, 'Not Found');
   fs.readFile(filePath, (err, content) => {
