@@ -1146,7 +1146,8 @@
   function appSearchText(a) {
     const name = String(a.name || '').toLowerCase();
     const parts = name.split(/[\/|,()\s]+/).filter(Boolean);
-    return (String(a.app || '') + ' ' + name + ' ' + parts.join(' ') + ' ' + appZh(a.app, a.name)).toLowerCase();
+    const kw = String(a.keyword || '').toLowerCase();
+    return (String(a.app || '') + ' ' + name + ' ' + parts.join(' ') + ' ' + kw + ' ' + appZh(a.app, a.name)).toLowerCase();
   }
 
   // 用户可能直接输入中文名（如“京东”）或上游显示名里的别名（如 codex → openai），提交前换算回 app 标识
@@ -1159,6 +1160,9 @@
     if (exact) return exact.app;
     const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === vl);
     if (zhHit) return zhHit.app;
+    // 上游 keyword 别名（逗号分隔，如 openai 的 keyword 含 codex）
+    const kwHit = list.find((a) => String(a.keyword || '').toLowerCase().split(',').map((s) => s.trim()).indexOf(vl) !== -1);
+    if (kwHit) return kwHit.app;
     // 上游名称本身或其切词（如 openai/codex 里的 codex）完全匹配
     const nameExact = list.find((a) => {
       const n = String(a.name || '').toLowerCase();

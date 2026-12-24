@@ -3525,7 +3525,8 @@ function normalizeAppList(result) {
     if (!item || typeof item !== 'object') continue;
     const app = String(item.app ?? item.appKey ?? item.appName ?? item.id ?? item.value ?? item.package ?? item.name ?? '').trim();
     const name = String(item.name ?? item.appName ?? item.title ?? item.label ?? item.desc ?? app).trim();
-    if (app) out.push({ app, name: name || app });
+    const keyword = String(item.keyword ?? '').trim();
+    if (app) out.push(keyword ? { app, name: name || app, keyword } : { app, name: name || app });
   }
   return out;
 }
