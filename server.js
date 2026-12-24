@@ -352,6 +352,57 @@ const UA_APPS = [
   [/Chrome\//i, 'Chrome'],
   [/Safari\//i, 'Safari']
 ];
+const BOT_RULES = [
+  [/facebookexternalhit|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Instagram\s/i, 'Meta / Facebook 爬虫'],
+  [/Google-InspectionTool/i, 'Google 检查工具'],
+  [/Baiduspider|baidu\.com\/spider/i, '百度蜘蛛'],
+  [/Googlebot|AdsBot-Google|GoogleOther|Mediapartners-Google|Google-HTTP-HTML-Crawler/i, 'Google 蜘蛛'],
+  [/bingbot|BingPreview/i, 'Bing 蜘蛛'],
+  [/Sogou/i, '搜狗蜘蛛'],
+  [/YisouSpider/i, '神马蜘蛛'],
+  [/Bytespider/i, '字节蜘蛛'],
+  [/360Spider|Haosouspider/i, '360 蜘蛛'],
+  [/YandexBot/i, 'Yandex 蜘蛛'],
+  [/DuckDuckBot/i, 'DuckDuckGo 蜘蛛'],
+  [/Applebot/i, 'Apple 蜘蛛'],
+  [/AhrefsBot/i, 'Ahrefs 蜘蛛'],
+  [/SemrushBot/i, 'Semrush 蜘蛛'],
+  [/MJ12bot/i, 'MJ12bot'],
+  [/DotBot/i, 'DotBot'],
+  [/PetalBot/i, 'PetalBot'],
+  [/GPTBot|ChatGPT-User|OAI-SearchBot/i, 'OpenAI 爬虫'],
+  [/ClaudeBot|Claude-User|anthropic-ai/i, 'Anthropic 爬虫'],
+  [/PerplexityBot/i, 'Perplexity 爬虫'],
+  [/CCBot/i, 'Common Crawl'],
+  [/Twitterbot|Xbot/i, 'X / Twitter 爬虫'],
+  [/LinkedInBot/i, 'LinkedIn 爬虫'],
+  [/Slackbot/i, 'Slack 爬虫'],
+  [/Discordbot/i, 'Discord 爬虫'],
+  [/TelegramBot/i, 'Telegram 爬虫'],
+  [/WhatsApp/i, 'WhatsApp 爬虫'],
+  [/curl\/|Wget\/|python-requests|PostmanRuntime|Go-http-client|node-fetch|axios\//i, '脚本 / 接口探测'],
+  [/bot|spider|crawler|slurp|InspectionTool/i, '未知爬虫']
+];
+const BOT_IP_RULES = [
+  [/^2a03:2880:/i, 'Meta / Facebook 爬虫'],
+  [/^(31\.13\.|66\.220\.|69\.63\.|69\.171\.|179\.60\.192\.|185\.89\.218\.|185\.89\.219\.)/, 'Meta / Facebook 爬虫'],
+  [/^66\.249\./, 'Google 蜘蛛'],
+  [/^(40\.77\.|157\.55\.)/, 'Bing 蜘蛛'],
+  [/^180\.76\./, '百度蜘蛛']
+];
+function detectVisitorBot(ua, ip) {
+  const s = String(ua || '');
+  for (const [re, name] of BOT_RULES) if (re.test(s)) return name;
+  const addr = String(ip || '');
+  for (const [re, name] of BOT_IP_RULES) if (re.test(addr)) return name;
+  return '';
+}
+function classifyVisitor(v) {
+  const detected = v && detectVisitorBot(v.ua, v.ip);
+  const bot = v && (v.bot || detected);
+  const isBot = Boolean(bot || (v && (v.isBot || /爬虫/.test(String(v.device || '')))));
+  return { bot: isBot ? (bot || '未知爬虫') : '', isBot };
+}
 
 function normalizeVisitorIp(ip) {
   let s = String(ip || '').trim();
@@ -445,6 +496,9 @@ function handleVisitorTrack(req, res, body) {
   const ip = visitorIp(req);
   const ua = String(req.headers['user-agent'] || '').slice(0, 400);
   const { app, device } = parseVisitorUa(ua);
+  const detectedBot = detectVisitorBot(ua, ip);
+  const isBot = Boolean(detectedBot || /爬虫/.test(device));
+  const bot = isBot ? (detectedBot || '未知爬虫') : '';
   const source = visitorSource(body.ref, req);
   const region = resolveVisitorRegion(req, ip);
   const now = Date.now();
@@ -456,7 +510,7 @@ function handleVisitorTrack(req, res, body) {
       v = {
         id: 'v_' + rand(8), sid, ip, region, firstAt: now, lastAt: now,
         durationMs: 0, page, pages: [page], hits: 1, app, device, source,
-        ua, leftAt: type === 'leave' ? now : 0
+        isBot, bot, ua, leftAt: type === 'leave' ? now : 0
       };
       s.visitors.push(v);
     } else {
@@ -472,6 +526,7 @@ function handleVisitorTrack(req, res, body) {
       else v.leftAt = 0;
       if (source && source !== '直接访问' && (!v.source || v.source === '直接访问')) v.source = source;
       if (region && region !== '未知地区' && region !== '查询中') v.region = region;
+      if (isBot && (!v.bot || v.bot === '未知爬虫')) { v.isBot = true; v.bot = bot; }
     }
     id = v.id;
     if (s.visitors.length > MAX_VISITORS) s.visitors = s.visitors.slice(-MAX_VISITORS);
@@ -482,18 +537,29 @@ function handleVisitorTrack(req, res, body) {
 function handleAdminVisitors(req, res, url) {
   requireAdmin(req);
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
-  const all = Array.isArray(db.visitors) ? db.visitors : [];
+  const filterParam = url.searchParams.get('filter') || 'all';
+  const filter = ['all', 'human', 'bot'].includes(filterParam) ? filterParam : 'all';
+  const all = (Array.isArray(db.visitors) ? db.visitors : []).map((v) => Object.assign({}, v, classifyVisitor(v)));
   const now = Date.now();
   const dayStart = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
+  const humans = all.filter((v) => !v.isBot);
+  const bots = all.filter((v) => v.isBot);
+  const scoped = filter === 'human' ? humans : filter === 'bot' ? bots : all;
   const online = all.filter((v) => !v.leftAt && now - (v.lastAt || 0) < VISITOR_ONLINE_MS).length;
+  const onlineHuman = humans.filter((v) => !v.leftAt && now - (v.lastAt || 0) < VISITOR_ONLINE_MS).length;
   const totalDuration = all.reduce((n, v) => n + (Number(v.durationMs) || 0), 0);
-  const list = all.slice().sort((a, b) => Number(b.lastAt || b.firstAt || 0) - Number(a.lastAt || a.firstAt || 0)).slice(0, limit);
+  const list = scoped.slice().sort((a, b) => Number(b.lastAt || b.firstAt || 0) - Number(a.lastAt || a.firstAt || 0)).slice(0, limit);
   sendJson(res, 200, {
-    ok: true, visitors: list,
+    ok: true, visitors: list, filter,
     stats: {
       total: all.length,
+      human: humans.length,
+      bots: bots.length,
       today: all.filter((v) => (v.firstAt || 0) >= dayStart).length,
+      todayHuman: humans.filter((v) => (v.firstAt || 0) >= dayStart).length,
+      todayBots: bots.filter((v) => (v.firstAt || 0) >= dayStart).length,
       online,
+      onlineHuman,
       avgDurationMs: all.length ? Math.round(totalDuration / all.length) : 0
     }
   });

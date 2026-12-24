@@ -17,6 +17,7 @@
     autoRefresh: false,
     autoRefreshMs: 30000,
     autoRefreshTimer: null,
+    visitorFilter: 'all',
     pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
   const TITLES = {
@@ -282,32 +283,47 @@
   }
 
   async function loadVisitors() {
-    const d = await api('/api/admin/visitors?limit=300');
+    const d = await api('/api/admin/visitors?limit=300&filter=' + encodeURIComponent(state.visitorFilter));
     const st = d.stats || {};
     const stats = $('#visitorStats');
     if (stats) stats.innerHTML = `
-      <div class="card"><div class="k">累计访客</div><div class="v">${esc(st.total || 0)}</div></div>
-      <div class="card"><div class="k">今日访客</div><div class="v">${esc(st.today || 0)}</div></div>
-      <div class="card"><div class="k">当前在线</div><div class="v">${esc(st.online || 0)}</div></div>
+      <div class="card"><div class="k">真人访客</div><div class="v">${esc(st.human || 0)}</div><div class="hint">累计 ${esc(st.total || 0)} 条记录</div></div>
+      <div class="card"><div class="k">今日真人</div><div class="v">${esc(st.todayHuman || 0)}</div><div class="hint">今日全部 ${esc(st.today || 0)} 条</div></div>
+      <div class="card"><div class="k">当前在线</div><div class="v">${esc(st.onlineHuman || 0)}</div><div class="hint">含爬虫 ${esc(st.online || 0)}</div></div>
+      <div class="card"><div class="k">爬虫请求</div><div class="v">${esc(st.bots || 0)}</div><div class="hint">今日 ${esc(st.todayBots || 0)} 条</div></div>
       <div class="card"><div class="k">平均停留</div><div class="v small">${fmtDuration(st.avgDurationMs)}</div></div>`;
     const rows = (d.visitors || []).map((v) => {
       const online = !v.leftAt && Date.now() - (v.lastAt || 0) < 60000;
       const page = String(v.page || '/').replace(/^https?:\/\/[^/]+/, '');
       const pages = Array.isArray(v.pages) ? v.pages : [];
+      const isBot = Boolean(v.isBot);
+      const botName = v.bot || (isBot ? '未知爬虫' : '');
+      const osPart = String(v.device || '').replace(/^爬虫\s*·\s*/, '');
+      const deviceCell = isBot
+        ? `<span class="tag warn">${esc(botName)}</span>${osPart ? `<div class="hint" style="font-size:11px;margin:2px 0 0">${esc(osPart)}</div>` : ''}`
+        : esc(v.device || '—');
+      const appCell = isBot
+        ? `${esc(v.app || '—')} <span class="tag warn" style="margin-left:4px">爬虫</span>${v.source && v.source !== '直接访问' ? `<div class="hint" style="font-size:11px;margin:2px 0 0">来自 ${esc(v.source)}</div>` : ''}`
+        : `${esc(v.app || '—')}${v.source && v.source !== '直接访问' ? `<div class="hint" style="font-size:11px;margin:2px 0 0">来自 ${esc(v.source)}</div>` : ''}`;
       return `<tr>
         <td class="mono">${esc(v.ip || '—')}</td>
         <td>${esc(v.region || '未知地区')}</td>
         <td>${fmtTime(v.firstAt)}</td>
         <td>${fmtDuration(v.durationMs)}${online ? ' <span class="tag ok">在线</span>' : ''}</td>
         <td title="${esc(pages.join('\n'))}">${esc(page)}${pages.length > 1 ? ` <span class="hint" style="display:inline">+${pages.length - 1} 页</span>` : ''}</td>
-        <td>${esc(v.app || '—')}${v.source && v.source !== '直接访问' ? `<div class="hint" style="font-size:11px;margin:2px 0 0">来自 ${esc(v.source)}</div>` : ''}</td>
-        <td>${esc(v.device || '—')}</td>
+        <td>${appCell}</td>
+        <td>${deviceCell}</td>
         <td><button class="btn sm danger" data-action="visitor-delete" data-id="${esc(v.id)}">删除</button></td>
       </tr>`;
     }).join('');
+    const tab = state.visitorFilter;
+    const filters = [['all', '全部'], ['human', '只看真人访客'], ['bot', '只看爬虫']];
+    const filterBar = document.getElementById('visitorFilterBar');
+    if (filterBar) filterBar.innerHTML = filters.map(([k, label]) =>
+      `<button class="btn sm ${tab === k ? 'primary' : ''}" data-action="visitors-filter" data-filter="${k}">${label}</button>`).join('');
     const wrap = $('#visitorTableWrap');
-    if (wrap) wrap.innerHTML = `<table><thead><tr><th>访客 IP</th><th>地区</th><th>访问时间</th><th>停留时间</th><th>访问页面</th><th>来源应用</th><th>设备</th><th>操作</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="8">${empty('暂无访客记录')}</td></tr>`}</tbody></table>`;
+    if (wrap) wrap.innerHTML = `<table><thead><tr><th>访客 IP</th><th>地区</th><th>访问时间</th><th>停留时间</th><th>访问页面</th><th>来源应用</th><th>设备 / 爬虫来源</th><th>操作</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="8">${empty('暂无符合条件的记录')}</td></tr>`}</tbody></table>`;
     const autoBtn = $('#visitorsAutoBtn');
     if (autoBtn) autoBtn.textContent = '自动刷新：' + (state.autoRefresh ? '开' : '关');
   }
@@ -320,7 +336,8 @@
           <button class="btn sm" data-action="visitors-refresh">刷新列表</button>
           <button class="btn sm" id="visitorsAutoBtn" data-action="toggle-auto-refresh">自动刷新：${state.autoRefresh ? '开' : '关'}</button>
         </span></h2>
-        <div class="hint">按最近活跃倒序；停留时间由页面心跳与离开事件统计，仅记录前台公开页面，不记录后台。单条记录可独立删除。</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0" id="visitorFilterBar"></div>
+        <div class="hint">按最近活跃倒序；停留时间由页面心跳与离开事件统计，仅记录前台公开页面，不记录后台。爬虫按 UA 与 IP 段识别具体来源，可筛选真人访客；单条记录可独立删除。</div>
         <div class="table-wrap" id="visitorTableWrap"><div class="empty">加载中…</div></div>
       </div>`;
     await loadVisitors();
@@ -1051,6 +1068,13 @@
         state.pricesPage = (state.pricesPage || 0) + 1; await render();
       } else if (action === 'toggle-auto-refresh') { toggleAutoRefresh(); }
       else if (action === 'visitors-refresh') { await loadVisitors(); toast('访客记录已刷新', 'good'); }
+      else if (action === 'visitors-filter') {
+        const f = el && el.dataset && el.dataset.filter;
+        if (['all', 'human', 'bot'].includes(f)) {
+          state.visitorFilter = f;
+          await loadVisitors();
+        }
+      }
       else if (action === 'visitor-delete') {
         if (!window.confirm('确定删除这条访客记录吗？删除后不可恢复。')) return;
         await api('/api/admin/visitor/delete', { method: 'POST', body: { id } });
