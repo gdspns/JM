@@ -258,6 +258,7 @@ function syncMailFromDb() {
   if (m.from) patch.from = m.from;
   if (m.webhookUrl) patch.webhookUrl = m.webhookUrl;
   if (m.webhookToken) patch.webhookToken = m.webhookToken;
+  if (m.resendApiKey) patch.resendApiKey = m.resendApiKey;
   if (m.smtpHost) patch.smtpHost = m.smtpHost;
   if (m.smtpPort) patch.smtpPort = m.smtpPort;
   if (typeof m.smtpSecure === 'boolean') patch.smtpSecure = m.smtpSecure;
@@ -715,7 +716,7 @@ function issueCode(email, purpose, req) {
     if (s.codeLog.length > 1000) s.codeLog = s.codeLog.slice(-1000);
   });
   const subject = purpose === 'reset' ? 'JM 重置密码验证码' : 'JM 邮箱验证验证码';
-  const mail = mailer.buildMail({ to: email, subject, code });
+  const mail = mailer.buildMail({ to: email, subject, code, purpose });
   return mailer.send(mail).then(() => true).catch((err) => {
     console.error('[mail] 发送失败：', err.message);
     throw new ApiError(502, 'mail_failed', '验证码发送失败，请稍后再试或联系管理员');
@@ -2663,7 +2664,7 @@ function normalizeMailInput(input) {
 
   if (input.driver !== undefined) {
     const v = String(input.driver || '').trim().toLowerCase();
-    if (!['console', 'smtp', 'webhook'].includes(v)) throw new ApiError(400, 'invalid_driver', '邮件通道只支持 console / smtp / webhook');
+    if (!['console', 'smtp', 'webhook', 'resend'].includes(v)) throw new ApiError(400, 'invalid_driver', '邮件通道只支持 console / smtp / webhook / resend');
     next.driver = v;
   }
   if (input.from !== undefined) {
@@ -2699,6 +2700,12 @@ function normalizeMailInput(input) {
   }
   if (input.webhookToken) next.webhookToken = String(input.webhookToken).trim().slice(0, 500);
   if (input.clearWebhookToken) delete next.webhookToken;
+  if (input.resendApiKey) {
+    const v = String(input.resendApiKey).trim().slice(0, 300);
+    if (v && !/^re_/.test(v)) throw new ApiError(400, 'invalid_resend_key', 'Resend API Key 格式不正确（应以 re_ 开头）');
+    if (v) next.resendApiKey = v;
+  }
+  if (input.clearResendApiKey) delete next.resendApiKey;
   if (input.notifyEmail !== undefined) {
     const raw = String(input.notifyEmail || '').trim();
     if (raw) {
@@ -2718,6 +2725,16 @@ function normalizeMailInput(input) {
     const smtpUser = String(next.smtpUser).trim().toLowerCase();
     if (fromAddr !== smtpUser) {
       throw new ApiError(400, 'from_must_match_smtp_user', `发件人邮箱（${fromAddr}）与 SMTP 账号（${smtpUser}）不一致：${mailHost} 要求两者相同，否则会拒信。请把「发件人」改成 JM <${smtpUser}>，或留空自动使用 SMTP 账号`);
+    }
+  }
+  // Resend：必须配置 API Key，且发件人必须是 Resend 已验证域名的邮箱（公共邮箱域名无法通过验证）
+  if (next.driver === 'resend') {
+    const hasKey = Boolean((next.resendApiKey && String(next.resendApiKey).trim()) || String(process.env.RESEND_API_KEY || '').trim());
+    if (!hasKey) throw new ApiError(400, 'resend_key_required', '选择 Resend 通道时必须填写 Resend API Key（在 resend.com → API Keys 创建）');
+    const fromAddr = String((String(next.from || '').match(/<([^>]+)>/) || [null, next.from || ''])[1] || '').trim().toLowerCase();
+    if (!fromAddr) throw new ApiError(400, 'resend_from_required', '选择 Resend 通道时必须填写发件人（使用 Resend 已验证域名，例如 JM <no-reply@911f.top>）');
+    if (/@(qq|foxmail|163|126|yeah|sina|sohu|gmail|outlook|hotmail|live|icloud)\./.test(fromAddr)) {
+      throw new ApiError(400, 'resend_from_domain', `Resend 发件人必须使用已验证的域名邮箱（例如 JM <no-reply@911f.top>），不能使用公共邮箱域名 ${fromAddr.split('@')[1]}；请先在 resend.com/domains 验证域名`);
     }
   }
   return next;
@@ -2852,6 +2869,7 @@ function mailConfigStatus() {
     savedInDatabase: Boolean(saved && (saved.driver || saved.smtpHost || saved.webhookUrl || saved.from)),
     smtpPassFromDb: Boolean(saved.smtpPass),
     webhookTokenFromDb: Boolean(saved.webhookToken),
+    resendKeyFromDb: Boolean(saved.resendApiKey),
     notifyRecharge: saved.notifyRecharge !== false,
     notifyEmail: String(saved.notifyEmail || ''),
     notifyTo: rechargeNotifyRecipients().join(', ')

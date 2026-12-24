@@ -590,20 +590,24 @@
       <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
         <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：<b>${esc(c.mail.from)}</b>　配置来源：${c.mail.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
         ${c.mail.driver === 'console'
-          ? '开发模式：验证码打印在服务终端，不会真的发到邮箱。正式上线请在下方切换为 SMTP 或 Webhook 并保存。'
-          : (c.mail.driver === 'smtp' ? `SMTP：${esc(c.mail.smtpHost || '未填写')}:${esc(String(c.mail.smtpPort || ''))}${c.mail.smtpSecure ? ' (SSL)' : ' (STARTTLS)'}，账号 ${esc(c.mail.smtpUser || '未填写')}，密码${c.mail.hasSmtpPass ? '已保存' : '未填写'}` : `Webhook：${c.mail.webhookConfigured ? esc(c.mail.webhookUrl) : '未填写地址'}${c.mail.hasWebhookToken ? '，Token 已保存' : ''}`)}
+          ? '开发模式：验证码打印在服务终端，不会真的发到邮箱。正式上线请在下方切换为 SMTP / Resend 并保存。'
+          : (c.mail.driver === 'smtp' ? `SMTP：${esc(c.mail.smtpHost || '未填写')}:${esc(String(c.mail.smtpPort || ''))}${c.mail.smtpSecure ? ' (SSL)' : ' (STARTTLS)'}，账号 ${esc(c.mail.smtpUser || '未填写')}，密码${c.mail.hasSmtpPass ? '已保存' : '未填写'}`
+            : c.mail.driver === 'resend'
+              ? `Resend：API Key ${c.mail.hasResendApiKey ? '已保存' : '未填写'}，发件人应使用 Resend 已验证域名邮箱（在 resend.com → Domains 验证）；当前发件人 ${esc(c.mail.from || '')}`
+              : `Webhook：${c.mail.webhookConfigured ? esc(c.mail.webhookUrl) : '未填写地址'}${c.mail.hasWebhookToken ? '，Token 已保存' : ''}`)}
         </p>
         <h3>邮件通道配置（保存后写入数据库，实时生效，无需重启）</h3>
         <div class="grid2">
           <div class="field"><label for="mlDriver">发送通道</label>
             <select id="mlDriver" style="width:100%">
               <option value="console" ${c.mail.driver === 'console' ? 'selected' : ''}>控制台输出（开发测试，不真实发信）</option>
-              <option value="smtp" ${c.mail.driver === 'smtp' ? 'selected' : ''}>SMTP 邮箱（推荐，如 QQ/163/企业邮箱）</option>
-              <option value="webhook" ${c.mail.driver === 'webhook' ? 'selected' : ''}>Webhook（Resend / SendGrid / 自建发信服务）</option>
+              <option value="resend" ${c.mail.driver === 'resend' ? 'selected' : ''}>Resend（推荐，Gmail 等海外邮箱送达稳定）</option>
+              <option value="smtp" ${c.mail.driver === 'smtp' ? 'selected' : ''}>SMTP 邮箱（QQ/163/企业邮箱，Gmail 易被拒收）</option>
+              <option value="webhook" ${c.mail.driver === 'webhook' ? 'selected' : ''}>Webhook（自建发信服务）</option>
             </select></div>
           <div class="field"><label for="mlFrom">发件人</label>
-            <input id="mlFrom" style="width:100%" value="${esc(c.mail.from || '')}" placeholder="JM &lt;SMTP账号邮箱&gt;">
-            <div class="hint" style="margin-top:4px">QQ/163/企业邮要求发件人地址与 SMTP 账号一致，否则会被拒信；留空则自动使用 SMTP 账号。</div></div>
+            <input id="mlFrom" style="width:100%" value="${esc(c.mail.from || '')}" placeholder="${c.mail.driver === 'resend' ? 'JM &lt;no-reply@911f.top&gt;（需先在 Resend 验证域名）' : 'JM &lt;SMTP账号邮箱&gt;'}">
+            <div class="hint" style="margin-top:4px">Resend 通道必须用 Resend 已验证域名的发件人（如 JM &lt;no-reply@911f.top&gt;）；SMTP 通道 QQ/163 要求发件人地址与 SMTP 账号一致。留空则 SMTP 自动使用账号。</div></div>
         </div>
         <h3>SMTP 设置（通道选择 SMTP 时生效）</h3>
         <div class="grid2">
@@ -620,6 +624,14 @@
             ${c.mail.smtpPassFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearPass"> 清除已保存的 SMTP 密码</label>' : ''}</div>
         </div>
         <p class="hint">QQ 邮箱：smtp.qq.com + 端口 587 + STARTTLS（密码填「授权码」）；163 邮箱：smtp.163.com + 端口 465 + SSL/TLS；企业邮箱按服务商说明填写。</p>
+        <h3>Resend 设置（通道选择 Resend 时生效）</h3>
+        <div class="grid2">
+          <div class="field"><label for="mlResendKey">Resend API Key ${c.mail.resendKeyFromDb ? tag('已存数据库', 'ok') : (c.mail.hasResendApiKey ? tag('来自 .env', 'ok') : '')}</label>
+            <input id="mlResendKey" type="password" autocomplete="new-password" style="width:100%" placeholder="${c.mail.hasResendApiKey ? '已保存，留空表示不修改' : 're_xxxxxxxx（resend.com → API Keys 创建）'}">
+            ${c.mail.resendKeyFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearResendKey"> 清除已保存的 Resend API Key</label>' : ''}</div>
+          <div class="field"><label>Resend 发信前置条件</label>
+            <div class="hint" style="margin-top:6px;line-height:1.8">1. 在 resend.com → Domains 添加并验证发件域名（如 <b>911f.top</b>，需按提示添加 SPF / DKIM / MX 记录到 DNS）；<br>2. 把上方「发件人」改为已验证域名邮箱，例如 <b>JM &lt;no-reply@911f.top&gt;</b>；<br>3. 域名验证通过后再把通道切到 Resend，未验证就切会导致验证码发送失败。</div></div>
+        </div>
         <h3>Webhook 设置（通道选择 Webhook 时生效）</h3>
         <div class="grid2">
           <div class="field"><label for="mlWebhook">Webhook 地址</label><input id="mlWebhook" style="width:100%" value="${esc(c.mail.webhookUrl || '')}" placeholder="https://api.resend.com/emails"></div>
@@ -949,8 +961,10 @@
           smtpPass: $('#mlPass').value.trim(),
           webhookUrl: $('#mlWebhook').value.trim(),
           webhookToken: $('#mlToken').value.trim(),
+          resendApiKey: $('#mlResendKey') ? $('#mlResendKey').value.trim() : '',
           clearSmtpPass: Boolean($('#mlClearPass') && $('#mlClearPass').checked),
           clearWebhookToken: Boolean($('#mlClearToken') && $('#mlClearToken').checked),
+          clearResendApiKey: Boolean($('#mlClearResendKey') && $('#mlClearResendKey').checked),
           notifyRecharge: Boolean($('#mlNotifyRecharge') && $('#mlNotifyRecharge').checked),
           notifyEmail: $('#mlNotifyEmail') ? $('#mlNotifyEmail').value.trim() : ''
         };
