@@ -353,7 +353,7 @@ const UA_APPS = [
   [/Safari\//i, 'Safari']
 ];
 const BOT_RULES = [
-  [/facebookexternalhit|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Instagram\s/i, 'Meta / Facebook 爬虫'],
+  [/facebookexternalhit|meta-webindexer|Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot|Instagram\s/i, 'Meta / Facebook 爬虫'],
   [/Google-InspectionTool/i, 'Google 检查工具'],
   [/Baiduspider|baidu\.com\/spider/i, '百度蜘蛛'],
   [/Googlebot|AdsBot-Google|GoogleOther|Mediapartners-Google|Google-HTTP-HTML-Crawler/i, 'Google 蜘蛛'],
@@ -380,9 +380,9 @@ const BOT_RULES = [
   [/Discordbot/i, 'Discord 爬虫'],
   [/TelegramBot/i, 'Telegram 爬虫'],
   [/WhatsApp/i, 'WhatsApp 爬虫'],
-  [/curl\/|Wget\/|python-requests|PostmanRuntime|Go-http-client|node-fetch|axios\//i, '脚本 / 接口探测'],
-  [/bot|spider|crawler|slurp|InspectionTool/i, '未知爬虫']
+  [/curl\/|Wget\/|python-requests|PostmanRuntime|Go-http-client|node-fetch|axios\//i, '脚本 / 接口探测']
 ];
+const BOT_UA_FALLBACK = /bot|spider|crawler|slurp|InspectionTool/i;
 const BOT_IP_RULES = [
   [/^2a03:2880:/i, 'Meta / Facebook 爬虫'],
   [/^(31\.13\.|66\.220\.|69\.63\.|69\.171\.|179\.60\.192\.|185\.89\.218\.|185\.89\.219\.)/, 'Meta / Facebook 爬虫'],
@@ -395,13 +395,16 @@ function detectVisitorBot(ua, ip) {
   for (const [re, name] of BOT_RULES) if (re.test(s)) return name;
   const addr = String(ip || '');
   for (const [re, name] of BOT_IP_RULES) if (re.test(addr)) return name;
+  if (BOT_UA_FALLBACK.test(s)) return '未知爬虫';
   return '';
 }
 function classifyVisitor(v) {
-  const detected = v && detectVisitorBot(v.ua, v.ip);
-  const bot = v && (v.bot || detected);
-  const isBot = Boolean(bot || (v && (v.isBot || /爬虫/.test(String(v.device || '')))));
-  return { bot: isBot ? (bot || '未知爬虫') : '', isBot };
+  if (!v) return { bot: '', isBot: false };
+  const detected = detectVisitorBot(v.ua, v.ip);
+  const saved = v.bot && v.bot !== '未知爬虫' ? v.bot : '';
+  const legacyBot = (v.isBot || /爬虫/.test(String(v.device || ''))) ? '未知爬虫' : '';
+  const bot = saved || detected || legacyBot;
+  return { bot, isBot: Boolean(bot || v.isBot || legacyBot) };
 }
 
 function normalizeVisitorIp(ip) {
