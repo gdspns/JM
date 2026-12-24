@@ -8,3 +8,4 @@ node_modules/
 
 videos/output/
 videos/build/
+videos/build-report.json
