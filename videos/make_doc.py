@@ -74,7 +74,7 @@ def main():
         for si, (sc, (s0, s1)) in enumerate(zip(scenes, ranges)):
             word = "①②③④⑤"[si]
             w(f"| {word} | {natural_scene_label(v, si, sc)} | |")
-            shift = 0.5 if sc is scenes[0] else 0
+            shift = 0.5
             for c in cues:
                 if s0 - 0.01 <= c["start"] < s1:
                     w(f"| | `{ts(c['start'] + shift)} – {ts(c['end'] + shift)}` | {c['text']} |")
