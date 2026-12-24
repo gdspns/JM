@@ -4052,12 +4052,57 @@ function handleStatus(req, res) {
     }
   });
 }
+/** 用官网原价库（jm_app_prices）补齐第三方 getAppList 里缺失的项目，如 openai/codex（Codex） */
+function appsFromPriceLibrary() {
+  const banned = new Set((CONFIG.compliance.bannedApps || []).map((x) => String(x).toLowerCase()));
+  const seen = new Set();
+  const out = [];
+  const rows = Array.isArray(db.appPrices) ? db.appPrices : [];
+  for (const r of rows) {
+    const app = String((r && r.app) || '').trim();
+    const key = app.toLowerCase();
+    if (!app || seen.has(key) || banned.has(key)) continue;
+    seen.add(key);
+    out.push({ app, name: String((r && r.name) || app).trim() || app });
+  }
+  return out;
+}
+function mergePriceApps(apps) {
+  const banned = new Set((CONFIG.compliance.bannedApps || []).map((x) => String(x).toLowerCase()));
+  const seen = new Set();
+  const merged = [];
+  for (const a of apps || []) {
+    const key = String((a && a.app) || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(a);
+  }
+  for (const a of appsFromPriceLibrary()) {
+    const key = a.app.toLowerCase();
+    if (seen.has(key) || banned.has(key)) continue;
+    seen.add(key);
+    merged.push(a);
+  }
+  return merged;
+}
 async function handleApps(req, res) {
   requireUser(req);
-  const result = await pingmeGetAppList();
-  const apps = normalizeAppList(result);
+  let result = null;
+  let upstreamError = null;
+  try {
+    result = await pingmeGetAppList();
+  } catch (err) {
+    upstreamError = err;
+  }
+  const apps = mergePriceApps(normalizeAppList(result));
+  if (!apps.length) {
+    if (upstreamError) throw upstreamError;
+    const payload = { ok: true, apps: [], raw: result };
+    sendJson(res, 200, payload);
+    return;
+  }
   const payload = { ok: true, apps };
-  if (!apps.length) payload.raw = result;
+  if (!normalizeAppList(result).length) payload.raw = result;
   sendJson(res, 200, payload);
 }
 async function handleLock(req, res) {

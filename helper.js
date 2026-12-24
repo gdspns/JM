@@ -991,7 +991,8 @@
       "ollama": "Ollama",
       "onepass": "OnePass",
       "onlyfans": "OnlyFans",
-      "openai": "OpenAI（ChatGPT 母公司）",
+      "codex": "Codex（OpenAI 编程助手）",
+      "openai": "Codex（OpenAI 编程助手）",
       "oracle": "甲骨文 Oracle",
       "outlook": "Outlook（微软邮箱）",
       "ovhcloud": "OVHcloud",
@@ -1143,19 +1144,30 @@
   }
 
   function appSearchText(a) {
-    return (String(a.app || '') + ' ' + String(a.name || '') + ' ' + appZh(a.app, a.name)).toLowerCase();
+    const name = String(a.name || '').toLowerCase();
+    const parts = name.split(/[\/|,()\s]+/).filter(Boolean);
+    return (String(a.app || '') + ' ' + name + ' ' + parts.join(' ') + ' ' + appZh(a.app, a.name)).toLowerCase();
   }
 
-  // 用户可能直接输入中文名（如“京东”），提交前换算回 app 标识
+  // 用户可能直接输入中文名（如“京东”）或上游显示名里的别名（如 codex → openai），提交前换算回 app 标识
   function resolveAppInput(value) {
     const v = String(value || '').trim();
     if (!v) return '';
+    const vl = v.toLowerCase();
     const list = state.apps || [];
-    const exact = list.find((a) => String(a.app || '').toLowerCase() === v.toLowerCase());
+    const exact = list.find((a) => String(a.app || '').toLowerCase() === vl);
     if (exact) return exact.app;
-    const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === v.toLowerCase());
+    const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === vl);
     if (zhHit) return zhHit.app;
-    const prefix = list.find((a) => appZh(a.app, a.name).toLowerCase().startsWith(v.toLowerCase()));
+    // 上游名称本身或其切词（如 openai/codex 里的 codex）完全匹配
+    const nameExact = list.find((a) => {
+      const n = String(a.name || '').toLowerCase();
+      if (!n) return false;
+      if (n === vl) return true;
+      return n.split(/[\/|,()\s]+/).filter(Boolean).indexOf(vl) !== -1;
+    });
+    if (nameExact) return nameExact.app;
+    const prefix = list.find((a) => appZh(a.app, a.name).toLowerCase().startsWith(vl));
     if (prefix) return prefix.app;
     return v;
   }
