@@ -321,7 +321,7 @@ ${hreflang}
 </div>
 <footer><div class="wrap"><span>© ${new Date().getFullYear()} JM · ${t.ctaTitle}</span><span><a href="/privacy.html">${t.privacy}</a> · <a href="/terms.html">${t.terms}</a></span></div></footer>
 <script src="/assets/visitor-track.js"></script>
-<script src="/assets/contact-float.js?v=20261224b" defer></script>
+<script src="/assets/contact-float.js?v=20261224c" defer></script>
 </body>
 </html>
 `;
