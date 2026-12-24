@@ -22,6 +22,7 @@
     '.cf-ic-qq{background:linear-gradient(145deg,#27c4ff,#0b8fe0);box-shadow:0 6px 16px rgba(18,183,245,.36)}',
     '.cf-ic-tg{background:linear-gradient(145deg,#3fc1f5,#1c93d6);box-shadow:0 6px 16px rgba(42,171,238,.36)}',
     '.cf-ic svg{width:22px;height:22px;display:block;fill:currentColor}',
+    '.cf-ic .cf-penguin{width:25px;height:25px}',
     '.cf-ic[aria-expanded="true"]{box-shadow:0 0 0 2px #f3c68f,0 0 18px rgba(243,198,143,.45)}',
     '.cf-ic[aria-expanded="true"]::after{content:"";position:absolute;left:-13px;top:50%;width:7px;height:7px;margin-top:-3.5px;background:#f3c68f;transform:rotate(45deg);border-radius:1px}',
     '.cf-card{pointer-events:none;position:fixed;right:86px;top:50%;width:286px;max-height:calc(100vh - 32px);overflow:auto;padding:18px 18px 16px;border-radius:16px;background:linear-gradient(165deg,#271909,#1a1007 60%,#150d06);border:1px solid rgba(230,152,74,.32);box-shadow:0 18px 50px rgba(0,0,0,.58);color:#f2e6d7;opacity:0;visibility:hidden;transform:translateY(-50%) translateX(10px) scale(.98);transform-origin:right center;transition:opacity .2s ease,transform .2s ease,visibility .2s}',
@@ -33,6 +34,7 @@
     '.cf-badge-qq{background:linear-gradient(145deg,#27c4ff,#0b8fe0)}',
     '.cf-badge-tg{background:linear-gradient(145deg,#3fc1f5,#1c93d6)}',
     '.cf-badge svg{width:19px;height:19px;fill:#fff;display:block}',
+    '.cf-badge .cf-penguin{width:24px;height:24px}',
     '.cf-title{font-size:15px;font-weight:700;color:#fff5e8;line-height:1.25}',
     '.cf-sub{font-size:11.5px;color:#b6a08a;margin-top:2px}',
     '.cf-qr{display:flex;justify-content:center;padding:10px;border-radius:14px;background:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}',
@@ -56,6 +58,20 @@
   ].join('');
 
   var PLANE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
+  var PENGUIN = '<svg class="cf-penguin" viewBox="0 0 64 64" aria-hidden="true">' +
+    '<ellipse cx="24.5" cy="56.6" rx="6.2" ry="3" fill="#ff9a00"/>' +
+    '<ellipse cx="39.5" cy="56.6" rx="6.2" ry="3" fill="#ff9a00"/>' +
+    '<ellipse cx="15.5" cy="39" rx="4.4" ry="10.5" fill="#161616" transform="rotate(24 15.5 39)"/>' +
+    '<ellipse cx="48.5" cy="39" rx="4.4" ry="10.5" fill="#161616" transform="rotate(-24 48.5 39)"/>' +
+    '<path d="M32 8c-7.6 0-12.6 5.4-12.6 12.4 0 1.5.2 2.9.6 4.2-2.7 3.4-4.4 8-4.6 12.9-.3 9.7 6.6 17 16.6 17s16.9-7.3 16.6-17c-.2-4.9-1.9-9.5-4.6-12.9.4-1.3.6-2.7.6-4.2C44.6 13.4 39.6 8 32 8z" fill="#161616"/>' +
+    '<ellipse cx="32" cy="43.5" rx="10.6" ry="12.8" fill="#fff"/>' +
+    '<ellipse cx="26.4" cy="24.2" rx="3.5" ry="4.3" fill="#fff"/>' +
+    '<ellipse cx="37.6" cy="24.2" rx="3.5" ry="4.3" fill="#fff"/>' +
+    '<ellipse cx="27.2" cy="24.8" rx="1.55" ry="2" fill="#161616"/>' +
+    '<ellipse cx="36.8" cy="24.8" rx="1.55" ry="2" fill="#161616"/>' +
+    '<path d="M27.6 28.2h8.8c.9 0 1.5.8 1.2 1.6-1 2.4-2.8 4-5.6 4s-4.6-1.6-5.6-4c-.3-.8.3-1.6 1.2-1.6z" fill="#ff9a00"/>' +
+    '<path d="M18.6 34.4c1.7 2.3 7 3.8 13.4 3.8s11.7-1.5 13.4-3.8c.8.9 1.3 2 1.4 3.2-1.4 2.9-7.2 5-14.8 5s-13.4-2.1-14.8-5c.1-1.2.6-2.3 1.4-3.2z" fill="#e60012"/>' +
+  '</svg>';
 
   function mount() {
     if (document.getElementById('jmContactFloat')) return;
@@ -70,14 +86,14 @@
     root.innerHTML =
       '<div class="cf-overlay" data-cf-close></div>' +
       '<div class="cf-bar" role="group" aria-label="联系方式">' +
-        '<button type="button" class="cf-ic cf-ic-qq" data-cf-open="qq" aria-expanded="false" aria-controls="cfCard" title="QQ：点击查看二维码" aria-label="QQ 联系（点击查看二维码）">QQ</button>' +
+        '<button type="button" class="cf-ic cf-ic-qq" data-cf-open="qq" aria-expanded="false" aria-controls="cfCard" title="QQ：点击查看二维码" aria-label="QQ 联系（点击查看二维码）">' + PENGUIN + '</button>' +
         '<button type="button" class="cf-ic cf-ic-tg" data-cf-open="tg" aria-expanded="false" aria-controls="cfCard" title="Telegram：点击查看二维码" aria-label="Telegram 联系（点击查看二维码）">' + PLANE + '</button>' +
       '</div>' +
       '<div class="cf-card" id="cfCard" role="dialog" aria-modal="false" aria-label="联系方式二维码">' +
         '<button type="button" class="cf-close" data-cf-close aria-label="关闭">&times;</button>' +
         '<div class="cf-pane" data-cf-pane="qq">' +
           '<div class="cf-head">' +
-            '<span class="cf-badge cf-badge-qq">QQ</span>' +
+            '<span class="cf-badge cf-badge-qq">' + PENGUIN + '</span>' +
             '<div><div class="cf-title">QQ 客服</div><div class="cf-sub">扫码添加 QQ 好友</div></div>' +
           '</div>' +
           '<div class="cf-qr"><img src="/assets/contact-qq.webp" alt="QQ 二维码" width="480" height="500" loading="lazy" decoding="async"></div>' +
