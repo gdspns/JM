@@ -4153,12 +4153,19 @@ async function quoteForApp(app, countryCode) {
 }
 async function handleQuote(req, res, url) {
   requireUser(req);
-  const app = String(url.searchParams.get('app') || '').trim();
+  const rawApp = String(url.searchParams.get('app') || '').trim();
+  const app = resolveAppKey(rawApp);
   const countryCode = String(url.searchParams.get('countryCode') || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (!isCountryEnabled(countryCode)) throw new ApiError(400, 'invalid_country', '该地区暂未开放，请选择其他地区');
-  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
-  const q = await quoteForApp(app, countryCode);
+  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '暂时未支持该平台验证码');
+  let q;
+  try {
+    q = await quoteForApp(app, countryCode);
+  } catch (err) {
+    if (isUnsupportedUpstreamErr(err)) throw appUnsupportedError();
+    throw err;
+  }
   // 网页端其他国家：只按官网该「项目 + 国家」真实资费报价，不回落默认价，避免把无号地区当成有号
   if (countryChannel(countryCode) === 'web' && !q.official) {
     throw new ApiError(400, 'country_unavailable', '该地区该项目暂无可用号码，请选择其他国家或项目');
@@ -4570,6 +4577,48 @@ function isAppHidden(app) {
   const k = String(app || '').trim().toLowerCase();
   return Boolean(k && hiddenAppsSet().has(k));
 }
+/** 把用户输入的项目写法（app 标识、平台名称、带括号说明的名称，如 "ChatGPT (推荐选英国+44)"）归一为 app 标识 */
+function normalizeAppToken(v) {
+  return String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+function stripAppNameNote(v) {
+  return normalizeAppToken(v).replace(/\s*[（(][^()（）]*[)）]\s*$/g, '').trim();
+}
+function resolveAppKey(raw) {
+  const rawTrim = String(raw || '').trim();
+  const key = normalizeAppToken(rawTrim);
+  if (!key) return '';
+  const stripped = stripAppNameNote(rawTrim);
+  const rows = Array.isArray(db.appPrices) ? db.appPrices : [];
+  // 1) 完全匹配 app 标识（保留原库内的大小写写法）
+  let hit = rows.find((r) => r && r.app && normalizeAppToken(r.app) === key);
+  if (hit) return String(hit.app).trim();
+  // 2) 用户填的是平台展示名（可能带括号备注）
+  hit = rows.find((r) => {
+    if (!r) return false;
+    const n = normalizeAppToken(r.name || r.app);
+    return n === key || (stripped && stripAppNameNote(r.name || r.app) === stripped);
+  });
+  if (hit) return String(hit.app).trim();
+  // 3) 去括号后的写法匹配 app 标识
+  if (stripped && stripped !== key) {
+    hit = rows.find((r) => r && normalizeAppToken(r.app) === stripped);
+    if (hit) return String(hit.app).trim();
+  }
+  // 4) 隐藏列表里的别名
+  for (const h of hiddenAppsSet()) {
+    if (h === key || (stripped && h === stripped)) return h;
+  }
+  return rawTrim;
+}
+function appUnsupportedError() {
+  return new ApiError(400, 'app_unsupported', '暂时未支持该平台验证码');
+}
+function isUnsupportedUpstreamErr(err) {
+  const msg = String((err && err.message) || '');
+  const code = Number(err && err.code === 'retcode_100000' ? 100000 : NaN);
+  return code === 100000 || /接口内部错误/.test(msg);
+}
 function handleAdminAppVisibility(req, res, body) {
   requireAdmin(req);
   const app = String((body && body.app) || '').trim();
@@ -4642,12 +4691,12 @@ async function handleApps(req, res) {
 async function handleLock(req, res) {
   const user = requireUser(req);
   const body = await readJsonBody(req);
-  const app = String(body.app || '').trim();
+  const app = resolveAppKey(body.app);
   const number = String(body.number || '').trim();
   const countryCode = String(body.countryCode || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (CONFIG.compliance.bannedApps.includes(app.toLowerCase())) throw new ApiError(403, 'app_banned', '该项目不在允许接码范围内');
-  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
+  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '暂时未支持该平台验证码');
   if (!isCountryEnabled(countryCode)) throw new ApiError(400, 'invalid_country', '该地区暂未开放，请选择其他地区');
   if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
   // 网页端通道（AU/CA/HK/JP 等非 US/GB 地区）：取号/订阅/取消/恢复/拉短信全部走后台已登录的 PingMe 网页端接口
@@ -4655,7 +4704,13 @@ async function handleLock(req, res) {
     if (number) throw new ApiError(400, 'reuse_unsupported', '该地区暂不支持复用旧号码，请留空重新获取新号码');
     assertBillingActive(user, 0);
     checkQuota(user, app);
-    const locked = await lockWebChannelNumber(user, app, countryCode, body.numberType);
+    let locked;
+    try {
+      locked = await lockWebChannelNumber(user, app, countryCode, body.numberType);
+    } catch (err) {
+      if (isUnsupportedUpstreamErr(err)) throw appUnsupportedError();
+      throw err;
+    }
     const rec = locked.rec;
     recordLockUse(rec && rec.id);
     releaseSupersededNumbers(user.id, app, rec.phone);
@@ -4681,9 +4736,15 @@ async function handleLock(req, res) {
     }
   }
   if (!number) checkQuota(user, app);
-  const result = await pingmeRequest('/thirdparty/lockNumber', {
-    method: 'POST', body: { userId: CONFIG.pingme.userId, app, number, countryCode }
-  });
+  let result;
+  try {
+    result = await pingmeRequest('/thirdparty/lockNumber', {
+      method: 'POST', body: { userId: CONFIG.pingme.userId, app, number, countryCode }
+    });
+  } catch (err) {
+    if (isUnsupportedUpstreamErr(err)) throw appUnsupportedError();
+    throw err;
+  }
   const rawNumber = result && result.number !== undefined ? result.number : (number ? normPhone(number) : '');
   const phone = normPhone(rawNumber);
   if (!phone) throw new ApiError(502, 'upstream_no_number', '接口未返回号码，请稍后重试');
