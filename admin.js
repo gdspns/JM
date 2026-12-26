@@ -506,7 +506,9 @@
     const maxPage = Math.max(0, Math.ceil(d.total / limit) - 1);
     if (page > maxPage) { state.pricesPage = maxPage; return renderPrices(); }
     const countryOpts = '<option value="">全部已开放国家/地区</option>' + (d.countries || []).map((c) => `<option value="${esc(c.code)}"${cc === c.code ? ' selected' : ''}>${esc(c.code)} ${esc(c.name)}（${Number(c.count || 0)} 条${c.channel === 'web' ? ' · 网页端' : ' · API'}）</option>`).join('');
+    const appNotes = d.appNotes || {};
     const rows = d.items.map((r) => {
+      const note = appNotes[String(r.app || '').toLowerCase()] || '';
       const rawCell = `<div>首条 ${usdText(r.firstUsd)}${r.oneTimeMinUsd !== null && r.oneTimeMinUsd !== undefined ? '　一次性 ' + usdText(r.oneTimeMinUsd) + (r.oneTimeMaxUsd !== null && r.oneTimeMaxUsd !== undefined && r.oneTimeMaxUsd !== r.oneTimeMinUsd ? '~' + usdText(r.oneTimeMaxUsd) : '') : ''}</div><div>后续 ${usdText(r.smsUsd)}/条 · 月租 ${usdText(r.subUsd)}/月</div>`;
       const priceCell = `<div>首条 <b>${r.firstSmsText ? esc(r.firstSmsText) : '—'}</b>${r.oneTimeMinText ? '　一次性 <b>' + esc(r.oneTimeMinText) + (r.oneTimeMaxText && r.oneTimeMaxText !== r.oneTimeMinText ? '~' + esc(r.oneTimeMaxText) : '') + '</b>' : ''}</div><div>后续 ${r.smsText ? esc(r.smsText) + '/条' : '—'} · 月租 ${r.subText ? esc(r.subText) + '/月' : '—'}</div>`;
       const changed = Number(r.changedCount || 0) > 0;
@@ -514,8 +516,10 @@
       const isHidden = !!r.hidden;
       const visCell = (isHidden ? tag('已隐藏', 'bad') : tag('显示中', 'ok')) +
         ` <button class="btn sm" type="button" data-action="price-toggle-hidden" data-app="${esc(r.app)}" data-hidden="${isHidden ? '1' : '0'}">${isHidden ? '启用' : '隐藏'}</button>`;
+      const noteCell = (note ? `<div class="app-note-preview" title="${esc(note)}">${esc(note)}</div>` : '') +
+        `<div style="margin-top:5px"><button class="btn sm" type="button" data-action="price-edit-note" data-app="${esc(r.app)}" data-name="${esc(r.name || r.app)}">${note ? '编辑备注' : '添加备注'}</button></div>`;
       return `<tr>
-        <td><b>${esc(r.name || r.app)}</b><div class="mono" style="color:var(--muted)">${esc(r.app)}</div></td>
+        <td><b>${esc(r.name || r.app)}</b><div class="mono" style="color:var(--muted)">${esc(r.app)}</div>${noteCell}</td>
         <td>${visCell}</td>
         <td>${esc(r.countryCode)}</td>
         <td>${rawCell}</td>
@@ -543,7 +547,7 @@
           <button class="btn sm ${state.pricesChangedOnly ? 'primary' : ''}" data-action="prices-toggle-changed">只看调过价的</button>
           ${cc ? '<button class="btn sm" data-action="prices-country-clear">清除国家筛选</button>' : ''}
         </div>
-        <p class="hint">「隐藏」按平台生效（该平台所有国家行一起隐藏）：隐藏后，前台「项目列表」搜索不到该平台，也不能新取号（直接调接口同样会被拒绝）；已有号码仍可正常查看短信、取消/恢复。每个平台都有独立的「隐藏 / 启用」按钮，随时可恢复显示。一次性号码（仅部分国家/平台有）每条短信按该区间最高价计费（保守不亏），不可订阅。</p>
+        <p class="hint">「隐藏」按平台生效（该平台所有国家行一起隐藏）：隐藏后，前台「项目列表」搜索不到该平台，也不能新取号（直接调接口同样会被拒绝）；已有号码仍可正常查看短信、取消/恢复。每个平台都有独立的「隐藏 / 启用」按钮，随时可恢复显示。每个平台还可点「添加备注 / 编辑备注」填写说明——按平台生效（同一平台所有国家行共用），前台用户选中该平台后，说明会显示在「国家 / 地区」选择框下方。一次性号码（仅部分国家/平台有）每条短信按该区间最高价计费（保守不亏），不可订阅。</p>
         <div class="table-wrap"><table><thead><tr><th>平台</th><th>前端显示</th><th>国家</th><th>PingMe 原价（美元）</th><th>站内售价（原价×汇率+加价）</th><th>调价标记</th><th>最近同步</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="7">${empty(q || cc || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
         <div class="toolbar" style="margin-top:10px;justify-content:space-between">
@@ -1212,6 +1216,22 @@
         const d = await api('/api/admin/apps/visibility', { method: 'POST', body: { app, hidden: nextHidden } });
         toast(nextHidden ? '平台「' + app + '」已隐藏，前台不再显示' : '平台「' + app + '」已启用，前台恢复显示', 'good');
         await renderPrices();
+      } else if (action === 'price-edit-note') {
+        const app = el.dataset.app || '';
+        if (!app) return;
+        const notes = (state.pricesStatus && state.pricesStatus.appNotes) || {};
+        const existing = notes[app.toLowerCase()] || '';
+        const name = el.dataset.name || '';
+        const display = name && name !== app ? name + '（' + app + '）' : app;
+        openModal('平台备注说明', '备注按平台生效（同一平台所有国家行共用）：前台用户选中该平台后，会在「国家 / 地区」选择框下方显示这段说明。留空保存即清除备注。', `
+          <div class="field"><label>平台</label><input value="${esc(display)}" readonly style="width:100%"></div>
+          <div class="field"><label>备注说明（最多 500 字，可换行）</label><textarea id="appNoteInput" rows="5" maxlength="500" style="width:100%;resize:vertical;line-height:1.7" placeholder="例如：推荐选择英国 +44 号码，验证码到达更快；请确认平台支持所选国家/地区。">${esc(existing)}</textarea></div>`, async () => {
+          const note = $('#appNoteInput').value.trim();
+          const d = await api('/api/admin/apps/note', { method: 'POST', body: { app, note } });
+          closeModal();
+          toast(d.note ? '平台「' + app + '」备注已保存' : '平台「' + app + '」备注已清除', 'good');
+          await renderPrices();
+        });
       } else if (action === 'prices-prev') {
         state.pricesPage = Math.max(0, (state.pricesPage || 0) - 1); await render();
       } else if (action === 'prices-next') {

@@ -3179,6 +3179,7 @@ function handleAdminPrices(req, res, url) {
     ok: true, total: filtered.length, allCount: all.length, apps: appsSet.size,
     hiddenApps: Array.from(hiddenSet).sort(),
     hiddenCount: hiddenSet.size,
+    appNotes: appNotesMap(),
     countryFilter,
     countries: enabledCountries().map((cc) => ({ code: cc, name: countryName(cc), channel: countryChannel(cc), count: countryCounts[cc] || 0 })),
     offset, limit, items, changes,
@@ -4262,7 +4263,7 @@ async function handleQuote(req, res, url) {
   if (countryChannel(countryCode) === 'web' && !q.official) {
     throw new ApiError(400, 'country_unavailable', '该地区该项目暂无可用号码，请选择其他国家或项目');
   }
-  sendJson(res, 200, q);
+  sendJson(res, 200, Object.assign({}, q, { appNote: appNoteFor(app) }));
 }
 function activeOwnerRecord(phone) {
   const p = normPhone(phone);
@@ -4644,12 +4645,15 @@ function pingmeCountryStatusList() {
 function handleStatus(req, res) {
   const user = requireUser(req);
   const fees = displayFeesForUser(user.id);
+  const notes = appNotesMap();
+  for (const h of hiddenAppsSet()) delete notes[h];
   sendJson(res, 200, {
     ok: true, configured: pingmeConfigured(), apiBase: CONFIG.pingme.base,
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
     mailDriver: mailer.getConfig().driver,
     countries: pingmeCountryStatusList(),
+    appNotes: notes,
     prices: {
       lockText: fenYuan(0), firstSmsText: fenYuan(fees.firstSmsFen), subText: fenYuan(fees.subFen), smsText: fenYuan(fees.smsFen)
     }
@@ -4668,6 +4672,38 @@ function hiddenAppsSet() {
 function isAppHidden(app) {
   const k = String(app || '').trim().toLowerCase();
   return Boolean(k && hiddenAppsSet().has(k));
+}
+/* ---------------- 前台项目（平台）备注说明：后台「平台原价」逐平台维护，按 app 标识全局生效 ---------------- */
+const APP_NOTE_MAX = 500;
+function appNotesMap() {
+  const raw = db.settings && db.settings.appNotes;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const k of Object.keys(raw)) {
+    const key = normalizeAppToken(k);
+    const text = String(raw[k] === null || raw[k] === undefined ? '' : raw[k]).replace(/\r\n?/g, '\n').trim();
+    if (key && text) out[key] = text.slice(0, APP_NOTE_MAX);
+  }
+  return out;
+}
+function appNoteFor(app) {
+  const key = normalizeAppToken(app);
+  return key ? (appNotesMap()[key] || '') : '';
+}
+function handleAdminAppNote(req, res, body) {
+  requireAdmin(req);
+  const app = resolveAppKey(String((body && body.app) || '').trim());
+  if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '项目标识不正确');
+  const note = String((body && body.note) === undefined || (body && body.note) === null ? '' : body.note).replace(/\r\n?/g, '\n').trim();
+  if (note.length > APP_NOTE_MAX) throw new ApiError(400, 'note_too_long', `备注说明最多 ${APP_NOTE_MAX} 个字符`);
+  const key = app.toLowerCase();
+  mutate((s) => {
+    if (!s.settings.appNotes || typeof s.settings.appNotes !== 'object' || Array.isArray(s.settings.appNotes)) s.settings.appNotes = {};
+    if (note) s.settings.appNotes[key] = note;
+    else delete s.settings.appNotes[key];
+  });
+  audit('', 'app_note', `${note ? '设置' : '清除'}平台备注 ${app}${note ? '：' + note.slice(0, 80) : ''}`, req);
+  sendJson(res, 200, { ok: true, app, note, appNotes: appNotesMap() });
 }
 /** 把用户输入的项目写法（app 标识、平台名称、带括号说明的名称，如 "ChatGPT (推荐选英国+44)"）归一为 app 标识 */
 function normalizeAppToken(v) {
@@ -5927,6 +5963,7 @@ async function handleApi(req, res, url) {
     'GET /api/admin/countries': () => handleAdminCountries(req, res, url),
     'POST /api/admin/countries': async () => handleAdminSetCountry(req, res, await bodyFor()),
     'POST /api/admin/apps/visibility': async () => handleAdminAppVisibility(req, res, await bodyFor()),
+    'POST /api/admin/apps/note': async () => handleAdminAppNote(req, res, await bodyFor()),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
     'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),

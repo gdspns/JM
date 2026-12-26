@@ -1554,6 +1554,7 @@
     countryText: '',
     countryOpen: false,
     countries: null,
+    appNotes: {},
     lastReuse: '',
     quote: null,
     quoteSeq: 0,
@@ -2334,12 +2335,14 @@
       state.countries = Array.isArray(d.countries) && d.countries.length
         ? d.countries.map((c) => ({ code: String(c.code || '').toUpperCase(), name: String(c.name || ''), telCode: String(c.telCode || ''), channel: c.channel === 'api' ? 'api' : 'web' })).filter((c) => c.code)
         : FALLBACK_COUNTRIES.slice();
+      state.appNotes = d.appNotes && typeof d.appNotes === 'object' && !Array.isArray(d.appNotes) ? d.appNotes : {};
       if (!state.countries.some((c) => c.code === state.lastCountry)) state.lastCountry = 'US';
       state.countryText = '';
       state.countryOpen = false;
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return; }
       state.status = null;
+      state.appNotes = {};
       state.statusError = err.message;
     }
     renderStatus();
@@ -2777,12 +2780,44 @@
   function quoteKeyFor(app, country) {
     return String(app || '').trim().toLowerCase() + '|' + String(country || 'US').trim().toUpperCase();
   }
+  /* 后台「平台原价」给每个平台配置的备注说明（按 app 标识共享，前台选中平台后显示在国家/地区选择框下方） */
+  function appNoteText(app) {
+    const raw = String(app || '').trim();
+    if (!raw) return '';
+    const notes = state.appNotes && typeof state.appNotes === 'object' ? state.appNotes : {};
+    const resolved = resolveQuoteApp(raw);
+    const keys = [raw.toLowerCase()];
+    if (resolved) keys.push(String(resolved).toLowerCase());
+    const rawLow = raw.toLowerCase();
+    for (const a of state.apps || []) {
+      const key = String((a && a.app) || '').toLowerCase();
+      if (!key) continue;
+      const zh = appZh(a.app, a.name);
+      if (rawLow === key || rawLow === String((a && a.name) || '').toLowerCase() || rawLow === String(zh || '').toLowerCase()) keys.push(key);
+    }
+    for (const k of keys) if (k && notes[k]) return String(notes[k]);
+    return '';
+  }
+  function updateAppNote() {
+    const el = $('#lockAppNote');
+    if (!el) return;
+    const app = resolveQuoteApp(state.lastApp || '');
+    const country = state.lastCountry || '';
+    let note = appNoteText(state.lastApp || '');
+    const q = state.quote;
+    if (q && q.data && q.data.appNote !== undefined && app && country && q.key === quoteKeyFor(app, country)) {
+      note = String(q.data.appNote || '');
+    }
+    el.textContent = note;
+    el.hidden = !note;
+  }
   function resetQuote() {
     state.quote = null;
     state.quoteSeq = (state.quoteSeq || 0) + 1;
     if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
   }
   function updateQuoteDom() {
+    updateAppNote();
     const box = $('#lockQuote');
     if (!box) return;
     const app = resolveQuoteApp(state.lastApp || '');
@@ -3031,6 +3066,7 @@
       ? state.countryText
       : countryLabel(activeCountry || 'US');
     const countryInvalid = !!(String(countryText || '').trim() && !activeCountry);
+    const appNote = appNoteText(state.lastApp);
     const countryField =
       '<div class="h-field">' +
         '<label for="lockCountryInput">' + esc(t('labelCountry')) + '</label>' +
@@ -3042,6 +3078,7 @@
           '</div>' +
         '</div>' +
         '<span class="h-hint">' + esc(t('countryHint')) + '</span>' +
+        '<div class="h-app-note" id="lockAppNote"' + (appNote ? '' : ' hidden') + '>' + esc(appNote) + '</div>' +
       '</div>';
 
     return '' +
@@ -4584,6 +4621,7 @@
         }
         if (e.target && e.target.id === 'lockApp') {
           state.lastApp = e.target.value.trim();
+          updateAppNote();
           ensureQuote(false);
           return;
         }
@@ -4611,6 +4649,7 @@
           if (countryInput) countryInput.value = countryLabel('GB');
           refreshReuseSlot();
         }
+        updateAppNote();
         ensureQuote(false);
       });
       panel.addEventListener('focusin', (e) => {
