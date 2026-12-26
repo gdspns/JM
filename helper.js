@@ -2386,7 +2386,7 @@
       return;
     }
     if (q.error || !q.data) {
-      box.innerHTML = '<div class="lock-quote is-error">' + esc(t('quoteError')) + '</div>';
+      box.innerHTML = '<div class="lock-quote is-error">' + esc(q.error ? q.error : t('quoteError')) + '</div>';
       return;
     }
     const d = q.data;
