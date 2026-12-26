@@ -3345,8 +3345,9 @@ async function handleAdminPingmeWebRiskCaptcha(req, res) {
   requireAdmin(req);
   if (!pingmeWebToken()) throw new ApiError(400, 'web_login_required', '请先登录 PingMe 网页端');
   const captchaId = 'jm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const r = await pingmeWebFetch('/genCaptcha', { method: 'GET', params: { captchaId } });
-  const svg = (r.text && r.text.trim().startsWith('<svg')) ? r.text.trim() : (r.data && typeof r.data === 'string' && r.data.trim().startsWith('<svg') ? r.data.trim() : '');
+  // 风控图形验证码必须绑定当前网页端登录态（x-auth-token），否则上游确认通过也不会解除风控
+  const r = await pingmeWebCall('/genCaptcha', { method: 'GET', params: { captchaId } });
+  const svg = extractCaptchaSvg(r);
   if (!svg) throw new ApiError(502, 'captcha_failed', r.retmsg || '获取 PingMe 安全验证图片失败');
   sendJson(res, 200, { ok: true, captchaId, svg });
 }
@@ -3356,7 +3357,7 @@ async function handleAdminPingmeWebRiskConfirm(req, res, body) {
   const captchaId = String(body.captchaId || '').trim();
   const captchaText = String(body.captchaText || '').trim();
   if (!captchaId || !captchaText) throw new ApiError(400, 'invalid_captcha', '请先输入图形验证码');
-  const r = await pingmeWebFetch('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
+  const r = await pingmeWebCall('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
   if (!webCaptchaConfirmOk(r)) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
   audit('', 'pingme_web_risk_captcha', '完成 PingMe 网页端图形安全验证', req);
   sendJson(res, 200, { ok: true });
@@ -3818,7 +3819,7 @@ async function handlePingmeCaptcha(req, res) {
     throw new ApiError(429, 'too_many_attempts', '验证码获取过于频繁，请稍后再试');
   }
   const captchaId = 'jm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const r = await pingmeWebFetch('/genCaptcha', { method: 'GET', params: { captchaId } });
+  const r = await pingmeWebCall('/genCaptcha', { method: 'GET', params: { captchaId } });
   const svg = extractCaptchaSvg(r);
   if (!svg) throw new ApiError(502, 'captcha_failed', '获取安全验证图片失败，请稍后重试');
   const expiresAt = Date.now() + WEB_RISK_CAPTCHA_TTL_MS;
@@ -3841,7 +3842,7 @@ async function handlePingmeCaptchaConfirm(req, res, body) {
   if (!rec || rec.userId !== user.id || rec.expiresAt <= Date.now()) throw new ApiError(400, 'captcha_expired', '图形验证码已过期，请刷新后重试');
   if (rec.used) throw new ApiError(400, 'captcha_expired', '图形验证码已使用，请刷新后重试');
   rec.used = true; // 一次一用，无论对错都需刷新
-  const r = await pingmeWebFetch('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
+  const r = await pingmeWebCall('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
   if (!webCaptchaConfirmOk(r)) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
   audit(user.id, 'pingme_web_risk_captcha', '用户完成 PingMe 网页端图形安全验证', req);
   sendJson(res, 200, { ok: true });
