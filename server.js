@@ -2954,6 +2954,7 @@ function handleAdminPrices(req, res, url) {
   const limit = Math.max(1, Math.min(300, Number(url.searchParams.get('limit')) || 120));
   const offset = Math.max(0, Math.round(Number(url.searchParams.get('offset')) || 0));
   const all = Array.isArray(db.appPrices) ? db.appPrices : [];
+  const hiddenSet = hiddenAppsSet();
   const appsSet = new Set();
   for (const r of all) if (r && r.app) appsSet.add(r.app);
   const filtered = all.filter((r) => {
@@ -2969,6 +2970,7 @@ function handleAdminPrices(req, res, url) {
     const rec = { lockPriceUsd: first === null ? undefined : first, codeRateUsd: sms === null ? undefined : sms, subRentUsd: sub === null ? undefined : sub };
     const view = {
       id: r.id, app: r.app, name: r.name || r.app, countryCode: r.countryCode,
+      hidden: hiddenSet.has(String(r.app || '').trim().toLowerCase()),
       firstUsd: first, smsUsd: sms, subUsd: sub,
       oneTimeMinUsd: priceUsdOrNull(r.oneTimeMinUsd), oneTimeMaxUsd: priceUsdOrNull(r.oneTimeMaxUsd),
       syncedAt: Number(r.syncedAt || 0), lastChangedAt: Number(r.lastChangedAt || 0), changedCount: Number(r.changedCount || 0),
@@ -2991,6 +2993,8 @@ function handleAdminPrices(req, res, url) {
   const changes = (Array.isArray(db.priceChanges) ? db.priceChanges : []).slice(-40).reverse();
   sendJson(res, 200, {
     ok: true, total: filtered.length, allCount: all.length, apps: appsSet.size,
+    hiddenApps: Array.from(hiddenSet).sort(),
+    hiddenCount: hiddenSet.size,
     offset, limit, items, changes,
     settings: {
       usdRate: Number(db.settings.usdRate || DEFAULT_USD_RATE),
@@ -3040,6 +3044,7 @@ function handleAdminConfig(req, res) {
       hasCallbackToken: Boolean(CONFIG.pingme.callbackToken)
     },
     pingmeCallback: adminPingmeCallbackStatus(req),
+    pingmeWebPoll: pingmeWebSmsPollStatus(),
     pingmeWeb: pingmeWebStatus(),
     compliance: CONFIG.compliance,
     crypto: adminCryptoStatus(),
@@ -3315,6 +3320,14 @@ const PINGME_WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537
 const PINGME_WEB_TOKEN_TTL_MS = 12 * 3600 * 1000; // 网页端 token 超过 12 小时会续期
 const PINGME_WEB_KEEPALIVE_AGE_MS = 6 * 3600 * 1000; // 后台定时保活：token 签发满 6 小时即主动续期
 const PINGME_WEB_KEEPALIVE_TICK_MS = 60 * 60 * 1000; // 保活检查间隔：每小时检查一次
+// 网页端短信补拉：PingMe 回调偶发失效/漏推时，用网页登录态主动拉取活跃号码的短信（0 表示关闭）
+const PINGME_WEB_SMS_POLL_MS = (() => {
+  const raw = process.env.PINGME_WEB_SMS_POLL_MS;
+  if (raw === undefined || raw === '') return 20000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 20000;
+})();
+const PINGME_WEB_SMS_POLL_MAX_NUMBERS = 40;
 function pingmeWebState() {
   const w = db.settings && db.settings.pingmeWeb;
   return (w && typeof w === 'object') ? w : {};
@@ -3681,6 +3694,7 @@ async function handleQuote(req, res, url) {
   const countryCode = String(url.searchParams.get('countryCode') || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
+  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
   sendJson(res, 200, await quoteForApp(app, countryCode));
 }
 function activeOwnerRecord(phone) {
@@ -4053,6 +4067,35 @@ function handleStatus(req, res) {
     }
   });
 }
+/* ---------------- 前台隐藏项目（后台「平台原价」逐平台隐藏，隐藏后前台搜索不到、不能新取号） ---------------- */
+function hiddenAppsSet() {
+  const raw = db.settings && Array.isArray(db.settings.hiddenApps) ? db.settings.hiddenApps : [];
+  const set = new Set();
+  for (const a of raw) {
+    const k = String(a || '').trim().toLowerCase();
+    if (k) set.add(k);
+  }
+  return set;
+}
+function isAppHidden(app) {
+  const k = String(app || '').trim().toLowerCase();
+  return Boolean(k && hiddenAppsSet().has(k));
+}
+function handleAdminAppVisibility(req, res, body) {
+  requireAdmin(req);
+  const app = String((body && body.app) || '').trim();
+  if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '项目标识不正确');
+  const hidden = body && (body.hidden === true || body.hidden === 1 || body.hidden === '1' || body.hidden === 'true');
+  const key = app.toLowerCase();
+  mutate((s) => {
+    if (!Array.isArray(s.settings.hiddenApps)) s.settings.hiddenApps = [];
+    const set = new Set(s.settings.hiddenApps.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean));
+    if (hidden) set.add(key); else set.delete(key);
+    s.settings.hiddenApps = Array.from(set);
+  });
+  audit('', 'app_visibility', `${hidden ? '隐藏' : '启用'}平台 ${app}（前台${hidden ? '不显示' : '显示'}）`, req);
+  sendJson(res, 200, { ok: true, app, hidden, hiddenApps: Array.from(hiddenAppsSet()) });
+}
 /** 用官网原价库（jm_app_prices）补齐第三方 getAppList 里缺失的项目，如 openai/codex（Codex） */
 function appsFromPriceLibrary() {
   const banned = new Set((CONFIG.compliance.bannedApps || []).map((x) => String(x).toLowerCase()));
@@ -4095,7 +4138,8 @@ async function handleApps(req, res) {
   } catch (err) {
     upstreamError = err;
   }
-  const apps = mergePriceApps(normalizeAppList(result));
+  const rawList = normalizeAppList(result);
+  const apps = mergePriceApps(rawList).filter((a) => !hiddenAppsSet().has(String((a && a.app) || '').trim().toLowerCase()));
   if (!apps.length) {
     if (upstreamError) throw upstreamError;
     const payload = { ok: true, apps: [], raw: result };
@@ -4103,7 +4147,7 @@ async function handleApps(req, res) {
     return;
   }
   const payload = { ok: true, apps };
-  if (!normalizeAppList(result).length) payload.raw = result;
+  if (!rawList.length) payload.raw = result;
   sendJson(res, 200, payload);
 }
 async function handleLock(req, res) {
@@ -4114,6 +4158,7 @@ async function handleLock(req, res) {
   const countryCode = String(body.countryCode || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (CONFIG.compliance.bannedApps.includes(app.toLowerCase())) throw new ApiError(403, 'app_banned', '该项目不在允许接码范围内');
+  if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
   if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
   if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
   assertBillingActive(user, 0); // 获取号码固定免费，不再校验/扣除锁号费
@@ -4755,6 +4800,178 @@ function adminPingmeCallbackStatus(req) {
   };
 }
 
+/* ---------------- 短信统一入库（回调 + 网页端补拉共用；按内容/时间/SMS ID 去重，避免重复扣费） ---------------- */
+function findExistingMessage(input) {
+  const app = String((input && input.app) || '').trim();
+  const text = String((input && input.text) || '');
+  const toDigits = normPhone(input && input.to);
+  const smsId = String((input && input.smsId) || '').trim();
+  const tMs = parseCallbackTimeMs(input && input.time);
+  for (const m of db.messages) {
+    if (!m) continue;
+    if (smsId && m.smsId && String(m.smsId) === smsId) return m;
+    if (String(m.app || '') !== app) continue;
+    if (normPhone(m.to) !== toDigits) continue;
+    if (String(m.text || '') !== text) continue;
+    const mMs = parseCallbackTimeMs(m.time);
+    if (Number.isFinite(tMs) && Number.isFinite(mMs)) {
+      if (Math.abs(tMs - mMs) <= 180000) return m;
+    } else if (String(m.time || '') === String((input && input.time) || '')) {
+      return m;
+    }
+  }
+  return null;
+}
+function ingestSmsMessage(input) {
+  const app = String((input && input.app) || '').trim();
+  const from = String((input && input.from) || '').trim();
+  const to = String((input && input.to) || '').trim();
+  const text = String((input && input.text) || '').trim();
+  const time = String((input && input.time) || '').trim();
+  const userId = String((input && input.userId) || '').trim();
+  const smsId = String((input && input.smsId) || '').trim();
+  const source = String((input && input.source) || '').trim();
+  const dup = findExistingMessage({ app, to, text, time, smsId });
+  if (dup) return { outcome: 'duplicate', id: dup.id, ownerId: dup.ownerId || null, note: '重复短信（同一内容已入库）' };
+  const sig = [app, from, to, text, time].join('|');
+  let id = crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
+  if (db.messages.some((m) => m.id === id)) {
+    id = crypto.createHash('sha1').update(sig + '|' + source + '|' + smsId).digest('hex').slice(0, 16);
+  }
+  const ownerId = resolveMessageOwner(to, time) || null;
+  const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
+  const receivedAt = Number(input && input.receivedAt) || Date.now();
+  mutate((s) => {
+    if (!s.messages.some((m) => m.id === id)) {
+      const rec = {
+        id, app, from, to, text, time, userId, ownerId,
+        code: risk ? '' : extractCode(text),
+        charged: false,
+        risk, receivedAt
+      };
+      if (smsId) rec.smsId = smsId;
+      if (source) rec.source = source;
+      s.messages.push(rec);
+      trimMessagesIn(s);
+    }
+  });
+  if (!ownerId) {
+    return { outcome: 'stored_unmatched', id, ownerId: null, note: '已入库，但未匹配到任何用户号码（号码记录里没有该号码，或短信时间不在归属区间）' };
+  }
+  // 短信到达即按首条/后续计价自动扣费并写入消费流水（幂等：同一条短信只扣一次）；
+  // 余额不足则保持未付费，等用户查看短信时再由 handleMessages 兜底提示充值。
+  let chargeNote = '';
+  if (!risk) {
+    try {
+      const msg = db.messages.find((m) => m.id === id);
+      const fee = smsFeeForMessage(msg, ownerId);
+      const charged = chargePendingMessages(ownerId, [{ id, fee }]);
+      if (charged.charged > 0) chargeNote = `，已自动扣费 ${fenYuan(charged.chargedFen)} 并记入消费流水`;
+      else if (charged.stoppedForBalance) chargeNote = '，余额不足暂未扣费（查看短信时会提示充值）';
+    } catch (err) {
+      console.warn('[sms] 自动扣费失败（保留未付费，查看时重试）:', err && err.message ? err.message : err);
+    }
+  }
+  return { outcome: 'stored', id, ownerId, note: '已入库并匹配到用户号码' + chargeNote };
+}
+
+/* ---------------- 网页端短信补拉（回调失效/漏推兜底） ---------------- */
+let pingmeWebSmsPollTimer = null;
+let pingmeWebSmsPollRunning = false;
+let pingmeWebSmsPollKickoff = null;
+const pingmeWebSmsPollStats = { lastAt: 0, lastChecked: 0, lastNew: 0, lastError: '' };
+function pingmeWebSmsPollStatus() {
+  return {
+    enabled: PINGME_WEB_SMS_POLL_MS > 0,
+    intervalMs: PINGME_WEB_SMS_POLL_MS,
+    running: pingmeWebSmsPollRunning,
+    lastAt: pingmeWebSmsPollStats.lastAt,
+    lastChecked: pingmeWebSmsPollStats.lastChecked,
+    lastNew: pingmeWebSmsPollStats.lastNew,
+    lastError: pingmeWebSmsPollStats.lastError
+  };
+}
+async function pingmeWebSmsPollOnce() {
+  if (pingmeWebSmsPollRunning) return { skipped: true, reason: 'running' };
+  const token = await ensurePingmeWebToken();
+  if (!token) return { skipped: true, reason: 'no_token' };
+  pingmeWebSmsPollRunning = true;
+  try {
+    const active = [];
+    const seen = new Set();
+    for (const n of db.numbers) {
+      if (!n || n.to !== null || !n.phone || !n.app) continue;
+      const phone = normPhone(n.phone);
+      if (!phone) continue;
+      const key = String(n.app).toLowerCase() + '|' + phone;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      active.push({ app: String(n.app), phone });
+      if (active.length >= PINGME_WEB_SMS_POLL_MAX_NUMBERS) break;
+    }
+    let checked = 0;
+    let added = 0;
+    let errMsg = '';
+    let tokenNow = token;
+    for (const item of active) {
+      let r = null;
+      try {
+        r = await pingmeWebFetch('/getCodeSmsList', {
+          method: 'GET', token: tokenNow,
+          params: { app: item.app, number: item.phone, pageSize: 20, ym: currentMonthCN(), nextPage: '' }
+        });
+      } catch (err) { errMsg = (err && err.message) || 'web poll fetch failed'; continue; }
+      if (r.status === 401 || r.retcode === 100012) {
+        const rf = await pingmeWebRefreshNow();
+        if (!rf.ok || !rf.token) { errMsg = '网页登录态已失效，请管理员重新登录 PingMe 网页端'; break; }
+        tokenNow = rf.token;
+        try {
+          r = await pingmeWebFetch('/getCodeSmsList', {
+            method: 'GET', token: tokenNow,
+            params: { app: item.app, number: item.phone, pageSize: 20, ym: currentMonthCN(), nextPage: '' }
+          });
+        } catch (err) { errMsg = (err && err.message) || 'web poll fetch failed'; continue; }
+      }
+      checked += 1;
+      if (!r || !r.ok || !r.data) { if (r && r.retmsg) errMsg = r.retmsg; continue; }
+      const list = Array.isArray(r.data.list) ? r.data.list : [];
+      list.slice().sort((a, b) => (parseCallbackTimeMs(a && a.date) || 0) - (parseCallbackTimeMs(b && b.date) || 0)).forEach((sms) => {
+        if (!sms || !sms.text) return;
+        const res = ingestSmsMessage({
+          app: item.app, from: '', to: item.phone, text: String(sms.text || '').trim(),
+          time: String(sms.date || ''), userId: '', smsId: sms.smsId || sms.id || '',
+          source: 'webPoll', receivedAt: Date.now()
+        });
+        if (res.outcome === 'stored' || res.outcome === 'stored_unmatched') added += 1;
+      });
+    }
+    pingmeWebSmsPollStats.lastAt = Date.now();
+    pingmeWebSmsPollStats.lastChecked = checked;
+    pingmeWebSmsPollStats.lastNew = added;
+    pingmeWebSmsPollStats.lastError = errMsg;
+    if (added > 0) console.log(`[pingme-web-sms] 网页端补拉短信：检查 ${checked} 个活跃号码，补入 ${added} 条`);
+    else if (errMsg) console.warn('[pingme-web-sms] 补拉异常：', errMsg);
+    return { checked, added, error: errMsg };
+  } finally {
+    pingmeWebSmsPollRunning = false;
+  }
+}
+function initPingmeWebSmsPoller() {
+  if (!PINGME_WEB_SMS_POLL_MS) { console.log('  网页端短信补拉: 已禁用（PINGME_WEB_SMS_POLL_MS=0）'); return; }
+  if (pingmeWebSmsPollTimer) return;
+  pingmeWebSmsPollKickoff = setTimeout(() => { pingmeWebSmsPollOnce().catch(() => {}); }, Math.min(5000, PINGME_WEB_SMS_POLL_MS));
+  if (pingmeWebSmsPollKickoff.unref) pingmeWebSmsPollKickoff.unref();
+  pingmeWebSmsPollTimer = setInterval(() => { pingmeWebSmsPollOnce().catch(() => {}); }, PINGME_WEB_SMS_POLL_MS);
+  if (pingmeWebSmsPollTimer.unref) pingmeWebSmsPollTimer.unref();
+  console.log(`  网页端短信补拉: 每 ${Math.round(PINGME_WEB_SMS_POLL_MS / 1000)} 秒检查活跃号码（短信回调失效时兜底）`);
+}
+async function handleAdminPingmeWebPollSms(req, res) {
+  requireAdmin(req);
+  const r = await pingmeWebSmsPollOnce();
+  audit('', 'pingme_web_poll_sms', '手动从 PingMe 网页端补拉短信', req);
+  sendJson(res, 200, Object.assign({ ok: true }, r, { status: pingmeWebSmsPollStatus() }));
+}
+
 async function handleCallback(req, res, url) {
   const token = CONFIG.pingme.callbackToken;
   const got = url.searchParams.get('token') || String(req.headers['x-callback-token'] || '');
@@ -4792,53 +5009,11 @@ async function handleCallback(req, res, url) {
     recordPingmeCallback({ outcome: 'empty', note: '回调缺少 text 与 to 字段，无法入库', ip, payload });
     return sendJson(res, 200, { retcode: 0, retmsg: 'success' });
   }
-  const sig = [app, from, to, text, time].join('|');
-  const id = crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
-  let outcome = 'stored';
-  let note = '';
-  let ownerId = null;
-  if (db.messages.some((m) => m.id === id)) {
-    outcome = 'duplicate';
-    note = '重复回调（同一内容已入库）';
-    const hit = db.messages.find((m) => m.id === id);
-    ownerId = (hit && hit.ownerId) || null;
-  } else {
-    const owner = resolveMessageOwner(to, time);
-    ownerId = owner || null;
-    const risk = CONFIG.compliance.bannedWords.some((w) => text.includes(w));
-    mutate((s) => {
-      if (!s.messages.some((m) => m.id === id)) {
-        s.messages.push({
-          id, app, from, to, text, time, userId, ownerId,
-          code: risk ? '' : extractCode(text),
-          charged: false,
-          risk, receivedAt: Date.now()
-        });
-        trimMessagesIn(s);
-      }
-    });
-    if (!ownerId) {
-      outcome = 'stored_unmatched';
-      note = '已入库，但未匹配到任何用户号码（号码记录里没有该号码，或短信时间不在归属区间）';
-      console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
-    } else {
-      // 短信到达即按首条/后续计价自动扣费并写入消费流水（幂等：同一条短信只扣一次）；
-      // 余额不足则保持未付费，等用户查看短信时再由 handleMessages 兜底提示充值。
-      let chargeNote = '';
-      if (!risk) {
-        try {
-          const msg = db.messages.find((m) => m.id === id);
-          const fee = smsFeeForMessage(msg, ownerId);
-          const charged = chargePendingMessages(ownerId, [{ id, fee }]);
-          if (charged.charged > 0) chargeNote = `，已自动扣费 ${fenYuan(charged.chargedFen)} 并记入消费流水`;
-          else if (charged.stoppedForBalance) chargeNote = '，余额不足暂未扣费（查看短信时会提示充值）';
-        } catch (err) {
-          console.warn('[pingme/callback] 短信自动扣费失败（保留未付费，查看时重试）:', err && err.message ? err.message : err);
-        }
-      }
-      note = '已入库并匹配到用户号码' + chargeNote;
-    }
-  }
+  const ingested = ingestSmsMessage({ app, from, to, text, time, userId, source: 'callback' });
+  const outcome = ingested.outcome;
+  const ownerId = ingested.ownerId;
+  const note = ingested.note;
+  if (outcome === 'stored_unmatched') console.warn('[pingme/callback] no owner matched, to=', to, 'app=', app);
   payload.ownerMatched = Boolean(ownerId);
   recordPingmeCallback({ outcome, note, ip, payload });
   sendJson(res, 200, { retcode: 0, retmsg: 'success' });
@@ -4894,6 +5069,7 @@ async function handleApi(req, res, url) {
     'GET /api/admin/prices': () => handleAdminPrices(req, res, url),
     'GET /api/admin/prices/status': () => handleAdminPricesStatus(req, res),
     'POST /api/admin/prices/sync': () => handleAdminPricesSync(req, res),
+    'POST /api/admin/apps/visibility': async () => handleAdminAppVisibility(req, res, await bodyFor()),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
     'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
@@ -4918,6 +5094,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/pingme-web/login': async () => handleAdminPingmeWebLogin(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/logout': async () => handleAdminPingmeWebLogout(req, res),
     'POST /api/admin/pingme-web/check': async () => handleAdminPingmeWebCheck(req, res),
+    'POST /api/admin/pingme-web/poll-sms': async () => handleAdminPingmeWebPollSms(req, res),
     'POST /api/admin/alipay/test': () => handleAdminAlipayTest(req, res),
     'POST /api/admin/settings': async () => handleAdminSettings(req, res, await bodyFor()),
     'POST /api/admin/crypto/rate': async () => handleAdminCryptoRate(req, res),
@@ -5011,6 +5188,7 @@ function listenOn(port, attempt) {
     initPriceScheduler();
     initCryptoPoller();
     initPingmeWebKeepAlive();
+    initPingmeWebSmsPoller();
   });
 }
 ensureAdminSeed();

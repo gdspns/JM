@@ -457,8 +457,12 @@
       const priceCell = `<div>首条 <b>${r.firstSmsText ? esc(r.firstSmsText) : '—'}</b>${r.oneTimeMinText ? '　一次性 <b>' + esc(r.oneTimeMinText) + (r.oneTimeMaxText && r.oneTimeMaxText !== r.oneTimeMinText ? '~' + esc(r.oneTimeMaxText) : '') + '</b>' : ''}</div><div>后续 ${r.smsText ? esc(r.smsText) + '/条' : '—'} · 月租 ${r.subText ? esc(r.subText) + '/月' : '—'}</div>`;
       const changed = Number(r.changedCount || 0) > 0;
       const changeCell = changed ? tag('调价 ' + r.changedCount + ' 次', 'warn') + `<div class="hint" style="margin:2px 0 0">${fmtTime(r.lastChangedAt)}</div>` : '—';
+      const isHidden = !!r.hidden;
+      const visCell = (isHidden ? tag('已隐藏', 'bad') : tag('显示中', 'ok')) +
+        ` <button class="btn sm" type="button" data-action="price-toggle-hidden" data-app="${esc(r.app)}" data-hidden="${isHidden ? '1' : '0'}">${isHidden ? '启用' : '隐藏'}</button>`;
       return `<tr>
         <td><b>${esc(r.name || r.app)}</b><div class="mono" style="color:var(--muted)">${esc(r.app)}</div></td>
+        <td>${visCell}</td>
         <td>${esc(r.countryCode)}</td>
         <td>${rawCell}</td>
         <td>${priceCell}</td>
@@ -474,15 +478,16 @@
         <p class="hint">价格来源：PingMe 官网资费接口（与官网选定项目后显示的价格一致），仅查询价格，不锁号、不扣 PingMe 余额。系统每周一 04:00（北京时间）自动更新全部有效平台的美国/英国价格并写入数据库；数据库已有价格时，前台「获取号码前资费预览」和号码计费直接读取库里的价格，未收录或同步失败时才实时回查官网。站内售价仍按「PingMe 原价 × 美元汇率 + 后台加价」实时计算（当前汇率 ${esc(d.settings.usdRate)}，短信加价 ${yuan(d.settings.priceSms)}，月租加价 ${yuan(d.settings.priceSub)}，可在「资费与额度」修改，加价规则不变）。</p>
       </div>
       <div class="panel">
-        <h2>平台原价库 <span class="hint" style="margin:0">共 ${d.allCount} 条 · ${d.apps} 个平台 · 当前筛选 ${d.total} 条</span></h2>
+        <h2>平台原价库 <span class="hint" style="margin:0">共 ${d.allCount} 条 · ${d.apps} 个平台${d.hiddenCount ? ' · 已隐藏 ' + d.hiddenCount + ' 个平台' : ''} · 当前筛选 ${d.total} 条</span></h2>
         <div class="toolbar">
           <input id="pricesQuery" placeholder="搜索平台名称或 app 标识，如 paypal / 贝宝" value="${esc(q)}" style="width:260px">
           <button class="btn sm" data-action="prices-search">搜索</button>
           ${q ? '<button class="btn sm" data-action="prices-clear">清空</button>' : ''}
           <button class="btn sm ${state.pricesChangedOnly ? 'primary' : ''}" data-action="prices-toggle-changed">只看调过价的</button>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>平台</th><th>国家</th><th>PingMe 原价（美元）</th><th>站内售价（原价×汇率+加价）</th><th>调价标记</th><th>最近同步</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="6">${empty(q || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
+        <p class="hint">「隐藏」按平台生效（该平台所有国家行一起隐藏）：隐藏后，前台「项目列表」搜索不到该平台，也不能新取号（直接调接口同样会被拒绝）；已有号码仍可正常查看短信、取消/恢复。每个平台都有独立的「隐藏 / 启用」按钮，随时可恢复显示。</p>
+        <div class="table-wrap"><table><thead><tr><th>平台</th><th>前端显示</th><th>国家</th><th>PingMe 原价（美元）</th><th>站内售价（原价×汇率+加价）</th><th>调价标记</th><th>最近同步</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="7">${empty(q || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
         <div class="toolbar" style="margin-top:10px;justify-content:space-between">
           <span class="hint" style="margin:0">第 ${page + 1} / ${maxPage + 1} 页</span>
           <span>
@@ -499,7 +504,7 @@
     if (st.running) schedulePricesPoll();
   }
 
-  function pingmeCallbackHtml(pb, pingme) {
+  function pingmeCallbackHtml(pb, pingme, webPoll) {
     if (!pb) return '';
     const outcomeText = {
       stored: '已入库并匹配到用户号码',
@@ -514,8 +519,8 @@
     const hasAny = Number(pb.total || 0) > 0;
     return `
       <div class="panel"><h2>PingMe 短信回调 ${pingme && pingme.configured ? (hasAny ? tag('已收到回调', 'ok') : tag('从未收到回调', 'bad')) : tag('PingMe 未配置', 'bad')}</h2>
-        <p class="hint">用户端显示的验证码短信完全依赖 PingMe 主动 POST 推送到下面这个地址（PingMe 不提供拉取短信的接口）。<br>
-        请登录 PingMe 网页端账户 → <b>API 管理栏</b>，把「回调 URL」填成下面这个地址（必须支持 POST，无需登录即可访问）。<b>如果不填或填错，短信只会留在 PingMe 后台，本站用户端会一直显示「等待验证码短信…」。</b></p>
+        <p class="hint">用户端显示验证码短信的主通道是 PingMe 主动 POST 推送到下面这个地址；官方 API 不提供拉取短信接口，但本站已用后台的 PingMe 网页端登录态开通<b>网页端短信补拉兜底</b>（定时调用网页端 <code>/web/getCodeSmsList</code>，回调失效/漏推时也能入库并扣费）。<br>
+        仍建议登录 PingMe 网页端账户 → <b>API 管理栏</b>，把「回调 URL」填成下面这个地址（必须支持 POST，无需登录即可访问），让短信即时到达；如回调状态显示「口令（token）不匹配」，说明 PingMe 后台填的 URL 与这里不一致，请重新完整复制填写。</p>
         <div class="field"><label for="pmCallbackUrl">PingMe 后台应填写的回调 URL</label>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input id="pmCallbackUrl" readonly style="flex:1;min-width:260px;font-size:12px" value="${esc(pb.url || '')}">
@@ -528,6 +533,11 @@
         内容：${esc(String(preview.text || '').slice(0, 100))}${preview.text && String(preview.text).length > 100 ? '…' : ''}<br>
         结果：${esc(lastOutcome)}${pb.lastNote ? '（' + esc(pb.lastNote) + '）' : ''}${pb.lastIp ? '　来源 IP：' + esc(pb.lastIp) : ''}</p>` : ''}
         ${hasAny ? '' : '<p class="hint" style="color:var(--bad,#e07a6a)">提示：这里「从未收到」表示 PingMe 服务器没有请求过本站回调地址（不是用户端显示问题），请先到 PingMe 网页端账户的 API 管理栏填写并保存上面的回调 URL；保存后可让用户重新发一条验证码，再点「刷新回调状态」确认。</p>'}
+        ${webPoll ? `<p class="hint" style="margin-top:8px">网页端短信补拉兜底：${webPoll.enabled
+          ? (webPoll.running ? tag('拉取中', 'warn') : tag('已启用', 'ok')) + ' 每 ' + Math.round(Number(webPoll.intervalMs || 0) / 1000) + ' 秒检查一次活跃号码' +
+            (webPoll.lastAt ? '　最近一次：' + fmtTime(webPoll.lastAt) + '，检查 ' + Number(webPoll.lastChecked || 0) + ' 个号码，补入 ' + Number(webPoll.lastNew || 0) + ' 条' + (webPoll.lastError ? '　异常：' + esc(webPoll.lastError) : '') : '　尚未执行首次拉取')
+          : '已禁用（环境变量 PINGME_WEB_SMS_POLL_MS=0）'}
+          <button class="btn sm" type="button" data-action="pingme-web-poll-now">立即拉取一次</button></p>` : ''}
       </div>`;
   }
 
@@ -586,7 +596,7 @@
     const ready = (ok) => ok ? tag('可用', 'ok') : tag('不可用', 'bad');
     $('#content').innerHTML = `
       ${pingmeWebHtml(c.pingmeWeb)}
-      ${pingmeCallbackHtml(c.pingmeCallback, c.pingme)}
+      ${pingmeCallbackHtml(c.pingmeCallback, c.pingme, c.pingmeWebPoll)}
       <div class="panel"><h2>验证码邮件 ${ready(c.mail.ready)}</h2>
         <p class="hint">当前通道：<b>${esc(c.mail.driver)}</b>　发件人：<b>${esc(c.mail.from)}</b>　配置来源：${c.mail.source === 'database' ? '后台数据库（jm_settings）' : '环境变量 .env'}<br>
         ${c.mail.driver === 'console'
@@ -950,6 +960,12 @@
       } else if (action === 'refresh-pingme-callback') {
         await render();
         toast('已刷新回调状态', 'good');
+      } else if (action === 'pingme-web-poll-now') {
+        const d = await api('/api/admin/pingme-web/poll-sms', { method: 'POST', body: {} });
+        await render();
+        if (d.skipped) toast(d.reason === 'no_token' ? '尚未登录 PingMe 网页端，无法补拉短信' : '正在拉取中，请稍候', d.reason === 'no_token' ? 'bad' : 'warn');
+        else if (d.error) toast('已检查 ' + Number(d.checked || 0) + ' 个号码，补入 ' + Number(d.added || 0) + ' 条；异常：' + d.error, d.added ? 'warn' : 'bad');
+        else toast('已检查 ' + Number(d.checked || 0) + ' 个活跃号码，补入 ' + Number(d.added || 0) + ' 条短信', 'good');
       } else if (action === 'save-mail') {
         const mail = {
           driver: $('#mlDriver').value,
@@ -1076,6 +1092,14 @@
         state.pricesQuery = ''; state.pricesPage = 0; await render();
       } else if (action === 'prices-toggle-changed') {
         state.pricesChangedOnly = !state.pricesChangedOnly; state.pricesPage = 0; await render();
+      } else if (action === 'price-toggle-hidden') {
+        const app = el.dataset.app || '';
+        const nextHidden = el.dataset.hidden !== '1';
+        if (!app) return;
+        if (nextHidden && !window.confirm('确定在前台隐藏平台「' + app + '」吗？\n隐藏后该平台在前台项目列表搜索不到，也不能新取号（已有号码仍可查看和管理）。')) return;
+        const d = await api('/api/admin/apps/visibility', { method: 'POST', body: { app, hidden: nextHidden } });
+        toast(nextHidden ? '平台「' + app + '」已隐藏，前台不再显示' : '平台「' + app + '」已启用，前台恢复显示', 'good');
+        await renderPrices();
       } else if (action === 'prices-prev') {
         state.pricesPage = Math.max(0, (state.pricesPage || 0) - 1); await render();
       } else if (action === 'prices-next') {

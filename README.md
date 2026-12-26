@@ -25,6 +25,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 | `PINGME_API_BASE` | `https://api.pingmeapp.net`（境内）/ `https://api.pingme.tel`（境外） |
 | `PINGME_CALLBACK_TOKEN` | 短信回调 URL 校验口令，公网务必设置 |
 | `PINGME_TIMEOUT_MS` | 上游请求超时，默认 15000 |
+| `PINGME_WEB_SMS_POLL_MS` | 网页端短信补拉间隔（毫秒），默认 20000；设 `0` 关闭（需后台已登录 PingMe 网页端） |
 | `JM_STORE` | `auto`（默认：填了 Supabase 配置则用 Supabase，否则优先 SQLite）/ `supabase` / `sqlite` / `json` |
 | `SUPABASE_URL` / `SUPABASE_SECRET_KEY` | Supabase 项目地址与服务端专用密钥（`sb_secret_` 开头，或 service_role JWT），只保存在服务端 |
 | `SUPABASE_TIMEOUT_MS` | Supabase 单次请求超时，默认 20000 |
@@ -229,6 +230,8 @@ server {
 - `POST /api/admin/mail/test`（body `{email}`）
 - `POST /api/admin/settings`（body 可含 `usdRate/priceSub/priceSms/quotaDailyLock/quotaMaxNumbers/arrearsLimit`；`priceSub`、`priceSms` 为「在 PingMe 原价基础上的加价」，单位分；`usdRate` 为 1 美元兑人民币汇率，默认 7.2；`priceLock` 已废弃，获取号码固定免费）
 - `GET /api/admin/prices?q=&changedOnly=&limit=&offset=`（平台原价库列表、当前站内售价、最近调价记录与同步状态）、`GET /api/admin/prices/status`、`POST /api/admin/prices/sync`（手动立即同步，后台执行，只查价不锁号）
+- `POST /api/admin/apps/visibility`（body `{app, hidden:true|false}`）：按平台隐藏/启用前台项目。隐藏后 `/api/pingme/apps` 不返回该项目（前台项目列表搜索不到），`/api/pingme/quote` 与 `/api/pingme/lock` 均返回 `app_hidden` 拒绝新取号；已有号码的短信查看、取消订阅、恢复不受影响。状态保存在 `jm_settings.hiddenApps`
+- `POST /api/admin/pingme-web/poll-sms`：立即用网页登录态从 PingMe 网页端补拉一次活跃号码短信（返回 `checked/added/error`；后台「邮件与支付 → PingMe 短信回调」面板也会显示定时补拉状态）
 - `GET /api/admin/reconcile?from=...&to=...&format=csv`（CSV 对账导出）
 
 ### 健康检查
@@ -267,7 +270,7 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
   3. 回退：用官方第三方接口 `lockNumber` 带原号码（`{ userId, app, number }`）复用旧号——仅对上游仍保留的号码有效，已被 `unSubNumber` 释放的号码上游返回 500002。
   恢复后都会用 `getNumberList` 回查确已生效；成功后新建该用户的持有记录且**不额外扣费**（到期前恢复）；若号码已被其他用户占用或已过期则拒绝。
   - 注意：**不要用 `subNumber` 恢复已删除号码**——它对「已删除记录」只会生成一条 `nextPaymentDate` 为过期日的垃圾订阅记录（号码实际不生效）。PingMe 官方第三方 API 文档只开放 `getAppList / lockNumber / subNumber / unSubNumber / getNumberList / 短信回调`，**没有恢复接口**；「恢复」只有网页端私有接口 `/web/reSubVerificationCodePhone` 能做。
-  - **后台登录网页端（恢复号码前置）**：管理后台「邮件与支付」页新增「PingMe 网页端登录」面板与接口 `GET /api/admin/pingme-web/captcha`（图形验证码 SVG）、`POST /api/admin/pingme-web/send-code`（`/web/preLogin`，邮箱 4 位验证码）、`POST /api/admin/pingme-web/login`（`/web/login`，保存 token）、`POST /api/admin/pingme-web/logout`（清除 token）、`POST /api/admin/pingme-web/check`（立即续期检测并返回登录态状态）。用 PingMe 主账号登录一次即可，token 仅存服务端数据库，`publicSettings` 与后台配置接口都不会下发 token；**服务端定时保活** `initPingmeWebKeepAlive()` 每小时检查一次，token 签发满 6 小时自动调用 `/web/refreshToken` 续期并写回，启动 1 分钟后也会先检查一次；后台面板显示登录/续期时间、token 签发与预计到期时间、最近检测结果（正常/异常/已失效及原因），并支持「立即检测登录状态」「重新登录」。用户端恢复按钮自动同步上游，无需用户自己去 PingMe 网页端。用户在 PingMe 网页端/后台手动恢复号码后，本站也能自动识别并同步。
+  - **后台登录网页端（恢复号码前置）**：管理后台「邮件与支付」页新增「PingMe 网页端登录」面板与接口 `GET /api/admin/pingme-web/captcha`（图形验证码 SVG）、`POST /api/admin/pingme-web/send-code`（`/web/preLogin`，邮箱 4 位验证码）、`POST /api/admin/pingme-web/login`（`/web/login`，保存 token）、`POST /api/admin/pingme-web/logout`（清除 token）、`POST /api/admin/pingme-web/check`（立即续期检测并返回登录态状态）。用 PingMe 主账号登录一次即可，token 仅存服务端数据库，`publicSettings` 与后台配置接口都不会下发 token；**服务端定时保活** `initPingmeWebKeepAlive()` 每小时检查一次，token 签发满 6 小时自动调用 `/web/refreshToken` 续期并写回，启动 1 分钟后也会先检查一次；后台面板显示登录/续期时间、token 签发与预计到期时间、最近检测结果（正常/异常/已失效及原因），并支持「立即检测登录状态」「重新登录」。用户端恢复按钮自动同步上游，无需用户自己去 PingMe 网页端。用户在 PingMe 网页端/后台手动恢复号码后，本站也能自动识别并同步。**网页端短信补拉兜底**：服务启动后 `initPingmeWebSmsPoller()` 默认每 20 秒（`PINGME_WEB_SMS_POLL_MS` 毫秒，`0` 关闭）遍历本地活跃号码，用同一网页登录态调用 `GET /web/getCodeSmsList?app=&number=&pageSize=20&ym=当月`，把网页端短信以 `source: "webPoll"` 写入消息库；与回调共用同一入库/去重/扣费逻辑（按 `smsId`、或同 `app+号码+内容+±3 分钟时间` 去重，避免回调与补拉重复扣费）。回调失效、PingMe 后台回调地址 token 填错或漏推时，用户端仍能收到验证码。网页端还验证过 `GET /web/getVerificationCodePhoneListV2`、`GET /web/getCodeSmsList`、`GET /web/unSubVerificationCodePhone`、`GET /web/subVerificationCodePhone`、`GET /web/lockVerificationCodePhone` 等接口可复用（官方第三方 API 仅支持 US/GB；官网账号支持 83 个国家，其他地区如需开放需改走网页端接口）。
 - 用户端「我的号码」顶部新增「我的号码 / 订阅记录」切换：订阅记录按月查看（上/下月切换），删除号码在到期前显示「恢复号码」按钮，恢复成功提示「号码恢复成功！您现在可以继续使用 … 接收验证码了！」，取消订阅确认框提示停止使用与移入订阅记录。
 - **恢复校验**：回查号码是否生效时**不按 app 过滤**（上游 `getNumberList` 的 app 归属可能与本地记录不一致，过滤会误判为未生效），只按号码匹配；号码重新出现在有效列表且未带过期日即视为恢复成功，重试 5 次×800ms 以容忍上游同步延迟。仅当上游明确返回过期日才拒绝恢复；若提交成功但暂未查到，会提示「稍后刷新我的号码查看」而非误报过期。
 - **上游恢复自动同步**：`GET /api/pingme/numbers` 会先用上游有效列表（`subStatus=1` 且非过期日）重新激活本用户已关闭但仍在上游有效的号码记录（`reactivateUpstreamOwnedNumbers`），再按上游列表同步并关闭失效号码。因此用户在 PingMe 网页端/后台恢复号码后，回到本站刷新「我的号码」即可看到该号码，订阅记录里也显示为「使用中」而非「已过期」。重新激活只作用于当前用户自己的、未被其他活动记录占用的号码，避免误激活已释放或被他人占用的号码。
