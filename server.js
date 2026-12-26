@@ -2709,10 +2709,16 @@ function handleAdminOverview(req, res) {
     store: store.kind
   });
 }
+/** 把注册时间等字段统一成毫秒时间戳（用户 createdAt 可能是 ISO 字符串，订单/流水是数字） */
+function adminSortTimeMs(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const t = Date.parse(String(v || ''));
+  return Number.isFinite(t) ? t : 0;
+}
 function handleAdminList(req, res, url, kind) {
   requireAdmin(req);
   let list = [];
-  if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) }));
+  if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) })).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
   else if (kind === 'orders') list = db.orders.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'ledger') list = db.ledger.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'audit') list = db.audit.slice().reverse();
