@@ -114,6 +114,17 @@
       quoteNoteRef: '暂未读取到官方价，按该项目历史参考价估算；获取号码后以实际单价为准。',
       quoteNoteBase: '暂未读取到官方价，获取号码后按实际单价计费并显示。',
       quoteError: '暂时无法获取该项目价格，获取号码后会显示实际单价。',
+      quoteOneTime: '一次性号码（每条短信）',
+      quoteNoteOneTime: '该地区为一次性号码：按接收到的每条短信计费，无需月租，也不支持订阅保留；最终以获取号码后显示的单价为准。',
+      reuseWebHint: '该地区暂不支持复用旧号码，留空将直接获取新号码。',
+      lockOneTimeBadge: '一次性号码',
+      oneTimeHint: '一次性号码按每条短信计费，无需月租，不支持订阅保留；号码获取后可直接在下方接收验证码。',
+      metaOneTime: '一次性',
+      metaCountry: '地区',
+      dwType: '号码类型',
+      dwCountry: '国家 / 地区',
+      dwTypeOneTime: '一次性号码（每条短信计费，不可订阅）',
+      dwTypeMonthly: '月度号码（可订阅保留）',
       btnLock: '获取号码',
       btnLocking: '获取中…',
       lockPrice: '本次费用',
@@ -426,6 +437,17 @@
       quoteNoteRef: 'Official rates could not be loaded; estimated from this project’s historical reference price. The actual rate applies after getting a number.',
       quoteNoteBase: 'Official rates could not be loaded; the actual rates are shown and charged after getting a number.',
       quoteError: 'Unable to load the price right now; the actual rate will be shown after getting a number.',
+      quoteOneTime: 'One-time number (per SMS)',
+      quoteNoteOneTime: 'This region offers one-time numbers billed per SMS received (no monthly rent, no subscription). The rate shown after getting a number applies.',
+      reuseWebHint: 'Reusing an existing number is not supported for this region; leave it empty to get a new number.',
+      lockOneTimeBadge: 'One-time number',
+      oneTimeHint: 'One-time numbers are billed per SMS with no monthly rent and cannot be subscribed. Codes appear below right after you get the number.',
+      metaOneTime: 'One-time',
+      metaCountry: 'Region',
+      dwType: 'Number type',
+      dwCountry: 'Country / region',
+      dwTypeOneTime: 'One-time (billed per SMS, no subscription)',
+      dwTypeMonthly: 'Monthly (renewable)',
       btnLock: 'Get Number',
       btnLocking: 'Getting…',
       lockPrice: 'Charge',
@@ -642,7 +664,18 @@
     invalid_email: 'Please enter a valid email address',
     invalid_password: 'Password must be 6-128 characters',
     invalid_app: 'Please enter a project/app key',
-    invalid_country: 'Only US or GB is supported for now',
+    invalid_country: 'This region is not available yet. Please choose another region.',
+    country_unavailable: 'No numbers are available for this project in this region. Please choose another region or project.',
+    no_number_available: 'No numbers are available for this project in this region right now. Please choose another region or project.',
+    one_time_no_sub: 'One-time numbers cannot be subscribed; they expire after receiving a code.',
+    reuse_unsupported: 'Reusing an existing number is not supported for this region. Please leave it empty to get a new number.',
+    web_login_required: 'The PingMe web session is not logged in. Please contact the administrator.',
+    web_login_expired: 'The PingMe web session has expired. Please contact the administrator to log in again.',
+    web_phone_required: 'This region requires a linked phone number on the PingMe web account. Please contact the administrator.',
+    web_list_failed: 'Unable to read the PingMe web number list. Please try again later.',
+    sub_failed: 'Unable to subscribe this number right now. Please try again later.',
+    unsub_failed: 'Unable to cancel the subscription right now. Please try again later.',
+    restore_failed: 'Restore failed. Please try again later or contact support.',
     invalid_number: 'Invalid number format',
     missing_credentials: 'Please enter your email and password',
     upstream_forbidden: 'API access denied (403): check that x-app-key is valid and API access is enabled',
@@ -681,6 +714,53 @@
     order_already_paid: 'This order has been paid and credited automatically. No need to delete it.',
     order_delete_failed: 'Unable to confirm this Alipay order status right now. Please try again later.'
   };
+
+  /* 国家/地区英文名（服务端返回中文名；英文界面按此映射，未收录的回退为代码） */
+  const COUNTRY_NAME_EN = {
+    US: 'United States', GB: 'United Kingdom', AU: 'Australia', CA: 'Canada', HK: 'Hong Kong, China', MO: 'Macao, China', TW: 'Taiwan, China',
+    JP: 'Japan', KR: 'South Korea', SG: 'Singapore', MY: 'Malaysia', TH: 'Thailand', VN: 'Vietnam', PH: 'Philippines', ID: 'Indonesia',
+    IN: 'India', PK: 'Pakistan', BD: 'Bangladesh', LK: 'Sri Lanka', NP: 'Nepal', MM: 'Myanmar', KH: 'Cambodia', LA: 'Laos', MN: 'Mongolia',
+    DE: 'Germany', FR: 'France', IT: 'Italy', ES: 'Spain', PT: 'Portugal', NL: 'Netherlands', BE: 'Belgium', CH: 'Switzerland', AT: 'Austria',
+    SE: 'Sweden', NO: 'Norway', DK: 'Denmark', FI: 'Finland', IE: 'Ireland', PL: 'Poland', CZ: 'Czechia', RO: 'Romania', HU: 'Hungary',
+    GR: 'Greece', UA: 'Ukraine', RU: 'Russia', TR: 'Turkey', IL: 'Israel', AE: 'United Arab Emirates', SA: 'Saudi Arabia', QA: 'Qatar',
+    KW: 'Kuwait', EG: 'Egypt', ZA: 'South Africa', NG: 'Nigeria', KE: 'Kenya', GH: 'Ghana', MA: 'Morocco', DZ: 'Algeria',
+    BR: 'Brazil', MX: 'Mexico', AR: 'Argentina', CL: 'Chile', CO: 'Colombia', PE: 'Peru', VE: 'Venezuela', EC: 'Ecuador', UY: 'Uruguay',
+    PY: 'Paraguay', BO: 'Bolivia', CR: 'Costa Rica', PA: 'Panama', DO: 'Dominican Republic', GT: 'Guatemala', NZ: 'New Zealand', FJ: 'Fiji',
+    KZ: 'Kazakhstan', UZ: 'Uzbekistan', AZ: 'Azerbaijan', GE: 'Georgia', AM: 'Armenia', BY: 'Belarus', MD: 'Moldova', RS: 'Serbia',
+    HR: 'Croatia', SI: 'Slovenia', SK: 'Slovakia', BG: 'Bulgaria', LT: 'Lithuania', LV: 'Latvia', EE: 'Estonia', LU: 'Luxembourg',
+    MT: 'Malta', CY: 'Cyprus', IS: 'Iceland'
+  };
+  const FALLBACK_COUNTRIES = [
+    { code: 'US', name: '美国', telCode: '1', channel: 'api' },
+    { code: 'GB', name: '英国', telCode: '44', channel: 'api' }
+  ];
+  /** 当前已开放国家列表（来自 /api/pingme/status 的 countries） */
+  function countryList() {
+    return (state.countries && state.countries.length) ? state.countries : FALLBACK_COUNTRIES;
+  }
+  function countryInfo(code) {
+    const cc = String(code || '').trim().toUpperCase();
+    return countryList().find((c) => String(c.code || '').toUpperCase() === cc) || { code: cc, name: '', telCode: '', channel: cc === 'US' || cc === 'GB' ? 'api' : 'web' };
+  }
+  function countryChannel(code) {
+    const cc = String(code || '').trim().toUpperCase();
+    if (cc === 'US' || cc === 'GB') return 'api';
+    const info = countryInfo(cc);
+    return info.channel || 'web';
+  }
+  function countryLabel(code) {
+    const cc = String(code || '').trim().toUpperCase();
+    if (!cc) return '';
+    const info = countryInfo(cc);
+    const name = lang === 'en' ? (COUNTRY_NAME_EN[cc] || info.name || cc) : (info.name || cc);
+    return info.telCode ? name + ' (+' + info.telCode + ')' : name;
+  }
+  function countryShortName(code) {
+    const cc = String(code || '').trim().toUpperCase();
+    if (!cc) return '';
+    const info = countryInfo(cc);
+    return lang === 'en' ? (COUNTRY_NAME_EN[cc] || info.name || cc) : (info.name || cc);
+  }
 
   const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
   const ICON_REFRESH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>';
@@ -1215,6 +1295,7 @@
     lockStatusLoading: false,
     lastApp: '',
     lastCountry: 'US',
+    countries: null,
     lastReuse: '',
     quote: null,
     quoteSeq: 0,
@@ -1854,6 +1935,10 @@
         mailDriver: d.mailDriver || 'console',
         prices: d.prices || {}
       };
+      state.countries = Array.isArray(d.countries) && d.countries.length
+        ? d.countries.map((c) => ({ code: String(c.code || '').toUpperCase(), name: String(c.name || ''), telCode: String(c.telCode || ''), channel: c.channel === 'api' ? 'api' : 'web' })).filter((c) => c.code)
+        : FALLBACK_COUNTRIES.slice();
+      if (!state.countries.some((c) => c.code === state.lastCountry)) state.lastCountry = 'US';
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return; }
       state.status = null;
@@ -2307,18 +2392,33 @@
     const d = q.data;
     const src = d.source || 'default';
     const badge = src === 'official' ? t('quoteBadgeOfficial') : (src === 'exact' ? t('quoteBadgeExact') : (src === 'app' ? t('quoteBadgeRef') : t('quoteBadgeBase')));
-    const note = src === 'official' ? t('quoteNoteOfficial') : (src === 'exact' ? t('quoteNoteExact') : (src === 'app' ? t('quoteNoteRef') : t('quoteNoteBase')));
+    const hasStd = !!(d.hasFirst || d.hasSms || d.hasSub);
+    const hasOneTime = !!d.hasOneTime;
+    const note = (hasOneTime && !hasStd)
+      ? t('quoteNoteOneTime')
+      : (src === 'official' ? t('quoteNoteOfficial') : (src === 'exact' ? t('quoteNoteExact') : (src === 'app' ? t('quoteNoteRef') : t('quoteNoteBase'))));
     const isOfficial = src === 'official' || src === 'exact';
+    let rows = '';
+    if (hasOneTime) {
+      const range = (d.oneTimeMaxText && d.oneTimeMaxText !== d.oneTimeMinText)
+        ? esc(d.oneTimeMinText || '—') + ' ~ ' + esc(d.oneTimeMaxText)
+        : esc(d.oneTimeMinText || '—');
+      rows += '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteOneTime')) + '</span><strong>' + range + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>';
+    }
+    if (hasStd || !hasOneTime) {
+      rows +=
+        '<div class="lock-quote-item' + (hasOneTime ? '' : ' is-primary') + '"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
+        '<div class="lock-quote-item' + (hasOneTime ? '' : ' is-primary') + '"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.hasFirst ? (d.firstSmsText || '—') : t('quoteAfterLock')) + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.hasSms ? (d.smsText || '—') : t('quoteAfterLock')) + (d.hasSms ? '<small>' + esc(t('quotePerSms')) + '</small>' : '') + '</strong></div>' +
+        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.hasSub ? (d.subText || '—') : t('quoteAfterLock')) + (d.hasSub ? '<small>' + esc(t('quotePerMonth')) + '</small>' : '') + '</strong></div>';
+    }
     box.innerHTML =
       '<div class="lock-quote">' +
         '<div class="lock-quote-head">' +
           '<span>' + esc(t('quoteTitle')) + '</span>' +
           '<span class="lock-quote-badge' + (isOfficial ? ' is-exact' : '') + '">' + esc(badge) + '</span>' +
         '</div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
-        '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.hasFirst ? (d.firstSmsText || '—') : t('quoteAfterLock')) + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.hasSms ? (d.smsText || '—') : t('quoteAfterLock')) + (d.hasSms ? '<small>' + esc(t('quotePerSms')) + '</small>' : '') + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.hasSub ? (d.subText || '—') : t('quoteAfterLock')) + (d.hasSub ? '<small>' + esc(t('quotePerMonth')) + '</small>' : '') + '</strong></div>' +
+        rows +
         '<p class="lock-quote-note">' + esc(note) + '</p>' +
       '</div>';
   }
@@ -2431,7 +2531,14 @@
     if (state.lockResult) {
       const r = state.lockResult;
       const masked = !!r.masked || !r.number;
+      const isOneTime = !masked && (!!r.oneTime || Number(r.numberType) === 2 || r.canSub === false);
       let meta = '<span>' + esc(t('lockAppLabel')) + sep() + '<strong>' + esc(appLabel(r.app) || r.app) + (appLabel(r.app) && appLabel(r.app) !== r.app ? ' · ' + esc(r.app) : '') + '</strong></span>';
+      if (r.countryCode) {
+        meta += '<span>' + esc(t('dwCountry')) + sep() + '<strong>' + esc(countryLabel(r.countryCode)) + '</strong></span>';
+      }
+      if (isOneTime) {
+        meta += '<span class="h-badge">' + esc(t('lockOneTimeBadge')) + '</span>';
+      }
       if (!masked && Number(r.lockFeeFen) > 0 && r.lockFeeText) {
         meta += '<span>' + esc(t('lockPrice')) + sep() + '<strong>' + esc(r.lockFeeText) + '</strong></span>';
       }
@@ -2441,7 +2548,7 @@
       if (!masked && r.smsFeeText) {
         meta += '<span>' + esc(t('quoteNextSms')) + sep() + '<strong>' + esc(r.smsFeeText) + ' ' + esc(t('quotePerSms')) + '</strong></span>';
       }
-      if (!masked && r.subFeeText) {
+      if (!masked && !isOneTime && r.subFeeText) {
         meta += '<span>' + esc(t('walletPriceSub')) + sep() + '<strong>' + esc(r.subFeeText) + ' ' + esc(t('quotePerMonth')) + '</strong></span>';
       }
       if (masked) {
@@ -2463,7 +2570,9 @@
       } else {
         const subCtrl = r.subscribed
           ? '<span class="h-badge is-on">' + esc(t('lockSubscribed')) + '</span>'
-          : '<button class="h-btn h-btn-sm" type="button" data-action="sub" data-app="' + esc(r.app) + '" data-number="' + esc(r.number) + '">' + esc(t('btnSubKeep')) + '</button>';
+          : (isOneTime
+            ? '<span class="h-badge">' + esc(t('lockOneTimeBadge')) + '</span>'
+            : '<button class="h-btn h-btn-sm" type="button" data-action="sub" data-app="' + esc(r.app) + '" data-number="' + esc(r.number) + '">' + esc(t('btnSubKeep')) + '</button>');
         resultHtml +=
           '<div class="lock-result">' +
             '<div class="lock-result-main">' +
@@ -2476,11 +2585,24 @@
               subCtrl +
               '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
             '</div>' +
-            '<p class="lock-tip">' + esc(t('lockTip')) + '</p>' +
+            '<p class="lock-tip">' + esc(isOneTime ? t('oneTimeHint') : t('lockTip')) + '</p>' +
             viewLockSms() +
           '</div>';
       }
     }
+
+    const webCountry = countryChannel(state.lastCountry || 'US') === 'web';
+    const countryOptions = countryList().map((c) => {
+      const code = String(c.code || '').toUpperCase();
+      return '<option value="' + esc(code) + '"' + (state.lastCountry === code ? ' selected' : '') + '>' + esc(countryLabel(code)) + '</option>';
+    }).join('');
+    const reuseField = webCountry
+      ? '<div class="h-field"><label>' + esc(t('labelReuse')) + '</label><span class="h-hint">' + esc(t('reuseWebHint')) + '</span></div>'
+      : '<div class="h-field">' +
+          '<label for="lockNumber">' + esc(t('labelReuse')) + '</label>' +
+          '<input id="lockNumber" name="number" type="text" inputmode="numeric" maxlength="32" autocomplete="off" placeholder="' + esc(t('phReuse')) + '" value="' + esc(state.lastReuse) + '">' +
+          '<span class="h-hint">' + esc(t('reuseHint')) + '</span>' +
+        '</div>';
 
     return '' +
       '<p class="h-panel-desc">' + esc(t('getDesc')) + '</p>' +
@@ -2494,15 +2616,10 @@
         '<div class="h-field">' +
           '<label for="lockCountry">' + esc(t('labelCountry')) + '</label>' +
           '<select id="lockCountry" name="countryCode">' +
-            '<option value="US"' + (state.lastCountry === 'US' ? ' selected' : '') + '>' + esc(t('countryUS')) + '</option>' +
-            '<option value="GB"' + (state.lastCountry === 'GB' ? ' selected' : '') + '>' + esc(t('countryGB')) + '</option>' +
+            countryOptions +
           '</select>' +
         '</div>' +
-        '<div class="h-field">' +
-          '<label for="lockNumber">' + esc(t('labelReuse')) + '</label>' +
-          '<input id="lockNumber" name="number" type="text" inputmode="numeric" maxlength="32" autocomplete="off" placeholder="' + esc(t('phReuse')) + '" value="' + esc(state.lastReuse) + '">' +
-          '<span class="h-hint">' + esc(t('reuseHint')) + '</span>' +
-        '</div>' +
+        reuseField +
         '<button class="h-btn h-submit" id="lockSubmit" type="submit"' + (state.lockBusy ? ' disabled' : '') + '>' + esc(state.lockBusy ? t('btnLocking') : t('btnLock')) + '</button>' +
       '</form>' +
       '<div id="lockQuote" class="lock-quote-slot" aria-live="polite"></div>' +
@@ -2597,19 +2714,24 @@
     const name = String(n.name || app || '');
     const label = appZh(app, name || app);
     const subscribed = !masked && Number(n.subStatus) === 1;
+    const oneTime = !masked && (!!n.oneTime || n.canSub === false || (n.channel === 'web' && Number(n.numberType) === 2));
     const key = numberKey(n);
 
     const meta = [];
     meta.push('<span class="h-badge is-app">' + esc(label) + (app && label !== app ? ' · ' + esc(app) : '') + '</span>');
+    if (n.countryCode) {
+      meta.push('<span>' + esc(t('metaCountry')) + sep() + esc(countryShortName(n.countryCode)) + '</span>');
+    }
     if (!masked) {
-      meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
+      if (oneTime) meta.push('<span class="h-badge">' + esc(t('metaOneTime')) + '</span>');
+      else meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
       if (subscribed) {
         if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
-      } else {
+      } else if (!oneTime) {
         const exp = n.expireDate || n.expireText || n.expireAt || '';
         if (exp) meta.push('<span>' + esc(t('metaExpireDate')) + sep() + esc(exp) + '</span>');
       }
-      const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
+      const rent = oneTime ? '' : (n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent));
       if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
       const rateText = n.smsFeeText || n.codeRate;
       if (rateText) meta.push('<span>' + esc(t('metaRate')) + sep() + esc(rateText) + '</span>');
@@ -2651,6 +2773,8 @@
     const name = String(n.name || app || '');
     const label = appZh(app, name || app);
     const subscribed = !masked && Number(n.subStatus) === 1;
+    const oneTime = !masked && (!!n.oneTime || n.canSub === false || (n.channel === 'web' && Number(n.numberType) === 2));
+    const canSub = !masked && !oneTime;
     const busy = state.busyAction === numberKey(n);
     const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
     const expireText = n.expireDate || n.expireText || n.expiredDate || n.expireAt || '';
@@ -2673,15 +2797,22 @@
         '<div class="drawer-body">' +
           '<div class="drawer-field"><label>' + esc(t('dwApp')) + '</label><div class="val">' + esc(appText) + '</div></div>' +
           (masked ? '' :
-            '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(nextChargeText || t('dwNoValue')) + '</div></div>' +
-            '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
-            '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>') +
+            (n.countryCode || n.channel
+              ? '<div class="drawer-field"><label>' + esc(t('dwCountry')) + '</label><div class="val">' + esc(n.countryCode ? countryLabel(n.countryCode) : '') + '</div></div>' +
+                '<div class="drawer-field"><label>' + esc(t('dwType')) + '</label><div class="val">' + esc(oneTime ? t('dwTypeOneTime') : t('dwTypeMonthly')) + '</div></div>'
+              : '') +
+            (oneTime ? '' :
+              '<div class="drawer-field"><label>' + esc(t('dwNextCharge')) + '</label><div class="val">' + esc(nextChargeText || t('dwNoValue')) + '</div></div>' +
+              '<div class="drawer-field"><label>' + esc(t('dwExpire')) + '</label><div class="val">' + esc(expireText || t('dwNoValue')) + '</div></div>' +
+              '<div class="drawer-field"><label>' + esc(t('dwRent')) + '</label><div class="val">' + esc(rent || t('dwNoValue')) + '</div></div>')) +
           '<div class="drawer-field"><label for="drawerNote">' + esc(t('dwNote')) + '</label>' +
             '<input id="drawerNote" data-phone="' + esc(phone) + '" type="text" maxlength="120" autocomplete="off" placeholder="' + esc(t('dwNotePh')) + '" value="' + esc(note) + '">' +
           '</div>' +
           (masked
             ? '<p class="drawer-hint is-warn">' + esc(t('numberMaskedHint')) + '</p>'
-            : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : (expireText ? t('dwUnsubKeep', { date: expireText }) : t('dwNotSub'))) + '</p>' +
+            : (oneTime
+              ? '<p class="drawer-hint">' + esc(t('oneTimeHint')) + '</p>'
+              : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : (expireText ? t('dwUnsubKeep', { date: expireText }) : t('dwNotSub'))) + '</p>') +
               '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>') +
         '</div>' +
         '<div class="drawer-foot">' +
@@ -2690,7 +2821,9 @@
             : '<button class="h-btn" type="button" data-action="receive" data-number="' + esc(phone) + '">' + esc(t('btnReceive')) + '</button>' +
               (subscribed
                 ? '<button class="drawer-btn-danger" type="button" data-action="unsub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwUnsub')) + '</button>'
-                : '<button class="h-btn-ghost" type="button" data-action="sub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwSub')) + '</button>')) +
+                : (canSub
+                  ? '<button class="h-btn-ghost" type="button" data-action="sub" data-app="' + esc(app) + '" data-number="' + esc(phone) + '"' + (busy ? ' disabled' : '') + '>' + esc(t('dwSub')) + '</button>'
+                  : '<span class="h-badge">' + esc(t('lockOneTimeBadge')) + '</span>'))) +
         '</div>' +
       '</aside>';
   }
@@ -3142,6 +3275,12 @@
   async function handleSubAction(action, app, number) {
     if (state.busyAction) return;
     const key = app + '|' + number;
+    if (action === 'sub') {
+      const target = (state.numbers || []).find((n) => n && n.app === app && normDigits(n.phone) === normDigits(number));
+      const oneTime = !!(target && (target.oneTime || target.canSub === false || (target.channel === 'web' && Number(target.numberType) === 2))) ||
+        !!(state.lockResult && normDigits(state.lockResult.number) === normDigits(number) && (state.lockResult.oneTime || state.lockResult.canSub === false));
+      if (oneTime) { await alertDialog(t('oneTimeHint')); return; }
+    }
     if (action === 'unsub') {
       if (!await confirmDialog(t('confirmUnsub', { number: number }))) return;
     } else {
@@ -3237,9 +3376,10 @@
     state.lockMessagesLimited = false;
     renderPanel();
     try {
+      const lockCountry = state.lastCountry || 'US';
       const d = await api('/api/pingme/lock', {
         method: 'POST',
-        body: { app: app, countryCode: state.lastCountry || 'US', number: state.lastReuse || '' }
+        body: { app: app, countryCode: lockCountry, number: countryChannel(lockCountry) === 'web' ? '' : (state.lastReuse || '') }
       });
       applyLockResult(d, app);
       state.numbers = null; // 下次进入「我的号码」重新拉取
@@ -3277,8 +3417,13 @@
       balanceFen: d.balanceFen,
       lockFeeFen: d.lockFeeFen,
       lockFeeText: d.lockFeeText,
+      channel: d.channel || 'api',
+      countryCode: d.countryCode || state.lastCountry || 'US',
+      numberType: d.numberType,
+      oneTime: !!d.oneTime,
+      canSub: d.canSub !== false,
       app: app,
-      subscribed: false
+      subscribed: !!d.subscribed
     };
     if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
     state.lockMessagesLimited = false;
@@ -3944,7 +4089,7 @@
         if (action === 'use-app') {
           state.lastApp = btn.dataset.app || '';
           const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === state.lastApp.toLowerCase());
-          if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || ''))) state.lastCountry = 'GB';
+          if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) state.lastCountry = 'GB';
           switchTab('get');
           const input = $('#lockApp');
           if (input) { input.focus(); }
@@ -3980,14 +4125,19 @@
         if (!e.target) return;
         if (e.target.id === 'lockCountry') {
           state.lastCountry = e.target.value || 'US';
-          ensureQuote(false);
+          state.lastReuse = '';
+          state.lockResult = null;
+          state.lockError = null;
+          state.lockMessages = null;
+          resetQuote();
+          renderPanel();
           return;
         }
         if (e.target.id !== 'lockApp') return;
         const resolved = resolveAppInput(e.target.value);
         state.lastApp = resolved;
         const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
-        if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || ''))) {
+        if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
           const sel = $('#lockCountry');
           if (sel) sel.value = 'GB';
           state.lastCountry = 'GB';

@@ -12,8 +12,10 @@
     pricesQuery: '',
     pricesPage: 0,
     pricesChangedOnly: false,
+    pricesCountry: '',
     pricesPollTimer: null,
     pricesStatus: null,
+    countriesData: null,
     autoRefresh: false,
     autoRefreshMs: 30000,
     autoRefreshTimer: null,
@@ -28,7 +30,7 @@
     audit: ['审计日志', '关键操作记录'],
     visitors: ['访客记录', '访客 IP、地区、停留时间、访问页面、来源应用与设备，支持单独删除与自动刷新'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
-    prices: ['平台原价', 'PingMe 平台原价库，每周一 04:00 自动更新'],
+    prices: ['平台原价', 'PingMe 平台原价库，每天 04:00 按国家轮换自动更新，可管理开放国家/地区'],
     account: ['账号安全', '管理员账号存数据库，支持后台修改密码与多管理员'],
     channels: ['邮件与支付', '验证码邮件通道与支付宝官方网关配置状态']
   };
@@ -384,7 +386,7 @@
           ${y('arrearsLimit', '欠费阈值（元）', '余额低于该值视为欠费停用')}
         </div>
         <div class="toolbar"><button class="btn primary" data-action="save-settings">保存设置</button></div>
-        <p class="hint">收费公式：站内售价 = PingMe 原价（美元 × 汇率）+ 这里填写的加价（元）。PingMe 原价按每个号码自动读取（短信费率 codeRate 与订阅月租 subRent），不同平台原价不同则售价随之不同；若上游暂未返回某号码的原价，先按 $0.10/条、$0.50/月 估算，等待下次读取后自动修正。金额按「元」填写，支持两位小数。获取号码固定免费；短信按条按号码计费；余额低于该号码一条短信费用时，只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。修改后立即对新扣费生效。PingMe 平台原价由系统每周一 04:00 自动同步到数据库（后台「平台原价」可查看、搜索并手动同步），前台报价与计费优先读取库里的原价，加价规则不变。</p>
+        <p class="hint">收费公式：站内售价 = PingMe 原价（美元 × 汇率）+ 这里填写的加价（元）。PingMe 原价按每个号码自动读取（短信费率 codeRate 与订阅月租 subRent），不同平台原价不同则售价随之不同；若上游暂未返回某号码的原价，先按 $0.10/条、$0.50/月 估算，等待下次读取后自动修正。金额按「元」填写，支持两位小数。获取号码固定免费；短信按条按号码计费；余额低于该号码一条短信费用时，只返回打码号码（如 +1 ******2836），完整号码和短信内容不会下发到前端。修改后立即对新扣费生效。PingMe 平台原价由系统每天 04:00（北京时间）按国家轮换同步到数据库（后台「平台原价」可查看、搜索、管理开放国家并手动同步），前台报价与计费优先读取库里的原价，加价规则不变。</p>
       </div>`;
   }
 
@@ -393,26 +395,46 @@
     const pr = st.progress || {};
     const last = st.last || {};
     const nextText = st.nextAt ? fmtTime(st.nextAt) : '—';
-    if (st.disabled) return '<span class="tag bad">已禁用</span> 自动同步已通过环境变量 JM_PRICE_SYNC_DISABLED 关闭，可手动点击「立即同步」之外的接口不受影响。';
+    const ruleText = st.rule || '每天 04:00（北京时间）检查，按国家轮换更新（每个国家约 7 天一次）';
+    const maxRun = Number(st.maxCountriesPerRun || 4);
+    if (st.disabled) return '<span class="tag bad">已禁用</span> 自动同步已通过环境变量 JM_PRICE_SYNC_DISABLED 关闭，手动点击「立即同步」仍可用。';
+    let html = '';
     if (st.running) {
       if (pr.stage === 'remote') {
-        return `<span class="tag warn">同步中</span> 另一个服务实例正在同步平台原价（共享数据库），完成后会自动刷新。<br><span class="hint" style="margin:0;display:inline-block">下次自动同步：${esc(nextText)}</span>`;
+        html = `<span class="tag warn">同步中</span> 另一个服务实例正在同步平台原价（共享数据库），完成后会自动刷新。<br><span class="hint" style="margin:0;display:inline-block">下次自动检查：${esc(nextText)}</span>`;
+      } else {
+        const pct = Math.max(0, Math.min(100, Number(pr.percent || 0)));
+        const stageText = pr.stage === 'fetch_apps' ? '正在读取 PingMe 平台列表' : '正在逐个读取 PingMe 官网资费（只查价，不锁号）';
+        const cs = Array.isArray(pr.countries) && pr.countries.length ? '本轮国家：' + pr.countries.join('/') + ' · ' : '';
+        html = `<span class="tag warn">同步中 ${pct}%</span> ${esc(cs)}已完成 ${Number(pr.done || 0)} / ${Number(pr.total || 0)} 个「平台×国家」组合 · 收录 ${Number(pr.saved || 0)} · 调价 ${Number(pr.changed || 0)} · 暂无可售 ${Number(pr.empty || 0)} · 已合并 ${Number(pr.merged || 0)} · 失败 ${Number(pr.failed || 0)}${pr.currentApp ? ' · 当前：<span class="mono">' + esc(pr.currentApp) + '</span>' : ''}<br><span class="hint" style="margin:0;display:inline-block">${stageText}；${esc(ruleText)}；下次自动检查：${esc(nextText)}</span>`;
       }
-      const pct = Math.max(0, Math.min(100, Number(pr.percent || 0)));
-      const stageText = pr.stage === 'fetch_apps' ? '正在读取 PingMe 平台列表' : '正在逐个读取 PingMe 官网资费（只查价，不锁号）';
-      return `<span class="tag warn">同步中 ${pct}%</span> 已完成 ${Number(pr.done || 0)} / ${Number(pr.total || 0)} 个「平台×国家」组合 · 收录 ${Number(pr.saved || 0)} · 调价 ${Number(pr.changed || 0)} · 暂无可售 ${Number(pr.empty || 0)} · 已合并 ${Number(pr.merged || 0)} · 失败 ${Number(pr.failed || 0)}${pr.currentApp ? ' · 当前：<span class="mono">' + esc(pr.currentApp) + '</span>' : ''}<br><span class="hint" style="margin:0;display:inline-block">${stageText}；下次自动同步：${esc(nextText)}</span>`;
+    } else if (!last.lastAt) {
+      html = `<span class="tag warn">尚未同步</span> 服务启动或下次自动检查（${esc(nextText)}）时按国家轮换执行；规则：${esc(ruleText)}（每轮最多 ${maxRun} 国）。`;
+    } else {
+      const kind = last.lastStatus === 'ok' ? 'ok' : last.lastStatus === 'partial' ? 'warn' : 'bad';
+      const label = last.lastStatus === 'ok' ? '上次成功' : last.lastStatus === 'partial' ? '上次部分成功' : '上次失败';
+      const total = Number(last.total || 0);
+      const empty = Number(last.empty || 0);
+      const merged = Number(last.merged || 0);
+      const covered = Number(last.saved || 0) + empty + merged + Number(last.failed || 0);
+      const doneCountries = Array.isArray(last.countries) && last.countries.length ? '本轮国家 ' + last.countries.join('/') + ' · ' : '';
+      const coverage = total && covered >= total
+        ? `已覆盖${doneCountries} ${total} 个「平台×国家」组合（暂无可售＝PingMe 官网该组合暂无可用号码，已合并＝PingMe 已将该平台并入其他条目，均非同步遗漏）。`
+        : (doneCountries + (total ? `本轮覆盖 ${covered} / ${total} 个「平台×国家」组合。` : ''));
+      html = `<span class="tag ${kind}">${label}</span> 上次同步：${fmtTime(last.lastAt)} · 耗时 ${Math.max(1, Math.round((Number(last.durationMs) || 0) / 1000))} 秒 · 收录 ${Number(last.saved || 0)} 条 · 调价 ${Number(last.changed || 0)} 条 · 暂无可售 ${empty} 条 · 已合并 ${merged} 条 · 失败 ${Number(last.failed || 0)} 条<br><span class="hint" style="margin:0;display:inline-block">${coverage ? esc(coverage) + '<br>' : ''}下次自动检查：${esc(nextText)}（${esc(ruleText)}，每轮最多 ${maxRun} 国）${last.lastError ? '　上次错误：' + esc(last.lastError) : ''}</span>`;
     }
-    if (!last.lastAt) return `<span class="tag warn">尚未同步</span> 服务启动或每周一 04:00 会自动执行；下次自动：${esc(nextText)}`;
-    const kind = last.lastStatus === 'ok' ? 'ok' : last.lastStatus === 'partial' ? 'warn' : 'bad';
-    const label = last.lastStatus === 'ok' ? '上次成功' : last.lastStatus === 'partial' ? '上次部分成功' : '上次失败';
-    const total = Number(last.total || 0);
-    const empty = Number(last.empty || 0);
-    const merged = Number(last.merged || 0);
-    const covered = Number(last.saved || 0) + empty + merged + Number(last.failed || 0);
-    const coverage = total && covered >= total
-      ? `已覆盖全部 ${total} 个「平台×国家」组合（PingMe 有效平台 × 美国/英国）：暂无可售＝PingMe 官网该组合暂无可用号码，已合并＝PingMe 已将该平台并入其他条目（如 MyPoints/Swag → InboxDollars/Swagbucks 合并条目），均非同步遗漏。`
-      : (total ? `本次覆盖 ${covered} / ${total} 个「平台×国家」组合。` : '');
-    return `<span class="tag ${kind}">${label}</span> 上次同步：${fmtTime(last.lastAt)} · 耗时 ${Math.max(1, Math.round((Number(last.durationMs) || 0) / 1000))} 秒 · 收录 ${Number(last.saved || 0)} 条 · 调价 ${Number(last.changed || 0)} 条 · 暂无可售 ${empty} 条 · 已合并 ${merged} 条 · 失败 ${Number(last.failed || 0)} 条<br><span class="hint" style="margin:0;display:inline-block">${coverage ? esc(coverage) + '<br>' : ''}下次自动同步：${esc(nextText)}（${esc(st.rule || '每周一 04:00')}）${last.lastError ? '　上次错误：' + esc(last.lastError) : ''}</span>`;
+    const by = st.byCountry || {};
+    const keys = Object.keys(by).filter((cc) => by[cc] && Number(by[cc].lastAt)).sort((a, b) => Number(by[b].lastAt) - Number(by[a].lastAt));
+    if (keys.length) {
+      const rows = keys.map((cc) => {
+        const c = by[cc];
+        const k = c.lastStatus === 'ok' ? 'ok' : c.lastStatus === 'partial' ? 'warn' : 'bad';
+        const lb = c.lastStatus === 'ok' ? '成功' : c.lastStatus === 'partial' ? '部分成功' : '失败';
+        return `<tr><td><b>${esc(cc)}</b>${c.legacy ? ' <span class="hint">旧记录</span>' : ''}</td><td>${fmtTime(c.lastAt)}</td><td><span class="tag ${k}">${lb}</span></td><td>${Number(c.saved || 0)}</td><td>${Number(c.changed || 0)}</td><td>${Number(c.empty || 0)}</td><td>${Number(c.failed || 0)}${c.error ? '<div class="hint" style="margin:0">' + esc(String(c.error).slice(0, 160)) + '</div>' : ''}</td></tr>`;
+      }).join('');
+      html += `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer;display:inline-block">各国最近同步（${keys.length} 个国家/地区；越久未更新的会优先轮换）</summary><div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>国家/地区</th><th>最近同步</th><th>结果</th><th>收录</th><th>调价</th><th>暂无可售</th><th>失败</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+    }
+    return html;
   }
 
   function priceChangeHtml(c) {
@@ -443,15 +465,47 @@
     }, 2500);
   }
 
+  function countriesPanelHtml(cd, d) {
+    const open = (cd && cd.openCountries) || [];
+    const list = (cd && cd.countries) || [];
+    const maxRun = (cd && cd.maxCountriesPerRun) || 4;
+    const chips = list.map((c) => {
+      const titleBase = `价格行数 ${c.priceRows || 0}（月度 ${c.monthly || 0} · 一次性 ${c.oneTime || 0}）` +
+        (c.lastAt ? ` · 最近同步 ${fmtTime(c.lastAt)}` : ' · 尚未同步') +
+        (c.error ? ` · 错误：${String(c.error).slice(0, 80)}` : '');
+      if (c.locked) {
+        return `<span class="tag ok" title="${esc(titleBase)}">${esc(c.code)} ${esc(c.name)} · API 常开 · ${Number(c.priceRows || 0)}</span>`;
+      }
+      return `<button class="btn sm${c.enabled ? ' primary' : ''}" type="button" data-action="country-toggle" data-code="${esc(c.code)}" data-enabled="${c.enabled ? '1' : '0'}" title="${esc((c.enabled ? '点击关闭：' : '点击开放并同步价格：') + titleBase)}">${esc(c.code)} ${esc(c.name)} ${c.enabled ? '✓' : '+'}${Number(c.priceRows || 0) ? ' · ' + Number(c.priceRows || 0) : ''}</button>`;
+    }).join('');
+    return `
+      <div class="panel">
+        <h2>国家 / 地区开放管理 <span class="hint" style="margin:0">网页端通道已开放 <b>${open.length}</b> 个（另有 US / GB 走官方 API 常开）</span></h2>
+        <p class="hint">US / GB 走 PingMe 官方第三方 API（始终开放）；其他国家/地区走后台已登录的 PingMe 网页端接口（取号 / 订阅 / 取消 / 恢复 / 短信补拉）。开放的国家会出现在前台「国家 / 地区」下拉框中，并纳入价格库同步。列表来自 PingMe 网页端官网（当前 ${list.length} 个国家/地区）；「一键开放全部」会把官网可查到的国家全部开放，并按「每轮最多 ${maxRun} 国」分批自动补齐价格库（每天 04:00 继续轮换，越久未同步的优先）。</p>
+        <div class="toolbar">
+          <button class="btn sm primary" type="button" data-action="countries-enable-all">一键开放全部可查国家</button>
+          <button class="btn sm" type="button" data-action="countries-reset">恢复默认（AU/CA/HK/JP）</button>
+          <button class="btn sm" type="button" data-action="countries-refresh">刷新官网国家列表</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${chips || '<span class="hint">暂无国家列表，请点击「刷新官网国家列表」或确认 PingMe 网页端已登录</span>'}</div>
+      </div>`;
+  }
+
   async function renderPrices() {
     const limit = 120;
     const q = state.pricesQuery || '';
     const page = Math.max(0, state.pricesPage || 0);
-    const d = await api('/api/admin/prices?limit=' + limit + '&offset=' + (page * limit) + '&q=' + encodeURIComponent(q) + (state.pricesChangedOnly ? '&changedOnly=1' : ''));
+    const cc = state.pricesCountry || '';
+    const [d, cd] = await Promise.all([
+      api('/api/admin/prices?limit=' + limit + '&offset=' + (page * limit) + '&q=' + encodeURIComponent(q) + (state.pricesChangedOnly ? '&changedOnly=1' : '') + (cc ? '&country=' + encodeURIComponent(cc) : '')),
+      api('/api/admin/countries').catch(() => null)
+    ]);
     state.pricesStatus = d;
+    state.countriesData = cd;
     const st = d.status || {};
     const maxPage = Math.max(0, Math.ceil(d.total / limit) - 1);
     if (page > maxPage) { state.pricesPage = maxPage; return renderPrices(); }
+    const countryOpts = '<option value="">全部已开放国家/地区</option>' + (d.countries || []).map((c) => `<option value="${esc(c.code)}"${cc === c.code ? ' selected' : ''}>${esc(c.code)} ${esc(c.name)}（${Number(c.count || 0)} 条${c.channel === 'web' ? ' · 网页端' : ' · API'}）</option>`).join('');
     const rows = d.items.map((r) => {
       const rawCell = `<div>首条 ${usdText(r.firstUsd)}${r.oneTimeMinUsd !== null && r.oneTimeMinUsd !== undefined ? '　一次性 ' + usdText(r.oneTimeMinUsd) + (r.oneTimeMaxUsd !== null && r.oneTimeMaxUsd !== undefined && r.oneTimeMaxUsd !== r.oneTimeMinUsd ? '~' + usdText(r.oneTimeMaxUsd) : '') : ''}</div><div>后续 ${usdText(r.smsUsd)}/条 · 月租 ${usdText(r.subUsd)}/月</div>`;
       const priceCell = `<div>首条 <b>${r.firstSmsText ? esc(r.firstSmsText) : '—'}</b>${r.oneTimeMinText ? '　一次性 <b>' + esc(r.oneTimeMinText) + (r.oneTimeMaxText && r.oneTimeMaxText !== r.oneTimeMinText ? '~' + esc(r.oneTimeMaxText) : '') + '</b>' : ''}</div><div>后续 ${r.smsText ? esc(r.smsText) + '/条' : '—'} · 月租 ${r.subText ? esc(r.subText) + '/月' : '—'}</div>`;
@@ -471,23 +525,27 @@
       </tr>`;
     }).join('');
     const changeRows = (d.changes || []).map(priceChangeHtml).join('');
+    const syncScope = cc ? cc : '';
     $('#content').innerHTML = `
+      ${countriesPanelHtml(cd, d)}
       <div class="panel">
-        <h2>同步状态 <button class="btn primary sm" data-action="prices-sync" ${st.running || st.disabled ? 'disabled' : ''}>${st.running ? '同步中…' : '立即同步'}</button></h2>
+        <h2>同步状态 <button class="btn primary sm" data-action="prices-sync" ${st.running || st.disabled ? 'disabled' : ''}>${st.running ? '同步中…' : (syncScope ? '立即同步 ' + esc(syncScope) : '立即同步')}</button></h2>
         <div id="pricesStatus">${pricesStatusHtml(d)}</div>
-        <p class="hint">价格来源：PingMe 官网资费接口（与官网选定项目后显示的价格一致），仅查询价格，不锁号、不扣 PingMe 余额。系统每周一 04:00（北京时间）自动更新全部有效平台的美国/英国价格并写入数据库；数据库已有价格时，前台「获取号码前资费预览」和号码计费直接读取库里的价格，未收录或同步失败时才实时回查官网。站内售价仍按「PingMe 原价 × 美元汇率 + 后台加价」实时计算（当前汇率 ${esc(d.settings.usdRate)}，短信加价 ${yuan(d.settings.priceSms)}，月租加价 ${yuan(d.settings.priceSub)}，可在「资费与额度」修改，加价规则不变）。</p>
+        <p class="hint">价格来源：PingMe 官网资费接口（与官网选定项目后显示的价格一致），仅查询价格，不锁号、不扣 PingMe 余额。系统每天 04:00（北京时间）检查并按国家轮换更新（每次最多 ${Number(st.maxCountriesPerRun || 4)} 个国家/地区，越久未同步的优先，每个国家约 7 天同步一次）；US/GB 走官方 API，其他国家走网页端同一官网资费接口。数据库已有价格时，前台「获取号码前资费预览」和号码计费直接读取库里的价格，未收录或同步失败时才实时回查官网。站内售价仍按「PingMe 原价 × 美元汇率 + 后台加价」实时计算（当前汇率 ${esc(d.settings.usdRate)}，短信加价 ${yuan(d.settings.priceSms)}，月租加价 ${yuan(d.settings.priceSub)}，可在「资费与额度」修改，加价规则不变）。</p>
       </div>
       <div class="panel">
-        <h2>平台原价库 <span class="hint" style="margin:0">共 ${d.allCount} 条 · ${d.apps} 个平台${d.hiddenCount ? ' · 已隐藏 ' + d.hiddenCount + ' 个平台' : ''} · 当前筛选 ${d.total} 条</span></h2>
+        <h2>平台原价库 <span class="hint" style="margin:0">共 ${d.allCount} 条 · ${d.apps} 个平台${d.hiddenCount ? ' · 已隐藏 ' + d.hiddenCount + ' 个平台' : ''} · 当前筛选 ${d.total} 条${cc ? '（' + esc(cc) + '）' : ''}</span></h2>
         <div class="toolbar">
           <input id="pricesQuery" placeholder="搜索平台名称或 app 标识，如 paypal / 贝宝" value="${esc(q)}" style="width:260px">
+          <select id="pricesCountryFilter" title="按国家/地区筛选">${countryOpts}</select>
           <button class="btn sm" data-action="prices-search">搜索</button>
           ${q ? '<button class="btn sm" data-action="prices-clear">清空</button>' : ''}
           <button class="btn sm ${state.pricesChangedOnly ? 'primary' : ''}" data-action="prices-toggle-changed">只看调过价的</button>
+          ${cc ? '<button class="btn sm" data-action="prices-country-clear">清除国家筛选</button>' : ''}
         </div>
-        <p class="hint">「隐藏」按平台生效（该平台所有国家行一起隐藏）：隐藏后，前台「项目列表」搜索不到该平台，也不能新取号（直接调接口同样会被拒绝）；已有号码仍可正常查看短信、取消/恢复。每个平台都有独立的「隐藏 / 启用」按钮，随时可恢复显示。</p>
+        <p class="hint">「隐藏」按平台生效（该平台所有国家行一起隐藏）：隐藏后，前台「项目列表」搜索不到该平台，也不能新取号（直接调接口同样会被拒绝）；已有号码仍可正常查看短信、取消/恢复。每个平台都有独立的「隐藏 / 启用」按钮，随时可恢复显示。一次性号码（仅部分国家/平台有）每条短信按该区间最高价计费（保守不亏），不可订阅。</p>
         <div class="table-wrap"><table><thead><tr><th>平台</th><th>前端显示</th><th>国家</th><th>PingMe 原价（美元）</th><th>站内售价（原价×汇率+加价）</th><th>调价标记</th><th>最近同步</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7">${empty(q || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
+        <tbody>${rows || `<tr><td colspan="7">${empty(q || cc || state.pricesChangedOnly ? '没有匹配的平台价格' : '暂无平台价格，点击上方「立即同步」或等待自动同步')}</td></tr>`}</tbody></table></div>
         <div class="toolbar" style="margin-top:10px;justify-content:space-between">
           <span class="hint" style="margin:0">第 ${page + 1} / ${maxPage + 1} 页</span>
           <span>
@@ -1078,9 +1136,37 @@
       } else if (action === 'goto-channels') {
         state.section = 'channels'; render();
       } else if (action === 'prices-sync') {
-        const d = await api('/api/admin/prices/sync', { method: 'POST', body: {} });
-        toast(d.alreadyRunning ? '同步正在进行中' : '已开始同步，预计 15~30 分钟完成', 'good');
+        const ccSync = state.pricesCountry || '';
+        const d = await api('/api/admin/prices/sync', { method: 'POST', body: ccSync ? { country: ccSync } : {} });
+        toast(d.alreadyRunning ? '同步正在进行中' : (ccSync ? `已开始同步 ${ccSync} 的平台原价` : `已开始同步（按国家轮换，本轮最多 ${Number(d.maxCountriesPerRun || 4)} 个国家/地区）`), 'good');
         await render();
+      } else if (action === 'countries-enable-all') {
+        if (!window.confirm('确定开放 PingMe 网页端可查到的全部国家/地区吗？\n开放后前台「国家 / 地区」下拉会列出这些国家，系统会按每轮最多 4 国分批同步价格库（越久未同步的优先，其余在后续每天 04:00 自动补齐）。')) return;
+        const d = await api('/api/admin/countries', { method: 'POST', body: { action: 'enableAll' } });
+        toast(`已开放 ${d.openCountries.length} 个网页端国家/地区${d.queued && d.queued.length ? '，正在优先同步：' + d.queued.join('、') : ''}${d.pending ? '，其余 ' + d.pending + ' 国将自动轮换补齐' : ''}`, 'good');
+        await render();
+        setTimeout(() => { if (state.section === 'prices') render().catch(() => {}); }, 2500);
+      } else if (action === 'countries-reset') {
+        if (!window.confirm('确定恢复默认开放国家/地区（AU / CA / HK / JP）吗？\n其他国家会从前台「国家 / 地区」下拉隐藏（价格库数据保留）。')) return;
+        const d = await api('/api/admin/countries', { method: 'POST', body: { action: 'reset' } });
+        toast('已恢复默认开放国家：' + (d.openCountries || []).join('、'), 'good');
+        await render();
+      } else if (action === 'countries-refresh') {
+        const d = await api('/api/admin/countries?refresh=1');
+        toast(`已刷新 PingMe 官网国家列表，共 ${Number(d.total || 0)} 个国家/地区`, 'good');
+        await render();
+      } else if (action === 'country-toggle') {
+        const code = el.dataset.code || '';
+        const enabled = el.dataset.enabled !== '1';
+        if (!code) return;
+        if (!enabled && !window.confirm(`确定关闭「${code}」吗？\n关闭后前台「国家 / 地区」下拉不再显示该地区（已有号码仍可在「我的号码」查看和管理，价格库数据保留）。`)) return;
+        const d = await api('/api/admin/countries', { method: 'POST', body: { code, enabled } });
+        toast(enabled ? `已开放 ${code}${d.queued && d.queued.length ? '，正在同步该国价格' : ''}` : `已关闭 ${code}`, 'good');
+        if (state.pricesCountry === code && !enabled) state.pricesCountry = '';
+        await render();
+        if (enabled) setTimeout(() => { if (state.section === 'prices') render().catch(() => {}); }, 2500);
+      } else if (action === 'prices-country-clear') {
+        state.pricesCountry = ''; state.pricesPage = 0; await render();
       } else if (action === 'prices-search') {
         const input = $('#pricesQuery');
         state.pricesQuery = input ? input.value.trim() : '';
@@ -1131,6 +1217,13 @@
     if (btn) { onAction(btn.dataset.action, btn); return; }
   });
   $('#refreshBtn').addEventListener('click', () => render());
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'pricesCountryFilter' && state.section === 'prices') {
+      state.pricesCountry = e.target.value || '';
+      state.pricesPage = 0;
+      render();
+    }
+  });
   $('#autoRefreshBtn').addEventListener('click', toggleAutoRefresh);
   $('#autoRefreshInterval').addEventListener('change', (e) => {
     state.autoRefreshMs = Math.max(5, Number(e.target.value) || 30) * 1000;

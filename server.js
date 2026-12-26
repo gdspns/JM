@@ -108,18 +108,29 @@ const OFFICIAL_QUOTE_TTL_MS = 10 * 60 * 1000;
 const OFFICIAL_QUOTE_FAIL_TTL_MS = 60 * 1000;
 const officialQuoteCache = new Map();
 const officialQuoteInflight = new Map();
-// 平台原价库：每周一 04:00（北京时间）自动从 PingMe 官网同步全部有效平台 × 美国/英国价格
-const PRICE_SYNC_COUNTRIES = ['US', 'GB'];
+// 地区通道：US/GB 走 PingMe 官方第三方 API（支持回调+取号+取消）；其他国家走 PingMe 网页端接口（后台已登录网页端）
+const API_COUNTRIES = ['US', 'GB'];
+const DEFAULT_OPEN_WEB_COUNTRIES = ['AU', 'CA', 'HK', 'JP']; // 网页端默认开放的国家（美国/英国始终开放）
+const DEFAULT_COUNTRY_META = {
+  US: { name: '美国', telCode: '1' }, GB: { name: '英国', telCode: '44' },
+  AU: { name: '澳大利亚', telCode: '61' }, CA: { name: '加拿大', telCode: '1' },
+  HK: { name: '中国香港', telCode: '852' }, JP: { name: '日本', telCode: '81' }
+};
+const COUNTRY_LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const WEB_COUNTRY_ORDER = ['AU', 'CA', 'HK', 'JP'];
+// 平台原价库：每天 04:00（北京时间）检查，按国家轮换同步（每个国家约 7 天更新一次）
 const PRICE_SYNC_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const PRICE_SYNC_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.PRICE_SYNC_CONCURRENCY) || 2));
 const PRICE_SYNC_DELAY_MS = Math.max(0, Number(process.env.PRICE_SYNC_DELAY_MS) || 250);
 const PRICE_SYNC_LIMIT = Math.max(0, Number(process.env.PRICE_SYNC_LIMIT) || 0); // 仅调试用：限制同步平台数量
+const PRICE_SYNC_MAX_COUNTRIES_PER_RUN = Math.max(1, Math.min(20, Number(process.env.PRICE_SYNC_MAX_COUNTRIES_PER_RUN) || 4)); // 定时/轮换每次最多同步几个国家
+const PRICE_SYNC_MANUAL_MAX_COUNTRIES = Math.max(PRICE_SYNC_MAX_COUNTRIES_PER_RUN, Math.min(20, Number(process.env.PRICE_SYNC_MANUAL_MAX_COUNTRIES) || 8));
 const PRICE_CHANGES_MAX = 600;
 const PRICE_SYNC_STALE_MS = 60 * 60 * 1000; // 数据库里的「同步中」标记超过 1 小时视为上次异常中断
 const PRICE_SYNC_DISABLED = /^(1|true|yes)$/i.test(process.env.JM_PRICE_SYNC_DISABLED || '');
 let priceSyncRunning = false;
 let priceSyncTimer = null;
-let priceSyncProgress = { running: false, stage: 'idle', trigger: '', startedAt: 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '' };
+let priceSyncProgress = { running: false, stage: 'idle', trigger: '', startedAt: 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '', countries: [] };
 
 /* ------------------------------------------------------------------ *
  * 工具
@@ -1347,6 +1358,85 @@ async function getOfficialQuote(app, countryCode) {
   return lookupStoredAppPrice(app, countryCode) || fetchOfficialAppQuote(app, countryCode);
 }
 
+/* ------------------------- 国家/地区（US/GB 官方 API 通道 + 其他地区网页端通道） ------------------------- */
+function normCountryCode(v) { return String(v || '').trim().toUpperCase(); }
+function isApiCountry(cc) { return API_COUNTRIES.includes(normCountryCode(cc)); }
+function openWebCountries() {
+  const raw = (db.settings && Array.isArray(db.settings.openCountries)) ? db.settings.openCountries : DEFAULT_OPEN_WEB_COUNTRIES;
+  const out = [];
+  for (const x of raw) {
+    const cc = normCountryCode(x);
+    if (!/^[A-Z]{2}$/.test(cc) || API_COUNTRIES.includes(cc) || out.includes(cc)) continue;
+    out.push(cc);
+  }
+  return out;
+}
+/** 已开放的全部国家：US/GB 始终在前，其后是后台启用的网页端国家（默认 AU/CA/HK/JP） */
+function enabledCountries() { return API_COUNTRIES.concat(openWebCountries()); }
+function isCountryEnabled(cc) { return isApiCountry(cc) || openWebCountries().includes(normCountryCode(cc)); }
+function countryChannel(cc) { return isApiCountry(cc) ? 'api' : 'web'; }
+function cleanCountryName(name, code) {
+  if (code === 'HK') return '中国香港';
+  if (code === 'MO') return '中国澳门';
+  if (code === 'TW') return '中国台湾';
+  const s = String(name || '').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').trim();
+  return s || code || '';
+}
+function normalizeCountryList(list) {
+  const seen = new Set();
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || typeof c !== 'object') continue;
+    const code = normCountryCode(c.code || c.countryCode || c.countrycode || c.value);
+    if (!/^[A-Z]{2}$/.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    out.push({ code, name: cleanCountryName(c.name, code), telCode: String(c.telCode || c.telcode || '').trim(), hot: Boolean(c.hot) });
+  }
+  return out;
+}
+let countriesFetchInflight = null;
+/** 读取 PingMe 官方国家列表（/web/getAppList 的 countrys，83 个国家/地区；缓存 7 天） */
+async function fetchOfficialCountries(opts) {
+  const force = !!(opts && opts.force);
+  const cached = Array.isArray(db.settings && db.settings.countries) ? db.settings.countries : [];
+  const at = Number((db.settings && db.settings.countriesAt) || 0);
+  if (!force && cached.length && at && Date.now() - at < COUNTRY_LIST_TTL_MS) return cached;
+  if (countriesFetchInflight) return countriesFetchInflight;
+  countriesFetchInflight = (async () => {
+    try {
+      const data = await pingmeWebRequest('/getAppList', {});
+      const list = normalizeCountryList(data && (data.countrys || data.countries));
+      if (list.length) {
+        mutate((s) => { s.settings.countries = list; s.settings.countriesAt = Date.now(); });
+        return list;
+      }
+    } catch (err) {
+      console.warn('[countries] 读取 PingMe 国家列表失败：', err && err.message ? err.message : err);
+    }
+    return cached;
+  })().finally(() => { countriesFetchInflight = null; });
+  return countriesFetchInflight;
+}
+function countryMeta(cc) {
+  const code = normCountryCode(cc);
+  const list = Array.isArray(db.settings && db.settings.countries) ? db.settings.countries : [];
+  const hit = list.find((c) => c && normCountryCode(c.code) === code);
+  const def = DEFAULT_COUNTRY_META[code] || { name: code, telCode: '' };
+  return { code, name: (hit && hit.name) || def.name, telCode: String((hit && hit.telCode) || def.telCode || ''), hot: Boolean(hit && hit.hot) };
+}
+function countryName(cc) { return countryMeta(cc).name; }
+/** 号码展示用：按号码记录/国家补全国际区号，如 +61 ******0405 */
+function telCodeForRecord(rec) {
+  if (!rec) return '';
+  const t = String(rec.telCode || '').trim();
+  if (t) return t;
+  const cc = normCountryCode(rec.countryCode || inferCountryCode(rec));
+  if (cc && DEFAULT_COUNTRY_META[cc]) return DEFAULT_COUNTRY_META[cc].telCode;
+  const list = Array.isArray(db.settings && db.settings.countries) ? db.settings.countries : [];
+  const hit = list.find((c) => c && normCountryCode(c.code) === cc);
+  return hit ? String(hit.telCode || '') : '';
+}
+
 /* ------------------------- 平台原价库：每周同步 PingMe 官网资费 ------------------------- */
 function priceSyncSleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -1371,7 +1461,13 @@ async function fetchOfficialAppList() {
 function applyPriceResults(items) {
   let saved = 0;
   let changed = 0;
+  const byCountry = {};
   const now = Date.now();
+  const stat = (cc) => {
+    const k = normCountryCode(cc);
+    if (!byCountry[k]) byCountry[k] = { saved: 0, changed: 0 };
+    return byCountry[k];
+  };
   mutate((s) => {
     if (!Array.isArray(s.appPrices)) s.appPrices = [];
     if (!Array.isArray(s.priceChanges)) s.priceChanges = [];
@@ -1413,19 +1509,58 @@ function applyPriceResults(items) {
             at: now, fields: diffs, prev, next: changedNow
           });
           changed++;
+          stat(item.countryCode).changed++;
         }
         s.appPrices[idx.get(item.id)] = next;
       } else {
         idx.set(item.id, s.appPrices.length);
         s.appPrices.push(next);
       }
+      stat(item.countryCode).saved++;
       saved++;
     }
     if (newChanges.length) {
       s.priceChanges = s.priceChanges.concat(newChanges).slice(-PRICE_CHANGES_MAX);
     }
   });
-  return { saved, changed };
+  return { saved, changed, byCountry };
+}
+
+/** 每个国家最近一次原价同步结果（jm_settings.priceSyncByCountry） */
+function priceSyncCountryStats() {
+  const raw = (db.settings && db.settings.priceSyncByCountry && typeof db.settings.priceSyncByCountry === 'object') ? db.settings.priceSyncByCountry : {};
+  const out = {};
+  for (const cc of enabledCountries()) {
+    const st = raw[cc];
+    if (st && typeof st === 'object') out[cc] = st;
+    else if (API_COUNTRIES.includes(cc) && db.settings.priceSync && Number(db.settings.priceSync.lastAt)) {
+      // 兼容旧版数据：旧版只记录 US/GB 总体同步时间
+      out[cc] = { lastAt: Number(db.settings.priceSync.lastAt) || 0, lastStatus: String(db.settings.priceSync.lastStatus || ''), saved: Number(db.settings.priceSync.saved || 0), legacy: true };
+    }
+  }
+  return out;
+}
+function priceCountryLastAt(cc, stats) {
+  const st = (stats || priceSyncCountryStats())[cc];
+  return st ? Number(st.lastAt || 0) : 0;
+}
+/** 选出本轮要同步的国家：显式 only；forceAll（手动）取最久未同步的若干启用国家；否则取已到期的启用国家（每次最多 N 个） */
+function pickPriceSyncCountries(opts, stats) {
+  const o = opts || {};
+  const now = Date.now();
+  const enabled = enabledCountries();
+  if (Array.isArray(o.only) && o.only.length) {
+    const out = [];
+    for (const x of o.only) {
+      const cc = normCountryCode(x);
+      if (enabled.includes(cc) && !out.includes(cc)) out.push(cc);
+    }
+    return out;
+  }
+  const sorted = enabled.slice().sort((a, b) => priceCountryLastAt(a, stats) - priceCountryLastAt(b, stats));
+  if (o.forceAll) return sorted.slice(0, Number(o.limit) > 0 ? Number(o.limit) : PRICE_SYNC_MANUAL_MAX_COUNTRIES);
+  const due = sorted.filter((cc) => { const at = priceCountryLastAt(cc, stats); return !at || now - at >= PRICE_SYNC_INTERVAL_MS; });
+  return due.slice(0, PRICE_SYNC_MAX_COUNTRIES_PER_RUN);
 }
 
 function priceSyncStatusView() {
@@ -1434,49 +1569,60 @@ function priceSyncStatusView() {
   const running = priceSyncRunning || dbActive;
   const progress = priceSyncRunning
     ? Object.assign({}, priceSyncProgress)
-    : (dbActive ? { running: true, stage: 'remote', trigger: last.activeTrigger || '', startedAt: Number(last.activeStartedAt) || 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '' } : Object.assign({}, priceSyncProgress, { running: false }));
+    : (dbActive ? { running: true, stage: 'remote', trigger: last.activeTrigger || '', startedAt: Number(last.activeStartedAt) || 0, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0, percent: 0, currentApp: '', lastError: '', countries: Array.isArray(last.countries) ? last.countries : [] } : Object.assign({}, priceSyncProgress, { running: false }));
   return {
     running,
     disabled: PRICE_SYNC_DISABLED,
     progress,
     last,
     nextAt: PRICE_SYNC_DISABLED ? 0 : nextPriceSyncAt(Date.now()),
-    countries: PRICE_SYNC_COUNTRIES.slice(),
-    rule: '每周一 04:00（北京时间）自动更新'
+    countries: enabledCountries(),
+    byCountry: priceSyncCountryStats(),
+    maxCountriesPerRun: PRICE_SYNC_MAX_COUNTRIES_PER_RUN,
+    rule: '每天 04:00（北京时间）检查，按国家轮换更新（每个国家约 7 天一次）'
   };
 }
 
-/** 计算下一次「周一 04:00（北京时间）」的时间戳（UTC 周日 20:00，不依赖服务器时区） */
+/** 计算下一次「每天 04:00（北京时间）」的时间戳（不依赖服务器时区） */
 function nextPriceSyncAt(nowMs) {
   const BJ_OFFSET = 8 * 60 * 60 * 1000;
   const now = Number(nowMs) || Date.now();
   const bj = new Date(now + BJ_OFFSET);
-  let daysAhead = (1 - bj.getUTCDay() + 7) % 7; // 周一 = 1
   const targetFor = (extraDays) => Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate() + extraDays, 4, 0, 0, 0) - BJ_OFFSET;
-  let target = targetFor(daysAhead);
-  if (target <= now) target = targetFor(daysAhead + 7);
+  let target = targetFor(0);
+  if (target <= now) target = targetFor(1);
   return target;
 }
 
 /**
- * 执行一轮平台原价同步：平台列表 × 美国/英国，逐个读取 PingMe 官网资费并写入数据库。
- * 不调用 lockNumber，不锁号、不消耗 PingMe 余额；并发固定为 2 且带间隔。
+ * 执行一轮平台原价同步：平台列表 × 本轮选中的国家（US/GB 及后台已开放的网页端国家），
+ * 逐个读取 PingMe 官网资费并写入数据库。不锁号、不消耗 PingMe 余额；并发默认 2 且带间隔。
+ * trigger: 'startup' | 'schedule' | 'manual' | 'country-open'；opts: { countries?: string[], forceAll?: boolean }
  */
-async function runPriceSync(trigger) {
+async function runPriceSync(trigger, opts) {
   if (priceSyncRunning) return priceSyncProgress;
   if (PRICE_SYNC_DISABLED) return priceSyncProgress;
+  const stats = priceSyncCountryStats();
+  const o = opts || {};
+  const countries = pickPriceSyncCountries({ only: o.countries, forceAll: o.forceAll || trigger === 'manual', limit: o.limit }, stats);
+  if (!countries.length) {
+    console.log('[price-sync] 本轮没有到期的国家（全部在 7 天有效期内），跳过同步');
+    return { ok: true, skipped: true, countries: [], total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0 };
+  }
   priceSyncRunning = true;
   const startedAt = Date.now();
   priceSyncProgress = {
     running: true, stage: 'fetch_apps', trigger: trigger || 'manual',
     startedAt, total: 0, done: 0, saved: 0, changed: 0, failed: 0, empty: 0, merged: 0,
-    percent: 0, currentApp: '', lastError: ''
+    percent: 0, currentApp: '', lastError: '', countries: countries.slice()
   };
-  // 在数据库写入「同步中」标记，避免其他实例（如本地与线上共用同一个库）重复启动全量同步
+  const cAcc = {};
+  for (const cc of countries) cAcc[cc] = { saved: 0, changed: 0, empty: 0, merged: 0, failed: 0, error: '' };
+  // 在数据库写入「同步中」标记，避免其他实例（如本地与线上共用同一个库）重复启动同步
   try {
     mutate((s) => {
       s.settings.priceSync = Object.assign({}, s.settings.priceSync || {}, {
-        running: true, activeStartedAt: startedAt, activeTrigger: trigger || 'manual'
+        running: true, activeStartedAt: startedAt, activeTrigger: trigger || 'manual', activeCountries: countries.slice()
       });
     });
   } catch (err) {
@@ -1488,7 +1634,7 @@ async function runPriceSync(trigger) {
     if (!apps.length) throw new Error('PingMe 项目列表为空');
     if (PRICE_SYNC_LIMIT > 0) apps.splice(PRICE_SYNC_LIMIT);
     const tasks = [];
-    for (const a of apps) for (const cc of PRICE_SYNC_COUNTRIES) tasks.push({ app: a.app, name: a.name, cc });
+    for (const a of apps) for (const cc of countries) tasks.push({ app: a.app, name: a.name, cc });
     priceSyncProgress.total = tasks.length;
     priceSyncProgress.stage = 'fetch_prices';
     let cursor = 0;
@@ -1499,6 +1645,11 @@ async function runPriceSync(trigger) {
       const res = applyPriceResults(batch);
       priceSyncProgress.saved += res.saved;
       priceSyncProgress.changed += res.changed;
+      for (const cc of Object.keys(res.byCountry || {})) {
+        if (!cAcc[cc]) continue;
+        cAcc[cc].saved += Number(res.byCountry[cc].saved || 0);
+        cAcc[cc].changed += Number(res.byCountry[cc].changed || 0);
+      }
     };
     const worker = async () => {
       while (true) {
@@ -1520,6 +1671,7 @@ async function runPriceSync(trigger) {
               });
             } else {
               priceSyncProgress.empty++;
+              cAcc[task.cc].empty++;
             }
             break;
           } catch (err) {
@@ -1527,11 +1679,14 @@ async function runPriceSync(trigger) {
             // PingMe 对已合并的旧平台条目返回 400 + 指定合并后的平台名（如 MyPoints/Swag → InboxDollars/Swagbucks/...），
             // 属于官方已收录但无独立报价，不计为同步失败
             const movedTo = err && Number(err.webStatus) === 400 && (/请在列表中选择/.test(String(err.retmsg || '')) || Number(err.retcode) === 500003 || Number(err.retcode) === 500005);
-            if (movedTo) { priceSyncProgress.merged++; break; }
+            if (movedTo) { priceSyncProgress.merged++; cAcc[task.cc].merged++; break; }
             if (attempt < 2) { await priceSyncSleep(1200); continue; }
             priceSyncProgress.failed++;
+            cAcc[task.cc].failed++;
+            const msg = err && err.message ? err.message : String(err);
+            if (!cAcc[task.cc].error) cAcc[task.cc].error = task.app + ': ' + msg;
             if (!priceSyncProgress.lastError) {
-              priceSyncProgress.lastError = task.app + ' ' + task.cc + ': ' + (err && err.message ? err.message : String(err));
+              priceSyncProgress.lastError = task.app + ' ' + task.cc + ': ' + msg;
             }
           }
         }
@@ -1547,6 +1702,7 @@ async function runPriceSync(trigger) {
   } catch (err) {
     summary.error = err && err.message ? err.message : String(err);
     priceSyncProgress.lastError = summary.error;
+    for (const cc of countries) if (!cAcc[cc].error) cAcc[cc].error = summary.error;
     console.warn('[price-sync] 平台原价同步失败：', summary.error);
   }
   const finishedAt = Date.now();
@@ -1554,6 +1710,7 @@ async function runPriceSync(trigger) {
     running: false,
     activeStartedAt: 0,
     activeTrigger: '',
+    activeCountries: [],
     lastAt: startedAt,
     lastFinishedAt: finishedAt,
     lastStatus: summary.ok ? (priceSyncProgress.failed > 0 ? 'partial' : 'ok') : 'error',
@@ -1566,16 +1723,31 @@ async function runPriceSync(trigger) {
     failed: priceSyncProgress.failed,
     empty: priceSyncProgress.empty,
     merged: priceSyncProgress.merged,
+    countries: countries.slice(),
     trigger: priceSyncProgress.trigger
   };
   try {
-    mutate((s) => { s.settings.priceSync = finals; });
+    mutate((s) => {
+      s.settings.priceSync = finals;
+      const map = Object.assign({}, s.settings.priceSyncByCountry || {});
+      for (const cc of countries) {
+        const a = cAcc[cc];
+        const totalC = a.saved + a.empty + a.merged + a.failed;
+        const status = a.failed > 0 ? (a.saved + a.empty + a.merged > 0 ? 'partial' : 'error') : (totalC > 0 ? 'ok' : 'error');
+        map[cc] = {
+          lastAt: startedAt, lastFinishedAt: finishedAt, lastStatus: status, status,
+          saved: a.saved, changed: a.changed, empty: a.empty, merged: a.merged, failed: a.failed,
+          error: a.error || ''
+        };
+      }
+      s.settings.priceSyncByCountry = map;
+    });
   } catch (err) {
     console.warn('[price-sync] 保存同步摘要失败：', err && err.message ? err.message : err);
   }
   priceSyncRunning = false;
   priceSyncProgress = Object.assign({}, priceSyncProgress, { running: false, stage: 'done', percent: 100, currentApp: '', finishedAt });
-  if (summary.ok) console.log(`[price-sync] 同步完成：收录 ${finals.saved} 条，调价 ${finals.changed} 条，暂无可售 ${finals.empty} 条，已合并 ${finals.merged} 条，失败 ${finals.failed} 条，耗时 ${Math.round(finals.durationMs / 1000)} 秒`);
+  if (summary.ok) console.log(`[price-sync] 同步完成（${countries.join('/')}）：收录 ${finals.saved} 条，调价 ${finals.changed} 条，暂无可售 ${finals.empty} 条，已合并 ${finals.merged} 条，失败 ${finals.failed} 条，耗时 ${Math.round(finals.durationMs / 1000)} 秒`);
   return finals;
 }
 
@@ -1594,7 +1766,7 @@ function scheduleNextPriceSync() {
   return next;
 }
 
-/** 启动时调用：安排下一次周一 04:00；若从未同步/库为空/超过 7 天未同步则立即补跑一轮 */
+/** 启动时调用：安排下一次每天 04:00 的检查；若从未同步/库为空/有已开放国家尚未同步过则立即补跑一轮 */
 function initPriceScheduler() {
   if (PRICE_SYNC_DISABLED) {
     console.log('  平台原价同步:  已禁用（JM_PRICE_SYNC_DISABLED）');
@@ -1603,8 +1775,11 @@ function initPriceScheduler() {
   const next = scheduleNextPriceSync();
   const last = (db.settings && db.settings.priceSync) || {};
   const otherActive = !priceSyncRunning && !!(last.running && Number(last.activeStartedAt) > 0 && Date.now() - Number(last.activeStartedAt) < PRICE_SYNC_STALE_MS);
-  const due = !otherActive && (!Array.isArray(db.appPrices) || db.appPrices.length === 0 || !last.lastAt || (Date.now() - Number(last.lastAt) > PRICE_SYNC_INTERVAL_MS));
-  console.log(`  平台原价同步:  ${PRICE_SYNC_COUNTRIES.join('/')} 全部平台，每周一 04:00（北京时间）自动更新，下次 ${new Date(next).toLocaleString('zh-CN', { hour12: false })}${otherActive ? '；检测到另一实例正在同步，本次跳过启动补跑' : (due ? '；当前启动将先执行一次初始化同步' : '')}`);
+  const stats = priceSyncCountryStats();
+  const pendingCountries = enabledCountries().filter((cc) => !priceCountryLastAt(cc, stats));
+  const due = !otherActive && (!Array.isArray(db.appPrices) || db.appPrices.length === 0 || !last.lastAt || (Date.now() - Number(last.lastAt) > PRICE_SYNC_INTERVAL_MS) || pendingCountries.length > 0);
+  const pendingNote = pendingCountries.length ? '；未同步过的已开放国家：' + pendingCountries.join('/') : '';
+  console.log(`  平台原价同步:  ${enabledCountries().join('/')} 全部平台，每天 04:00（北京时间）按国家轮换更新（每次最多 ${PRICE_SYNC_MAX_COUNTRIES_PER_RUN} 国，每国约 7 天一次），下次 ${new Date(next).toLocaleString('zh-CN', { hour12: false })}${otherActive ? '；检测到另一实例正在同步，本次跳过启动补跑' : (due ? '；当前启动将先执行一次同步' + pendingNote : '')}`);
   if (due) {
     setTimeout(() => {
       Promise.resolve(runPriceSync('startup')).catch((err) => {
@@ -2951,14 +3126,22 @@ function handleAdminPrices(req, res, url) {
   requireAdmin(req);
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
   const changedOnly = /^(1|true|yes)$/i.test(url.searchParams.get('changedOnly') || '');
+  const countryFilter = normCountryCode(url.searchParams.get('country') || '');
   const limit = Math.max(1, Math.min(300, Number(url.searchParams.get('limit')) || 120));
   const offset = Math.max(0, Math.round(Number(url.searchParams.get('offset')) || 0));
   const all = Array.isArray(db.appPrices) ? db.appPrices : [];
   const hiddenSet = hiddenAppsSet();
   const appsSet = new Set();
-  for (const r of all) if (r && r.app) appsSet.add(r.app);
+  const countryCounts = {};
+  for (const r of all) {
+    if (!r) continue;
+    if (r.app) appsSet.add(r.app);
+    const cc = normCountryCode(r.countryCode);
+    if (cc) countryCounts[cc] = (countryCounts[cc] || 0) + 1;
+  }
   const filtered = all.filter((r) => {
     if (!r) return false;
+    if (countryFilter && normCountryCode(r.countryCode) !== countryFilter) return false;
     if (changedOnly && !Number(r.changedCount)) return false;
     if (!q) return true;
     return String(r.app || '').toLowerCase().includes(q) || String(r.name || '').toLowerCase().includes(q);
@@ -2991,17 +3174,20 @@ function handleAdminPrices(req, res, url) {
     return view;
   });
   const changes = (Array.isArray(db.priceChanges) ? db.priceChanges : []).slice(-40).reverse();
+  const status = priceSyncStatusView();
   sendJson(res, 200, {
     ok: true, total: filtered.length, allCount: all.length, apps: appsSet.size,
     hiddenApps: Array.from(hiddenSet).sort(),
     hiddenCount: hiddenSet.size,
+    countryFilter,
+    countries: enabledCountries().map((cc) => ({ code: cc, name: countryName(cc), channel: countryChannel(cc), count: countryCounts[cc] || 0 })),
     offset, limit, items, changes,
     settings: {
       usdRate: Number(db.settings.usdRate || DEFAULT_USD_RATE),
       priceSms: Number(db.settings.priceSms || 0),
       priceSub: Number(db.settings.priceSub || 0)
     },
-    status: priceSyncStatusView()
+    status
   });
 }
 
@@ -3013,18 +3199,110 @@ function handleAdminPricesStatus(req, res) {
   sendJson(res, 200, Object.assign({ ok: true, savedTotal: all.length, apps: appsSet.size }, priceSyncStatusView()));
 }
 
-function handleAdminPricesSync(req, res) {
+async function handleAdminPricesSync(req, res, url, body) {
   requireAdmin(req);
   if (PRICE_SYNC_DISABLED) throw new ApiError(503, 'price_sync_disabled', '平台原价自动同步已通过 JM_PRICE_SYNC_DISABLED 禁用');
   if (priceSyncStatusView().running) {
     sendJson(res, 200, Object.assign({ ok: true, alreadyRunning: true }, priceSyncStatusView()));
     return;
   }
-  audit('', 'price_sync_start', '手动触发 PingMe 平台原价同步', req);
-  Promise.resolve(runPriceSync('manual')).catch((err) => {
+  const cc = normCountryCode((body && body.country) || (url && url.searchParams.get('country')) || '');
+  let opts = {};
+  if (cc) {
+    if (!isCountryEnabled(cc)) throw new ApiError(400, 'invalid_country', '该地区尚未开放，请先在上方开启后再同步');
+    opts = { countries: [cc] };
+  }
+  const statusBefore = priceSyncStatusView();
+  audit('', 'price_sync_start', cc ? `手动触发平台原价同步（${cc}）` : '手动触发平台原价同步', req);
+  Promise.resolve(runPriceSync('manual', opts)).catch((err) => {
     console.warn('[price-sync] 手动同步异常：', err && err.message ? err.message : err);
   });
-  sendJson(res, 200, Object.assign({ ok: true, started: true }, priceSyncStatusView()));
+  sendJson(res, 200, Object.assign({ ok: true, started: true, country: cc || '' }, Object.assign({}, statusBefore, { running: true })));
+}
+
+/** 后台：国家/地区开放管理列表（PingMe 网页端 83 个国家 + 价格库统计 + 最近同步情况） */
+async function handleAdminCountries(req, res, url) {
+  requireAdmin(req);
+  const refresh = /^(1|true|yes)$/i.test(url.searchParams.get('refresh') || '');
+  let list = [];
+  try { list = await fetchOfficialCountries({ force: refresh }); } catch (err) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  const byCode = new Map();
+  for (const c of list) if (c && c.code) byCode.set(c.code, c);
+  for (const code of Object.keys(DEFAULT_COUNTRY_META)) {
+    if (!byCode.has(code)) byCode.set(code, { code, name: DEFAULT_COUNTRY_META[code].name, telCode: DEFAULT_COUNTRY_META[code].telCode, hot: false });
+  }
+  for (const cc of openWebCountries()) {
+    if (!byCode.has(cc)) byCode.set(cc, { code: cc, name: countryName(cc), telCode: countryMeta(cc).telCode, hot: false });
+  }
+  const rows = Array.isArray(db.appPrices) ? db.appPrices : [];
+  const stats = priceSyncCountryStats();
+  const open = openWebCountries();
+  const out = [];
+  for (const c of byCode.values()) {
+    const cc = c.code;
+    const isApi = isApiCountry(cc);
+    const enabled = isApi || open.includes(cc);
+    let monthly = 0, oneTime = 0;
+    for (const r of rows) {
+      if (!r || normCountryCode(r.countryCode) !== cc) continue;
+      const m = (r.firstUsd !== null && r.firstUsd !== undefined) || (r.smsUsd !== null && r.smsUsd !== undefined) || (r.subUsd !== null && r.subUsd !== undefined);
+      const o = r.oneTimeMinUsd !== null && r.oneTimeMinUsd !== undefined;
+      if (m) monthly++;
+      if (o) oneTime++;
+    }
+    const st = stats[cc] || null;
+    out.push({
+      code: cc, name: c.name || countryName(cc), telCode: String(c.telCode || countryMeta(cc).telCode || ''), hot: Boolean(c.hot),
+      channel: isApi ? 'api' : 'web', enabled, locked: isApi,
+      priceRows: monthly + oneTime > 0 ? rows.filter((r) => r && normCountryCode(r.countryCode) === cc).length : 0,
+      monthly, oneTime,
+      lastAt: st ? Number(st.lastAt || 0) : 0, lastStatus: st ? String(st.lastStatus || st.status || '') : '',
+      saved: st ? Number(st.saved || 0) : 0, error: st ? String(st.error || '') : ''
+    });
+  }
+  out.sort((a, b) => (Number(b.enabled) - Number(a.enabled)) || (Number(b.hot) - Number(a.hot)) || String(a.name).localeCompare(String(b.name), 'zh-CN'));
+  sendJson(res, 200, { ok: true, total: out.length, openCountries: open, maxCountriesPerRun: PRICE_SYNC_MAX_COUNTRIES_PER_RUN, countries: out });
+}
+
+/** 后台：开启/关闭网页端国家（非 US/GB）；支持 {code, enabled} / {action:'enableAll'|'reset'} */
+async function handleAdminSetCountry(req, res, body) {
+  requireAdmin(req);
+  const action = String((body && body.action) || '').trim();
+  const before = openWebCountries();
+  let next = before.slice();
+  let queued = [];
+  if (action === 'enableAll') {
+    let list = [];
+    try { list = await fetchOfficialCountries({}); } catch (err) { list = []; }
+    const codes = new Set(before);
+    for (const c of Array.isArray(list) ? list : []) if (c && /^[A-Z]{2}$/.test(c.code) && !API_COUNTRIES.includes(c.code)) codes.add(c.code);
+    const addedAll = Array.from(codes).filter((cc) => !before.includes(cc));
+    queued = addedAll.slice(0, PRICE_SYNC_MAX_COUNTRIES_PER_RUN);
+    next = Array.from(codes);
+    mutate((s) => { s.settings.openCountries = next; });
+    audit('', 'country_open', `一键开放全部网页端国家（共 ${next.length} 个，本轮优先同步 ${queued.join('/') || '无'}）`, req);
+    if (queued.length) Promise.resolve(runPriceSync('country-open', { countries: queued })).catch((err) => console.warn('[countries] 新开放国家同步异常：', err && err.message ? err.message : err));
+    sendJson(res, 200, { ok: true, openCountries: next, queued, added: addedAll, removed: before.filter((cc) => !next.includes(cc)), pending: Math.max(0, addedAll.length - queued.length) });
+    return;
+  }
+  if (action === 'reset') {
+    next = DEFAULT_OPEN_WEB_COUNTRIES.slice();
+  } else {
+    const code = normCountryCode(body && body.code);
+    if (!/^[A-Z]{2}$/.test(code)) throw new ApiError(400, 'invalid_country', '国家/地区代码不正确');
+    if (API_COUNTRIES.includes(code)) throw new ApiError(400, 'api_country_locked', '美国/英国走官方 API 通道，始终开放（如需屏蔽具体项目请在平台原价里隐藏该平台）');
+    const enabled = body && (body.enabled === true || body.enabled === 1 || body.enabled === '1' || body.enabled === 'true');
+    if (enabled) next = before.includes(code) ? before : before.concat(code);
+    else next = before.filter((x) => x !== code);
+  }
+  mutate((s) => { s.settings.openCountries = next; });
+  const added = next.filter((cc) => !before.includes(cc));
+  const removed = before.filter((cc) => !next.includes(cc));
+  audit('', 'country_open', `更新开放国家：开放 ${next.join('/') || '无'}${added.length ? '（新增 ' + added.join('/') + '）' : ''}${removed.length ? '（关闭 ' + removed.join('/') + '）' : ''}`, req);
+  queued = added.slice(0, PRICE_SYNC_MAX_COUNTRIES_PER_RUN);
+  if (queued.length) Promise.resolve(runPriceSync('country-open', { countries: queued })).catch((err) => console.warn('[countries] 新开放国家同步异常：', err && err.message ? err.message : err));
+  sendJson(res, 200, { ok: true, openCountries: next, queued, added, removed, pending: Math.max(0, added.length - queued.length) });
 }
 
 function handleAdminConfig(req, res) {
@@ -3048,6 +3326,7 @@ function handleAdminConfig(req, res) {
     pingmeWeb: pingmeWebStatus(),
     compliance: CONFIG.compliance,
     crypto: adminCryptoStatus(),
+    countries: { enabled: pingmeCountryStatusList(), openWeb: openWebCountries(), defaultWeb: DEFAULT_OPEN_WEB_COUNTRIES },
     settings: publicSettings(db.settings),
     store: store.kind
   });
@@ -3456,6 +3735,174 @@ async function ensurePingmeWebToken() {
   const rf = await pingmeWebRefreshNow();
   return rf.ok ? rf.token : token;
 }
+
+/* ------------------------- 网页端通道（非 US/GB 地区取号 / 号码列表 / 订阅 / 取消 / 恢复） ------------------------- */
+/** 带网页登录态的调用：无 token/过期自动续期，遇 401/100012 续期后重试一次；网络错误按 ApiError 抛出 */
+async function pingmeWebCall(pathname, opts) {
+  const o = opts || {};
+  let token = await ensurePingmeWebToken();
+  if (!token) throw new ApiError(400, 'web_login_required', 'PingMe 网页端尚未登录，请联系管理员在后台登录后重试');
+  let r;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    r = await pingmeWebFetch(pathname, Object.assign({}, o, { token }));
+    if (r.status === 401 || r.retcode === 100012) {
+      if (attempt === 0) {
+        const rf = await pingmeWebRefreshNow();
+        if (rf.ok && rf.token) { token = rf.token; continue; }
+      }
+      throw new ApiError(400, 'web_login_expired', 'PingMe 网页端登录已失效，请联系管理员在后台重新登录');
+    }
+    break;
+  }
+  return r;
+}
+/** 网页端账户下已保留/已订阅的号码列表（/web/getCodeNumberListByAccount） */
+async function webAccountNumbers(app) {
+  const a = String(app || '').trim();
+  if (!a) return [];
+  const r = await pingmeWebCall('/getCodeNumberListByAccount', { method: 'GET', params: { app: a } });
+  if (!r.ok || !r.data) {
+    if (Number(r.retcode) === 100000) return [];
+    throw new ApiError(400, 'web_list_failed', r.retmsg || '读取 PingMe 网页端号码列表失败');
+  }
+  return Array.isArray(r.data.numbers) ? r.data.numbers.filter((x) => x && typeof x === 'object') : [];
+}
+/** 网页端订阅/删除记录（按月，/web/getSubCodeNumberList；结构同第三方 getSubHistory：type=1 订阅 / 100 删除） */
+async function webSubHistoryList(ym) {
+  const out = [];
+  let nextPage = '';
+  for (let page = 0; page < 8; page++) {
+    const r = await pingmeWebCall('/getSubCodeNumberList', { method: 'GET', params: { pageSize: 200, nextPage, ym: ym || currentMonthCN() } });
+    if (!r.ok || !r.data) break;
+    const list = Array.isArray(r.data.list) ? r.data.list : [];
+    out.push(...list.filter((x) => x && typeof x === 'object'));
+    nextPage = r.data.nextPage ? String(r.data.nextPage) : '';
+    if (!nextPage || !list.length) break;
+  }
+  return out;
+}
+/** 合并官方第三方与网页端的订阅/删除记录（供「订阅记录」与恢复使用） */
+async function pingmeMergedSubHistoryList(ym) {
+  let apiList = [];
+  let webList = [];
+  try { apiList = (await pingmeSubHistoryList(ym)).list; } catch (err) { /* 第三方暂时不可用不影响网页端记录 */ }
+  try { webList = await webSubHistoryList(ym); } catch (err) { /* 网页端未登录/异常时仍展示第三方记录 */ }
+  const seen = new Set();
+  const out = [];
+  for (const h of apiList.concat(webList)) {
+    if (!h || typeof h !== 'object') continue;
+    const key = String(h._id || '') + '|' + normPhone(h.phone) + '|' + String(h.type) + '|' + String(h.date || '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(h);
+  }
+  return { list: out, nextPage: '' };
+}
+/** 恢复号码后等待其出现在网页端账户号码列表（已订阅且未过期） */
+async function waitPingmeWebNumberRestored(app, phone, maxTries, delayMs) {
+  const tries = Number(maxTries) > 0 ? Number(maxTries) : 5;
+  const gap = Number(delayMs) >= 0 ? Number(delayMs) : 800;
+  const now = Date.now();
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, gap));
+    try {
+      const list = await webAccountNumbers(app);
+      const hit = list.find((x) => x && normPhone(x.phone) === phone);
+      if (hit) {
+        const npdText = String(hit.nextPaymentDate || '');
+        const npd = parseUpstreamDateMs(npdText);
+        const looksExpired = /\bexpir|到期|过期/i.test(npdText) || (npd && npd <= now);
+        if (!looksExpired) return hit;
+      }
+    } catch (err) { /* retry */ }
+  }
+  return null;
+}
+/** 决定网页端取号类型：1=可订阅月租号码；2=一次性号码（每条短信计费）。库中无记录时默认 1，由上游返回判定 */
+function webNumberTypeFor(app, cc, requested) {
+  const want = Number(requested);
+  if (want === 1 || want === 2) return want;
+  const id = String(app || '').trim().toLowerCase() + '|' + normCountryCode(cc);
+  const row = (Array.isArray(db.appPrices) ? db.appPrices : []).find((r) => r && r.id === id);
+  if (row) {
+    const monthly = (row.firstUsd !== null && row.firstUsd !== undefined) || (row.smsUsd !== null && row.smsUsd !== undefined) || (row.subUsd !== null && row.subUsd !== undefined);
+    if (monthly) return 1;
+    if (row.oneTimeMinUsd !== null && row.oneTimeMinUsd !== undefined) return 2;
+    return 0;
+  }
+  return 1;
+}
+/** 用官网该「项目 + 国家」资费补齐/刷新网页端号码记录的原价（月度：首条/后续/月租；一次性：每条短信按区间最高价记账，保守不亏） */
+async function applyWebOfficialPricing(rec, app, cc, numberType) {
+  if (!rec) return false;
+  let official = null;
+  try { official = await getOfficialQuote(app || rec.app, cc || rec.countryCode || 'AU'); } catch (err) { official = null; }
+  if (!official) return false;
+  const isOneTime = Number(numberType) === 2;
+  mutate((s) => {
+    const r = s.numbers.find((n) => n.id === rec.id);
+    if (!r) return;
+    const now = Date.now();
+    let changed = false;
+    if (isOneTime) {
+      if (official.oneTimeMinUsd !== null && official.oneTimeMinUsd !== undefined || official.oneTimeMaxUsd !== null && official.oneTimeMaxUsd !== undefined) {
+        const usd = official.oneTimeMaxUsd !== null && official.oneTimeMaxUsd !== undefined ? official.oneTimeMaxUsd : official.oneTimeMinUsd;
+        r.lockPriceUsd = usd; r.lockPriceText = '$' + usd;
+        r.codeRateUsd = usd; r.codeRateText = '$' + usd;
+        r.subRentUsd = 0; r.subRentText = '$0';
+        changed = true;
+      }
+    } else {
+      if (official.firstUsd !== null && official.firstUsd !== undefined) { r.lockPriceUsd = official.firstUsd; r.lockPriceText = '$' + official.firstUsd; changed = true; }
+      if (official.smsUsd !== null && official.smsUsd !== undefined) { r.codeRateUsd = official.smsUsd; r.codeRateText = '$' + official.smsUsd; changed = true; }
+      if (official.subUsd !== null && official.subUsd !== undefined) { r.subRentUsd = official.subUsd; r.subRentText = '$' + official.subUsd; changed = true; }
+    }
+    if (changed) r.pricingAt = now;
+  });
+  return true;
+}
+/** 通过 PingMe 网页端取号（非 US/GB 地区）：返回 { rec, type }；失败按原因抛出可读 ApiError */
+async function lockWebChannelNumber(user, app, cc, requestedType) {
+  const type = webNumberTypeFor(app, cc, requestedType);
+  if (!type) throw new ApiError(400, 'no_number_available', '该地区该项目暂无可用号码，请选择其他国家或项目');
+  const r = await pingmeWebCall('/lockVerificationCodePhone', {
+    method: 'GET',
+    params: { app, code: cc, number: 'Get a New Number', needLog: 0, lastApp: '', lastNumber: '', numberType: type }
+  });
+  const num = (r.ok && r.data && r.data.number && typeof r.data.number === 'object') ? r.data.number : null;
+  if (!num || !num.phone) {
+    const msg = String(r.retmsg || (r.data && r.data.retmsg) || '').trim();
+    if (Number(r.retcode) === 500000 || /暂无|没有可用|无可选/.test(msg)) {
+      throw new ApiError(400, 'no_number_available', '该地区该项目暂无可用号码，请选择其他国家或项目');
+    }
+    if (Number(r.retcode) === 100023) {
+      throw new ApiError(400, 'web_phone_required', 'PingMe 网页端需要先绑定手机号，请联系管理员在后台处理后重试');
+    }
+    throw new ApiError(400, 'lock_failed', msg || '获取号码失败，请稍后重试或更换地区');
+  }
+  const phone = normPhone(num.phone);
+  if (!phone) throw new ApiError(502, 'upstream_no_number', '接口未返回号码，请稍后重试');
+  const actualType = Number(num.numberType) === 2 ? 2 : type;
+  const rec = bindNumber(phone, app, user.id, cc);
+  mutate((s) => {
+    const row = s.numbers.find((n) => n.id === rec.id);
+    if (!row) return;
+    row.channel = 'web';
+    row.countryCode = cc;
+    row.numberType = actualType;
+    row.telCode = String(num.telCode || countryMeta(cc).telCode || '');
+    row.subStatus = Number(num.subStatus) === 1 ? 1 : 0;
+    if (num.nextPaymentDate) {
+      row.nextPaymentDate = String(num.nextPaymentDate);
+      const at = parseUpstreamDateMs(String(num.nextPaymentDate));
+      if (at) row.nextPaymentAt = at;
+    }
+    delete row.expiresAt;
+    delete row.expiresText;
+  });
+  await applyWebOfficialPricing(rec, app, cc, actualType);
+  return { rec: db.numbers.find((n) => n.id === rec.id) || rec, type: actualType, num };
+}
 /** 后台定时保活：token 签发满 6 小时主动续期；若上次检测失效/异常，每个检查周期重试一次 */
 async function pingmeWebKeepAliveTick() {
   if (pingmeWebKeepAliveRunning) return;
@@ -3564,17 +4011,25 @@ function smsGate(user, fee) {
   const balance = Number(user && user.balanceFen !== undefined ? user.balanceFen : 0) || 0;
   return { fee: f, balance, gated: f > 0 && balance < f };
 }
-function maskPhoneNumber(phone) {
+function maskPhoneNumber(phone, telCode) {
   const digits = normPhone(phone);
   if (!digits) return '';
   let cc = '', local = digits;
-  if (digits.length === 11 && digits.charAt(0) === '1') { cc = '+1'; local = digits.slice(1); }
+  const tel = String(telCode || '').replace(/\D/g, '');
+  if (tel && digits.startsWith(tel) && digits.length > tel.length) {
+    cc = '+' + tel; local = digits.slice(tel.length);
+  } else if (digits.length === 11 && digits.charAt(0) === '1') { cc = '+1'; local = digits.slice(1); }
   else if (digits.length === 12 && digits.slice(0, 2) === '44') { cc = '+44'; local = digits.slice(2); }
   // 只保留后 4 位（如 +1 ******2836），其余每一位都打码，避免多账号并行猜号
   const stars = local.length > 4 ? local.length - 4 : 4;
   const tail = local.length > 4 ? local.slice(-4) : '';
   const maskedLocal = '*'.repeat(stars) + tail;
   return cc ? cc + ' ' + maskedLocal : maskedLocal;
+}
+/** 按号码记录打码：使用记录里保存的区号（网页端其他国家号码），避免只显示本地位数 */
+function maskPhoneForRecord(rec) {
+  const phone = rec && rec.phone !== undefined ? rec.phone : '';
+  return maskPhoneNumber(phone, telCodeForRecord(rec));
 }
 function insufficientSmsError(gate) {
   const g = gate || smsGate(null);
@@ -3662,7 +4117,12 @@ async function quoteForApp(app, countryCode) {
   const firstSmsFen = firstSmsFeeForRecord(merged);
   const smsFen = smsFeeForRecord(merged);
   const subFen = subFeeForRecord(merged);
-  const officialHas = !!(official && (official.firstUsd !== null || official.smsUsd !== null || official.subUsd !== null));
+  const officialHas = !!(official && (
+    (official.firstUsd !== null && official.firstUsd !== undefined) ||
+    (official.smsUsd !== null && official.smsUsd !== undefined) ||
+    (official.subUsd !== null && official.subUsd !== undefined) ||
+    (official.oneTimeMinUsd !== null && official.oneTimeMinUsd !== undefined)
+  ));
   let source = 'default';
   if (picks.length) source = 'app';
   if (picks.some((p) => exact.includes(p.n))) source = 'exact';
@@ -3670,11 +4130,13 @@ async function quoteForApp(app, countryCode) {
   const pricedAt = Math.max.apply(null, [0].concat(picks.map((p) => Number(p.n.pricingAt || p.n.from || 0))));
   const out = {
     ok: true, app: String(app || '').trim(), countryCode: cc,
+    channel: countryChannel(cc),
     lockFen: 0, lockText: fenYuan(0),
     firstSmsFen, firstSmsText: fenYuan(firstSmsFen),
     smsFen, smsText: fenYuan(smsFen),
     subFen, subText: fenYuan(subFen),
     hasFirst: firstVal !== undefined, hasSms: smsVal !== undefined, hasSub: subVal !== undefined,
+    hasOneTime: false,
     source, official: officialHas, pricedAt,
     priceUpdatedAt: official && official.syncedAt ? official.syncedAt : 0
   };
@@ -3685,6 +4147,7 @@ async function quoteForApp(app, countryCode) {
     out.oneTimeMaxFen = oneMax;
     out.oneTimeMinText = fenYuan(oneMin);
     out.oneTimeMaxText = fenYuan(oneMax);
+    out.hasOneTime = true;
   }
   return out;
 }
@@ -3693,9 +4156,14 @@ async function handleQuote(req, res, url) {
   const app = String(url.searchParams.get('app') || '').trim();
   const countryCode = String(url.searchParams.get('countryCode') || 'US').trim().toUpperCase();
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
-  if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
+  if (!isCountryEnabled(countryCode)) throw new ApiError(400, 'invalid_country', '该地区暂未开放，请选择其他地区');
   if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
-  sendJson(res, 200, await quoteForApp(app, countryCode));
+  const q = await quoteForApp(app, countryCode);
+  // 网页端其他国家：只按官网该「项目 + 国家」真实资费报价，不回落默认价，避免把无号地区当成有号
+  if (countryChannel(countryCode) === 'web' && !q.official) {
+    throw new ApiError(400, 'country_unavailable', '该地区该项目暂无可用号码，请选择其他国家或项目');
+  }
+  sendJson(res, 200, q);
 }
 function activeOwnerRecord(phone) {
   const p = normPhone(phone);
@@ -3732,19 +4200,26 @@ function bindNumber(phone, app, ownerId, countryCode) {
 }
 /** 结合当前余额生成「获取号码」返回体：余额不足只给打码号码，绝不返回完整号码 */
 function buildLockView(rec, user, extra) {
+  const isWeb = !!(rec && rec.channel === 'web');
+  const isOneTime = isWeb && Number(rec && rec.numberType) === 2;
   const firstFee = firstSmsFeeForRecord(rec);
   const smsFee = smsFeeForRecord(rec);
   const nextFee = nextSmsFeeForRecord(rec);
   const gate = smsGate(user, nextFee);
-  const subFee = subFeeForRecord(rec);
+  const subFee = isOneTime ? 0 : subFeeForRecord(rec);
   const lockFee = 0; // 获取号码固定免费（号码不好用可重新获取）
   const view = {
     ok: true,
     id: rec.id,
     app: rec.app || '',
+    channel: isWeb ? 'web' : 'api',
+    countryCode: normCountryCode(rec.countryCode || inferCountryCode(rec)),
+    numberType: isWeb ? (isOneTime ? 2 : 1) : undefined,
+    oneTime: isOneTime,
+    canSub: !isOneTime,
     masked: gate.gated,
     canReceive: !gate.gated,
-    maskedNumber: maskPhoneNumber(rec.phone),
+    maskedNumber: maskPhoneForRecord(rec),
     number: gate.gated ? null : ('+' + rec.phone),
     firstSmsFeeFen: firstFee,
     firstSmsFeeText: fenYuan(firstFee),
@@ -3752,6 +4227,7 @@ function buildLockView(rec, user, extra) {
     smsFeeText: fenYuan(smsFee),
     subFeeFen: subFee,
     subFeeText: fenYuan(subFee),
+    subscribed: Number(rec.subStatus) === 1,
     balanceFen: gate.balance,
     lockFeeFen: lockFee,
     lockFeeText: fenYuan(lockFee),
@@ -3777,8 +4253,12 @@ function releaseSupersededNumbers(userId, app, keepPhone) {
     }
   });
   for (const o of old) {
-    // 尽力通知上游释放旧号码；失败不影响本地替换
-    pingmeRequest('/thirdparty/unLockNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app: o.app || app, number: o.phone } }).catch(() => {});
+    // 尽力通知上游释放旧号码；失败不影响本地替换。网页端旧号调 unSubVerificationCodePhone（临时未订阅号上游会返回 100000，忽略）
+    if (o.channel === 'web') {
+      pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app: o.app || app, number: o.phone } }).catch(() => {});
+    } else {
+      pingmeRequest('/thirdparty/unLockNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app: o.app || app, number: o.phone } }).catch(() => {});
+    }
   }
 }
 function syncOwnedNumbers(upstreamNumbers, appFilter) {
@@ -3793,6 +4273,8 @@ function syncOwnedNumbers(upstreamNumbers, appFilter) {
     const now = Date.now();
     for (const rec of s.numbers) {
       if (rec.to !== null) continue;
+      // 网页端号码不在第三方 getNumberList 里，由网页端通道单独管理有效期，绝不能被这里误关
+      if (rec.channel === 'web') continue;
       if (scope && String(rec.app || '').toLowerCase() !== scope) continue;
       if (present.has(rec.phone)) { rec.seenAt = now; continue; }
       const lastSeen = Number(rec.seenAt || rec.from || 0);
@@ -4054,6 +4536,12 @@ function serveStatic(req, res, rawPath) {
 /* ------------------------------------------------------------------ *
  * PingMe 代理接口（均需登录）
  * ------------------------------------------------------------------ */
+function pingmeCountryStatusList() {
+  return enabledCountries().map((cc) => {
+    const meta = countryMeta(cc);
+    return { code: cc, name: meta.name, telCode: meta.telCode, channel: countryChannel(cc) };
+  });
+}
 function handleStatus(req, res) {
   const user = requireUser(req);
   const fees = displayFeesForUser(user.id);
@@ -4062,6 +4550,7 @@ function handleStatus(req, res) {
     requireEmailVerify: CONFIG.compliance.requireEmailVerify,
     captchaRequired: CONFIG.compliance.captchaRequired,
     mailDriver: mailer.getConfig().driver,
+    countries: pingmeCountryStatusList(),
     prices: {
       lockText: fenYuan(0), firstSmsText: fenYuan(fees.firstSmsFen), subText: fenYuan(fees.subFen), smsText: fenYuan(fees.smsFen)
     }
@@ -4159,8 +4648,23 @@ async function handleLock(req, res) {
   if (!app || app.length > 64) throw new ApiError(400, 'invalid_app', '请填写项目/应用标识');
   if (CONFIG.compliance.bannedApps.includes(app.toLowerCase())) throw new ApiError(403, 'app_banned', '该项目不在允许接码范围内');
   if (isAppHidden(app)) throw new ApiError(400, 'app_hidden', '该项目暂不可用，请选择其他项目');
-  if (!['US', 'GB'].includes(countryCode)) throw new ApiError(400, 'invalid_country', '目前仅支持 US 或 GB');
+  if (!isCountryEnabled(countryCode)) throw new ApiError(400, 'invalid_country', '该地区暂未开放，请选择其他地区');
   if (number && !/^[0-9+*#]{1,32}$/.test(number)) throw new ApiError(400, 'invalid_number', '号码格式不正确');
+  // 网页端通道（AU/CA/HK/JP 等非 US/GB 地区）：取号/订阅/取消/恢复/拉短信全部走后台已登录的 PingMe 网页端接口
+  if (countryChannel(countryCode) === 'web') {
+    if (number) throw new ApiError(400, 'reuse_unsupported', '该地区暂不支持复用旧号码，请留空重新获取新号码');
+    assertBillingActive(user, 0);
+    checkQuota(user, app);
+    const locked = await lockWebChannelNumber(user, app, countryCode, body.numberType);
+    const rec = locked.rec;
+    recordLockUse(rec && rec.id);
+    releaseSupersededNumbers(user.id, app, rec.phone);
+    audit(user.id, 'lock', `获取号码 ${rec.phone} / ${app} / ${countryCode}（网页端${locked.type === 2 ? '一次性' : '月度'}）`, req);
+    const pricedRec = db.numbers.find((n) => n.id === rec.id) || rec;
+    const fresh = walletOf(user.id) || user;
+    sendJson(res, 200, buildLockView(pricedRec, fresh, { price: null }));
+    return;
+  }
   assertBillingActive(user, 0); // 获取号码固定免费，不再校验/扣除锁号费
   if (number) {
     // 复用旧号码必须带完整号码；余额不足该号码的短信费时直接拦截，既提示充值也避免被用来试探号码
@@ -4228,31 +4732,75 @@ function handleLockStatus(req, res, url) {
 async function handleNumbers(req, res, url) {
   const user = requireUser(req);
   const app = String(url.searchParams.get('app') || '').trim();
-  const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
-  const numbers = normalizeNumberList(result);
-  // 上游已重新生效的号码（如用户在 PingMe 后台手动恢复）先重新激活本地关闭记录，
-  // 否则 activeOwnerRecord 找不到、前端「我的号码」看不到该号码
-  reactivateUpstreamOwnedNumbers(numbers, user.id, app);
-  syncOwnedNumbers(numbers, app);
-  // 同步 PingMe 当前的 codeRate / subRent / 订阅与到期信息到号码记录
-  rememberUpstreamPricing(numbers, user.id, app);
+  let numbers = [];
+  let apiError = null;
+  try {
+    const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId, app } });
+    numbers = normalizeNumberList(result);
+    // 上游已重新生效的号码（如用户在 PingMe 后台手动恢复）先重新激活本地关闭记录，
+    // 否则 activeOwnerRecord 找不到、前端「我的号码」看不到该号码
+    reactivateUpstreamOwnedNumbers(numbers, user.id, app);
+    syncOwnedNumbers(numbers, app); // 内部跳过 channel='web' 的网页端号码
+    // 同步 PingMe 当前的 codeRate / subRent / 订阅与到期信息到号码记录
+    rememberUpstreamPricing(numbers, user.id, app);
+  } catch (err) {
+    apiError = err;
+  }
+  // 网页端通道：同步网页端账户下已订阅/保留的号码（仅更新本地记录的订阅状态/费率；不会用账户列表关闭临时未订阅号）
+  const webRecs = db.numbers.filter((n) => n && n.to === null && n.ownerId === user.id && n.channel === 'web' && (!app || String(n.app || '').toLowerCase() === app.toLowerCase()));
+  if (webRecs.length && pingmeWebToken()) {
+    const webApps = Array.from(new Set(webRecs.map((n) => String(n.app || '').trim()).filter(Boolean)));
+    for (const wa of webApps) {
+      try {
+        const acc = await webAccountNumbers(wa);
+        if (!acc.length) continue;
+        reactivateUpstreamOwnedNumbers(acc, user.id, wa);
+        for (const item of acc) {
+          const p = normPhone(item.phone);
+          const rec = p ? activeOwnerRecord(p) : null;
+          if (!rec || rec.ownerId !== user.id || rec.channel !== 'web' || String(rec.app || '').toLowerCase() !== wa.toLowerCase()) continue;
+          mutate((s) => {
+            const r = s.numbers.find((n) => n.id === rec.id);
+            if (r) applyUpstreamPricing(r, item);
+          });
+        }
+      } catch (err) { /* 网页端列表读取失败不影响本地已有网页端号码展示 */ }
+    }
+  }
+  if (apiError && !webRecs.length) throw apiError;
+  // 合并列表：第三方 getNumberList 返回的 API 号码 + 本地活跃的网页端号码
+  const items = numbers.slice();
+  for (const rec of webRecs) {
+    if (items.some((x) => x && normPhone(x.phone !== undefined ? x.phone : x.number) === rec.phone)) continue;
+    items.push({
+      phone: rec.phone, app: rec.app, subStatus: Number(rec.subStatus) === 1 ? 1 : 0,
+      nextPaymentDate: Number(rec.subStatus) === 1 ? (rec.nextPaymentDate || '') : '',
+      numberType: Number(rec.numberType) === 2 ? 2 : 1, channel: 'web', countryCode: rec.countryCode || ''
+    });
+  }
   const out = [];
   let minSms = null;
   let minSub = null;
-  for (const item of numbers) {
+  for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     const p = normPhone(item.phone !== undefined ? item.phone : item.number);
     const rec = p ? activeOwnerRecord(p) : null;
     if (!rec || rec.ownerId !== user.id) continue;
+    const isWeb = rec.channel === 'web';
+    const isOneTime = isWeb && Number(rec.numberType) === 2;
     const fee = smsFeeForRecord(rec);
     const firstFee = firstSmsFeeForRecord(rec);
-    const subFee = subFeeForRecord(rec);
+    const subFee = isOneTime ? 0 : subFeeForRecord(rec);
     const gate = smsGate(user, nextSmsFeeForRecord(rec));
     const copy = Object.assign({}, item);
-    const maskedText = maskPhoneNumber(p);
+    const maskedText = maskPhoneForRecord(rec);
     const subscribedNow = Number(rec.subStatus) === 1;
     copy.id = rec.id;
     copy.app = copy.app || rec.app || '';
+    copy.channel = isWeb ? 'web' : 'api';
+    copy.countryCode = normCountryCode(rec.countryCode || copy.countryCode || '');
+    copy.oneTime = isOneTime;
+    copy.canSub = !isOneTime;
     copy.subStatus = subscribedNow ? 1 : 0;
     copy.firstSmsFeeFen = firstFee;
     copy.firstSmsFeeText = fenYuan(firstFee);
@@ -4284,7 +4832,7 @@ async function handleNumbers(req, res, url) {
     }
     out.push(copy);
     minSms = minSms === null ? fee : Math.min(minSms, fee);
-    minSub = minSub === null ? subFee : Math.min(minSub, subFee);
+    if (!isOneTime) minSub = minSub === null ? subFee : Math.min(minSub, subFee);
   }
   const topFee = minSms === null ? smsFeeForRecord(null) : minSms;
   const topGate = smsGate(user, topFee);
@@ -4315,6 +4863,37 @@ async function handleSub(req, res) {
   let rec;
   try { rec = requireOwnedNumber(user, app, number); }
   catch (err) { if (err && err.code === 'number_not_owned') recordGuessFailure(user.id); throw err; }
+  // 网页端通道号码（非 US/GB 地区）：订阅走 /web/subVerificationCodePhone；一次性号码不支持订阅
+  if (rec.channel === 'web') {
+    if (Number(rec.numberType) === 2) throw new ApiError(400, 'one_time_no_sub', '一次性号码无需订阅，收到验证码后会自动失效');
+    if (rec.subRentUsd === undefined || rec.subRentUsd === null) {
+      await applyWebOfficialPricing(rec, app, rec.countryCode || '', 1);
+      rec = db.numbers.find((n) => n.id === rec.id) || rec;
+    }
+    const webPrice = subFeeForRecord(rec);
+    assertBillingActive(walletOf(user.id) || user, webPrice);
+    const sr = await pingmeWebCall('/subVerificationCodePhone', { method: 'GET', params: { app, number: rec.phone } });
+    if (!sr.ok) throw new ApiError(400, 'sub_failed', sr.retmsg || '订阅失败，请稍后重试');
+    charge(user.id, 'sub', webPrice, rec.phone, `订阅 ${app}`);
+    mutate((s) => {
+      const r = s.numbers.find((n) => n.id === rec.id);
+      if (!r || r.to !== null) return;
+      r.subStatus = 1;
+      r.subscribedAt = Date.now();
+      delete r.expiresAt;
+      delete r.expiresText;
+      delete r.unsubscribedAt;
+    });
+    // 回查网页端账户列表，同步下次扣费日与当前费率
+    try {
+      const acc = await webAccountNumbers(app);
+      const hit = acc.find((x) => normPhone(x.phone) === normPhone(rec.phone));
+      if (hit) mutate((s) => { const r2 = s.numbers.find((n) => n.id === rec.id); if (r2) applyUpstreamPricing(r2, hit); });
+    } catch (err) { /* 回查失败不影响订阅结果 */ }
+    audit(user.id, 'sub', `订阅号码 ${rec.phone}`, req);
+    sendJson(res, 200, { ok: true, chargedFen: webPrice, chargedText: fenYuan(webPrice) });
+    return;
+  }
   // 缺少该号码的 PingMe 月租原价时，先回查 getNumberList 补全再计算最终售价
   if (rec.subRentUsd === undefined || rec.subRentUsd === null) {
     await hydrateNumberPricing(rec, app);
@@ -4350,6 +4929,41 @@ async function handleUnsub(req, res) {
   let rec;
   try { rec = requireOwnedNumber(user, app, number); }
   catch (err) { if (err && err.code === 'number_not_owned') recordGuessFailure(user.id); throw err; }
+  // 网页端通道号码（非 US/GB 地区）：已订阅的调 /web/unSubVerificationCodePhone（可恢复）；未订阅的临时号直接本地释放
+  if (rec.channel === 'web') {
+    const subscribed = Number(rec.subStatus) === 1;
+    let expiresAt = 0;
+    if (subscribed) {
+      const ur = await pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app, number: rec.phone } });
+      if (!ur.ok && Number(ur.retcode) !== 100000) throw new ApiError(400, 'unsub_failed', ur.retmsg || '取消订阅失败，请稍后重试');
+      try {
+        const list = await webSubHistoryList(currentMonthCN());
+        const hits = list
+          .filter((x) => Number(x.type) === 100 && normPhone(x.phone) === rec.phone)
+          .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
+        for (const h of hits) {
+          const at = parseUpstreamDateMs(h.nextPaymentDate);
+          if (at && at > Date.now()) { expiresAt = at; break; }
+        }
+      } catch (err) { /* 到期日回查失败不影响取消结果 */ }
+    }
+    const now = Date.now();
+    mutate((s) => {
+      const r = s.numbers.find((n) => n.id === rec.id);
+      if (!r) return;
+      if (subscribed && !expiresAt) {
+        if (Number(r.expiresAt) > now) expiresAt = Number(r.expiresAt);
+        else if (Number(r.nextPaymentAt) > now) expiresAt = Number(r.nextPaymentAt);
+      }
+      r.subStatus = 0;
+      r.unsubscribedAt = now;
+      if (expiresAt) { r.expiresAt = expiresAt; r.expiresText = formatDateCN(expiresAt); }
+      if (r.to === null) r.to = now;
+    });
+    audit(user.id, 'unsub', `取消订阅 ${rec.phone}`, req);
+    sendJson(res, 200, { ok: true, expireDate: expiresAt ? formatDateCN(expiresAt) : '' });
+    return;
+  }
   await pingmeRequest('/thirdparty/unSubNumber', { method: 'POST', body: { userId: CONFIG.pingme.userId, app, number: rec.phone } });
   // PingMe 的取消订阅 = 停止使用该号码：号码从「我的号码」移出并进入「订阅记录」（未到期前可恢复）。
   // 先尽力取回本次删除记录的到期日（订阅记录里 type=100 的 nextPaymentDate），取不到则沿用上次同步到的下次扣费日/到期日。
@@ -4392,7 +5006,17 @@ async function handleSubHistory(req, res, url) {
     const freshList = normalizeNumberList(await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } }));
     if (freshList.length) reactivateUpstreamOwnedNumbers(freshList, user.id, '');
   } catch (err) { /* 上游暂时不可用不影响订阅记录展示 */ }
-  const hist = await pingmeSubHistoryList(ym);
+  // 网页端通道：已订阅的网页端号码若在网页端已恢复/续订，也同步激活本地关闭记录
+  if (pingmeWebToken()) {
+    const webApps = Array.from(new Set(db.numbers.filter((n) => n && n.ownerId === user.id && n.channel === 'web' && n.app).map((n) => String(n.app))));
+    for (const wa of webApps.slice(0, 10)) {
+      try {
+        const acc = await webAccountNumbers(wa);
+        if (acc.length) reactivateUpstreamOwnedNumbers(acc, user.id, wa);
+      } catch (err) { /* ignore */ }
+    }
+  }
+  const hist = await pingmeMergedSubHistoryList(ym);
   const ownedPhones = new Set();
   for (const n of db.numbers) {
     if (n.ownerId === user.id) ownedPhones.add(normPhone(n.phone));
@@ -4504,6 +5128,80 @@ async function handleRestore(req, res) {
   const latest = mine.slice().sort((a, b) => Number(b.unsubscribedAt || b.to || b.from || 0) - Number(a.unsubscribedAt || a.to || a.from || 0))[0];
   const appUse = String(latest.app || body.app || '').trim();
   if (!appUse) throw new ApiError(400, 'invalid_app', '号码缺少项目信息，无法恢复');
+  // 网页端通道号码（非 US/GB 地区）：恢复前检查网页端账户是否已生效；否则查网页端/第三方的删除记录并调 /web/reSubVerificationCodePhone
+  if (latest.channel === 'web') {
+    const nowW = Date.now();
+    const expW = Number(latest.expiresAt || latest.nextPaymentAt || 0);
+    if (expW && expW <= nowW) throw new ApiError(400, 'number_expired', '该号码已过期，无法恢复');
+    const maxW = Number(db.settings.quotaMaxNumbers || 0);
+    if (maxW > 0 && activeOwnerCount(user.id) + 1 > maxW) {
+      throw new ApiError(429, 'quota_exceeded', `当前最多持有 ${maxW} 个号码，请先取消订阅/等待过期后再获取`);
+    }
+    // 1) 已在网页端账户生效（例如管理员在 PingMe 网页端手动续订/恢复）
+    try {
+      const acc = await webAccountNumbers(appUse);
+      const hit = acc.find((x) => x && normPhone(x.phone) === phone && Number(x.subStatus) === 1);
+      if (hit) {
+        const npdText = String(hit.nextPaymentDate || '');
+        const npd = parseUpstreamDateMs(npdText);
+        if (!/\bexpir|到期|过期/i.test(npdText) && !(npd && npd <= nowW)) {
+          reactivateUpstreamOwnedNumbers([hit], user.id, appUse);
+          audit(user.id, 'restore', `恢复号码 ${phone}（网页端已生效）`, req);
+          return sendJson(res, 200, { ok: true, number: phone, alreadyActive: true });
+        }
+      }
+    } catch (err) { /* 回查失败继续走恢复接口 */ }
+    // 2) 查找删除记录（合并第三方 + 网页端订阅记录）
+    let delRecW = null;
+    try {
+      for (const ym of [currentMonthCN(), shiftMonthCN(currentMonthCN(), -1)]) {
+        const hist = await pingmeMergedSubHistoryList(ym);
+        const hits = hist.list
+          .filter((h) => Number(h.type) === 100 && h._id && normPhone(h.phone) === phone && (!h.app || String(h.app).toLowerCase() === appUse.toLowerCase()))
+          .sort((a, b) => (parsePingmeDateTimeMs(b.date) || 0) - (parsePingmeDateTimeMs(a.date) || 0));
+        if (hits.length) { delRecW = hits[0]; break; }
+      }
+    } catch (err) { /* 查记录失败则直接报错 */ }
+    let restoredW = null;
+    let failMsgW = '';
+    if (!delRecW) failMsgW = '未找到该号码的删除记录';
+    else {
+      let r = null;
+      try {
+        r = await pingmeWebCall('/reSubVerificationCodePhone', { method: 'POST', body: { historyId: String(delRecW._id), date: String(delRecW.date || '') } });
+      } catch (err) { failMsgW = (err && err.message) || 'PingMe 网页恢复接口请求失败'; }
+      if (r && !r.ok) failMsgW = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`;
+      if (r && r.ok) {
+        restoredW = await waitPingmeWebNumberRestored(appUse, phone);
+        if (!restoredW) failMsgW = '网页恢复接口已受理，但号码暂未出现在网页端号码列表';
+      }
+    }
+    if (!restoredW) {
+      audit(user.id, 'restore_failed', `恢复号码未生效 ${phone}（网页端：${failMsgW || '未知原因'}）`, req);
+      throw new ApiError(400, 'restore_failed', '恢复失败：' + (failMsgW || '请稍后重试') + '；如仍无法恢复请联系客服');
+    }
+    const recW = bindNumber(phone, appUse, user.id, latest.countryCode || '');
+    mutate((s) => {
+      const r = s.numbers.find((n) => n.id === recW.id);
+      const src = s.numbers.find((n) => n.id === latest.id) || latest;
+      if (!r) return;
+      for (const k of ['codeRateUsd', 'codeRateText', 'subRentUsd', 'subRentText', 'monthRentUsd', 'monthRentText', 'lockPriceUsd', 'lockPriceText', 'countryCode', 'numberType', 'telCode']) {
+        if ((r[k] === undefined || r[k] === null) && src && src[k] !== undefined) r[k] = src[k];
+      }
+      r.channel = 'web';
+      r.subStatus = 1;
+      r.subscribedAt = nowW;
+      r.restoredAt = nowW;
+      r.pricingAt = (src && src.pricingAt) || nowW;
+      delete r.expiresAt;
+      delete r.expiresText;
+      delete r.unsubscribedAt;
+      applyUpstreamPricing(r, restoredW);
+    });
+    audit(user.id, 'restore', `恢复号码 ${phone}`, req);
+    sendJson(res, 200, { ok: true, number: phone });
+    return;
+  }
   const now = Date.now();
   const expiresAt = Number(latest.expiresAt || latest.nextPaymentAt || 0);
   if (expiresAt && expiresAt <= now) throw new ApiError(400, 'number_expired', '该号码已过期，无法恢复');
@@ -5068,7 +5766,9 @@ async function handleApi(req, res, url) {
     'GET /api/admin/config': () => handleAdminConfig(req, res),
     'GET /api/admin/prices': () => handleAdminPrices(req, res, url),
     'GET /api/admin/prices/status': () => handleAdminPricesStatus(req, res),
-    'POST /api/admin/prices/sync': () => handleAdminPricesSync(req, res),
+    'POST /api/admin/prices/sync': async () => handleAdminPricesSync(req, res, url, await bodyFor()),
+    'GET /api/admin/countries': () => handleAdminCountries(req, res, url),
+    'POST /api/admin/countries': async () => handleAdminSetCountry(req, res, await bodyFor()),
     'POST /api/admin/apps/visibility': async () => handleAdminAppVisibility(req, res, await bodyFor()),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
     'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
