@@ -279,6 +279,7 @@ PingMe 上游只认一套 `x-app-key`/`userId`，所有号码与短信在上游�
 - **上游恢复自动同步**：`GET /api/pingme/numbers` 会先用上游有效列表（`subStatus=1` 且非过期日）重新激活本用户已关闭但仍在上游有效的号码记录（`reactivateUpstreamOwnedNumbers`），再按上游列表同步并关闭失效号码。因此用户在 PingMe 网页端/后台恢复号码后，回到本站刷新「我的号码」即可看到该号码，订阅记录里也显示为「使用中」而非「已过期」。重新激活只作用于当前用户自己的、未被其他活动记录占用的号码，避免误激活已释放或被他人占用的号码。
 - **居中弹窗**：订阅 / 取消订阅 / 恢复号码的确认框与成功、失败提示统一改为网页居中弹窗 `#hDialog`（替代浏览器原生 `confirm` 与角落 toast），支持 Esc / 点遮罩关闭，移动端按钮竖排。
 - 本站的订阅扣费发生在用户点击「订阅号码」时，记为 `sub` 流水；上游后续扣费由 PingMe 账户承担，请定期对账。
+- **网页端未订阅号码到期自动释放**：网页端通道取号时上游返回的 `nextPaymentDate` 对未订阅临时号即「有效期至」（已订阅号则是下次扣费日）。服务端 `sweepExpiredWebNumbers()` 在取号额度检查、`GET /api/pingme/numbers`、`GET /api/pingme/sub-history`、号码状态查询、后台用户详情以及启动后每分钟定时任务中执行：未订阅（`subStatus!==1`）且超过有效期（`expiresAt || nextPaymentAt`）的网页端号码自动关闭本地记录（`to=now`、`releasedReason:"validity_expired"`、`expiredAt`）并写审计 `web_number_expired`，同时尽力调用 `/web/unSubVerificationCodePhone` 通知上游释放（未订阅号上游返回 100000 忽略）；已订阅号码不受影响，未收到短信的未订阅号不扣费。后台用户详情的号码状态据此显示「持有中 · 未订阅（有效期至 YYYY-MM-DD）」「持有中 · 已订阅（下次扣费 YYYY-MM-DD）」或「已释放（到期自动释放）」。
 
 ## 目录
 

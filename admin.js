@@ -885,6 +885,14 @@
   }
 
   /* ---------------- 操作 ---------------- */
+  function userNumberState(n) {
+    if (n.to !== null) return n.releasedReason === 'validity_expired' ? '已释放（到期自动释放）' : '已释放';
+    if (n.channel !== 'web') return '持有中';
+    if (Number(n.subStatus) === 1) return '持有中 · 已订阅' + (n.nextPaymentDate ? '（下次扣费 ' + n.nextPaymentDate + '）' : '');
+    const until = n.expiresText || n.nextPaymentDate || '';
+    return '持有中 · 未订阅' + (until ? '（有效期至 ' + until + '）' : '');
+  }
+
   async function userDetail(id) {
     try {
       const d = await api('/api/admin/user/detail?userId=' + encodeURIComponent(id));
@@ -892,7 +900,7 @@
       const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
       openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
         <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)}　注册：${fmtTime(u.createdAt)}</p>
-        ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${n.to === null ? '持有中' : '已释放'}</td></tr>`).join(''), ['平台', '号码', '状态'])}
+        ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${esc(userNumberState(n))}</td></tr>`).join(''), ['平台', '号码', '状态'])}
         ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
         ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);
     } catch (err) { toast(err.message, 'bad'); }

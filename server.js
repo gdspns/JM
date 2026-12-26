@@ -975,6 +975,7 @@ function recordLockUse(recId) {
   });
 }
 function checkQuota(user, app) {
+  sweepExpiredWebNumbers();
   const max = Number(db.settings.quotaMaxNumbers || 0);
   if (max > 0) {
     // 同项目重新获取会替换旧号码，因此同项目下已有号码不占新的持有名额
@@ -3463,6 +3464,7 @@ async function handleAdminUserCreate(req, res, body) {
 }
 function handleAdminUserDetail(req, res, url) {
   requireAdmin(req);
+  sweepExpiredWebNumbers();
   const user = db.users.find((u) => u.id === url.searchParams.get('userId'));
   if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
   sendJson(res, 200, {
@@ -3858,6 +3860,60 @@ async function webAccountNumbers(app) {
     throw new ApiError(400, 'web_list_failed', r.retmsg || '读取 PingMe 网页端号码列表失败');
   }
   return Array.isArray(r.data.numbers) ? r.data.numbers.filter((x) => x && typeof x === 'object') : [];
+}
+/** 网页端未订阅号码的有效期时间戳（0 表示无有效期或不适用）；到期后应自动释放 */
+function webNumberValidUntil(rec) {
+  if (!rec || rec.channel !== 'web') return 0;
+  if (Number(rec.subStatus) === 1) return 0; // 已订阅号码按月续费，不按临时有效期释放
+  const t = Number(rec.expiresAt) || Number(rec.nextPaymentAt) || parseUpstreamDateMs(rec.nextPaymentDate) || 0;
+  return t > 0 ? t : 0;
+}
+const WEB_NUMBER_EXPIRE_MAX_PER_SWEEP = 50;
+/**
+ * 自动释放到期的网页端未订阅号码：
+ * 取号时上游返回的 nextPaymentDate 即「有效期至」（未订阅临时号）；到期后关闭本地记录（不再显示持有中、不占持有名额），
+ * 并尽力通知 PingMe 网页端释放该临时号（未订阅号上游多返回 100000，忽略即可）。
+ */
+function sweepExpiredWebNumbers() {
+  const now = Date.now();
+  const due = [];
+  for (const n of db.numbers) {
+    if (!n || n.to !== null || n.channel !== 'web') continue;
+    const until = webNumberValidUntil(n);
+    if (until > 0 && until <= now) due.push(n);
+    if (due.length >= WEB_NUMBER_EXPIRE_MAX_PER_SWEEP) break;
+  }
+  if (!due.length) return 0;
+  const ids = new Set(due.map((n) => n.id));
+  const released = [];
+  mutate((s) => {
+    for (const r of s.numbers) {
+      if (!ids.has(r.id) || r.to !== null) continue;
+      r.to = now;
+      r.subStatus = 0;
+      r.releasedReason = 'validity_expired';
+      r.expiredAt = now;
+      released.push({ ownerId: r.ownerId, app: r.app, phone: r.phone });
+    }
+  });
+  for (const o of released) {
+    audit(o.ownerId, 'web_number_expired', `网页端号码到期自动释放 ${o.phone} / ${o.app}`);
+    if (pingmeWebToken()) {
+      pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app: o.app || '', number: o.phone } }).catch(() => {});
+    }
+  }
+  return released.length;
+}
+const WEB_NUMBER_EXPIRY_TICK_MS = 60 * 1000;
+let webNumberExpiryTimer = null;
+/** 定时清理到期网页端号码：服务启动先跑一次，此后每分钟一次 */
+function initWebNumberExpirySweeper() {
+  if (webNumberExpiryTimer) return;
+  try { sweepExpiredWebNumbers(); } catch (err) { console.warn('[web-number-expiry] 启动清理异常：', err && err.message ? err.message : err); }
+  webNumberExpiryTimer = setInterval(() => {
+    try { sweepExpiredWebNumbers(); } catch (err) { console.warn('[web-number-expiry] 定时清理异常：', err && err.message ? err.message : err); }
+  }, WEB_NUMBER_EXPIRY_TICK_MS);
+  if (webNumberExpiryTimer.unref) webNumberExpiryTimer.unref();
 }
 /** 网页端订阅/删除记录（按月，/web/getSubCodeNumberList；结构同第三方 getSubHistory：type=1 订阅 / 100 删除） */
 async function webSubHistoryList(ym) {
@@ -4913,6 +4969,7 @@ async function handleLock(req, res) {
 }
 function handleLockStatus(req, res, url) {
   const user = requireUser(req);
+  sweepExpiredWebNumbers();
   const id = String(url.searchParams.get('id') || '').trim();
   const rec = id ? db.numbers.find((n) => n.id === id && n.ownerId === user.id) : null;
   if (!rec || rec.to !== null) throw new ApiError(404, 'number_expired', '该号码已失效，请重新获取');
@@ -4920,6 +4977,7 @@ function handleLockStatus(req, res, url) {
 }
 async function handleNumbers(req, res, url) {
   const user = requireUser(req);
+  sweepExpiredWebNumbers();
   const app = String(url.searchParams.get('app') || '').trim();
   let numbers = [];
   let apiError = null;
@@ -5188,6 +5246,7 @@ async function handleUnsub(req, res) {
 /** 我的号码 → 订阅记录：只展示当前用户名下号码的订阅/删除记录，未到期的删除记录可恢复 */
 async function handleSubHistory(req, res, url) {
   const user = requireUser(req);
+  sweepExpiredWebNumbers();
   let ym = String(url.searchParams.get('ym') || '').trim();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) ym = currentMonthCN();
   // 用户可能停留在「订阅记录」tab 而不请求 /api/numbers，此时若号码在 PingMe 网页端已恢复，
@@ -6087,6 +6146,7 @@ function listenOn(port, attempt) {
     initCryptoPoller();
     initPingmeWebKeepAlive();
     initPingmeWebSmsPoller();
+    initWebNumberExpirySweeper();
   });
 }
 ensureAdminSeed();
