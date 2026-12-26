@@ -983,6 +983,9 @@
     state.countryOpen = false;
     const combo = $('#countryCombo');
     if (combo) combo.classList.remove('is-invalid');
+    // 先把输入框同步为所选国家，避免 renderPanel 前 syncLockInputs 读到旧值覆盖选择
+    const countryInput = $('#lockCountryInput');
+    if (countryInput) countryInput.value = countryLabel(next);
     if (!changed) closeCountryMenu();
     if (changed) resetQuote();
     renderPanel();
@@ -3449,6 +3452,8 @@
     if (tab !== 'get' && !state.lastCountry) {
       state.lastCountry = 'US';
       state.countryText = '';
+      const cIn = $('#lockCountryInput');
+      if (cIn) cIn.value = countryLabel('US');
       resetCountryLockState();
       resetQuote();
     }
@@ -4383,6 +4388,8 @@
           if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
             state.lastCountry = 'GB';
             state.countryText = '';
+            const cIn = $('#lockCountryInput');
+            if (cIn) cIn.value = countryLabel('GB');
           }
           switchTab('get');
           const input = $('#lockApp');
