@@ -683,6 +683,7 @@
     reuse_unsupported: 'Reusing an existing number is not supported for this region. Please leave it empty to get a new number.',
     web_login_required: 'The PingMe web session is not logged in. Please contact the administrator.',
     web_login_expired: 'The PingMe web session has expired. Please contact the administrator to log in again.',
+    web_captcha_required: 'Too many requests. PingMe requires a graphic captcha check. Please try again later, or contact the administrator to complete verification in the admin panel.',
     web_phone_required: 'This region requires a linked phone number on the PingMe web account. Please contact the administrator.',
     web_list_failed: 'Unable to read the PingMe web number list. Please try again later.',
     sub_failed: 'Unable to subscribe this number right now. Please try again later.',

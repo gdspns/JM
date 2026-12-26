@@ -3340,6 +3340,27 @@ async function handleAdminPingmeWebCaptcha(req, res) {
   if (!svg) throw new ApiError(502, 'captcha_failed', r.retmsg || '获取 PingMe 图形验证码失败');
   sendJson(res, 200, { ok: true, captchaId, svg });
 }
+/** 管理后台完成 PingMe 网页端风控图形验证码（取号接口返回 retcode 100010 时使用） */
+async function handleAdminPingmeWebRiskCaptcha(req, res) {
+  requireAdmin(req);
+  if (!pingmeWebToken()) throw new ApiError(400, 'web_login_required', '请先登录 PingMe 网页端');
+  const captchaId = 'jm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const r = await pingmeWebFetch('/genCaptcha', { method: 'GET', params: { captchaId } });
+  const svg = (r.text && r.text.trim().startsWith('<svg')) ? r.text.trim() : (r.data && typeof r.data === 'string' && r.data.trim().startsWith('<svg') ? r.data.trim() : '');
+  if (!svg) throw new ApiError(502, 'captcha_failed', r.retmsg || '获取 PingMe 安全验证图片失败');
+  sendJson(res, 200, { ok: true, captchaId, svg });
+}
+async function handleAdminPingmeWebRiskConfirm(req, res, body) {
+  requireAdmin(req);
+  if (!pingmeWebToken()) throw new ApiError(400, 'web_login_required', '请先登录 PingMe 网页端');
+  const captchaId = String(body.captchaId || '').trim();
+  const captchaText = String(body.captchaText || '').trim();
+  if (!captchaId || !captchaText) throw new ApiError(400, 'invalid_captcha', '请先输入图形验证码');
+  const r = await pingmeWebFetch('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
+  if (!r.ok) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
+  audit('', 'pingme_web_risk_captcha', '完成 PingMe 网页端图形安全验证', req);
+  sendJson(res, 200, { ok: true });
+}
 async function handleAdminPingmeWebSendCode(req, res, body) {
   requireAdmin(req);
   const email = normalizeEmail(body.email);
@@ -3756,6 +3777,15 @@ async function pingmeWebCall(pathname, opts) {
   }
   return r;
 }
+/** 网页端风控：取号/订阅等操作过于频繁时 PingMe 返回 retcode 100010，要求完成图形验证码校验 */
+function isWebRiskCaptcha(r) {
+  if (!r) return false;
+  const msg = String(r.retmsg || (r.data && r.data.retmsg) || '');
+  return Number(r.retcode) === 100010 || /图形验证码/.test(msg);
+}
+function webRiskCaptchaError() {
+  return new ApiError(400, 'web_captcha_required', '操作过于频繁，PingMe 网页端要求完成图形验证码校验：请稍后重试，或联系管理员在后台「PingMe 网页端登录」完成安全验证');
+}
 /** 网页端账户下已保留/已订阅的号码列表（/web/getCodeNumberListByAccount） */
 async function webAccountNumbers(app) {
   const a = String(app || '').trim();
@@ -3872,6 +3902,7 @@ async function lockWebChannelNumber(user, app, cc, requestedType) {
   const num = (r.ok && r.data && r.data.number && typeof r.data.number === 'object') ? r.data.number : null;
   if (!num || !num.phone) {
     const msg = String(r.retmsg || (r.data && r.data.retmsg) || '').trim();
+    if (isWebRiskCaptcha(r)) throw webRiskCaptchaError();
     if (Number(r.retcode) === 500000 || /暂无|没有可用|无可选/.test(msg)) {
       throw new ApiError(400, 'no_number_available', '该地区该项目暂无可用号码，请选择其他国家或项目');
     }
@@ -4934,6 +4965,7 @@ async function handleSub(req, res) {
     const webPrice = subFeeForRecord(rec);
     assertBillingActive(walletOf(user.id) || user, webPrice);
     const sr = await pingmeWebCall('/subVerificationCodePhone', { method: 'GET', params: { app, number: rec.phone } });
+    if (isWebRiskCaptcha(sr)) throw webRiskCaptchaError();
     if (!sr.ok) throw new ApiError(400, 'sub_failed', sr.retmsg || '订阅失败，请稍后重试');
     charge(user.id, 'sub', webPrice, rec.phone, `订阅 ${app}`);
     mutate((s) => {
@@ -4996,6 +5028,7 @@ async function handleUnsub(req, res) {
     let expiresAt = 0;
     if (subscribed) {
       const ur = await pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app, number: rec.phone } });
+      if (isWebRiskCaptcha(ur)) throw webRiskCaptchaError();
       if (!ur.ok && Number(ur.retcode) !== 100000) throw new ApiError(400, 'unsub_failed', ur.retmsg || '取消订阅失败，请稍后重试');
       try {
         const list = await webSubHistoryList(currentMonthCN());
@@ -5231,7 +5264,8 @@ async function handleRestore(req, res) {
       try {
         r = await pingmeWebCall('/reSubVerificationCodePhone', { method: 'POST', body: { historyId: String(delRecW._id), date: String(delRecW.date || '') } });
       } catch (err) { failMsgW = (err && err.message) || 'PingMe 网页恢复接口请求失败'; }
-      if (r && !r.ok) failMsgW = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`;
+      if (r && isWebRiskCaptcha(r)) failMsgW = '操作过于频繁，PingMe 要求图形验证码校验，请管理员在后台完成安全验证后重试';
+      else if (r && !r.ok) failMsgW = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`;
       if (r && r.ok) {
         restoredW = await waitPingmeWebNumberRestored(appUse, phone);
         if (!restoredW) failMsgW = '网页恢复接口已受理，但号码暂未出现在网页端号码列表';
@@ -5308,6 +5342,7 @@ async function handleRestore(req, res) {
           }
           break;
         }
+        if (isWebRiskCaptcha(r)) { webFailMsg = '操作过于频繁，PingMe 要求图形验证码校验，请管理员在后台完成安全验证后重试'; break; }
         if (!r.ok) { webFailMsg = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`; break; }
         // 接口返回成功：回查有效列表确认已生效（网页恢复通常立即生效）
         restoredItem = await waitPingmeNumberRestored(phone);
@@ -5851,6 +5886,8 @@ async function handleApi(req, res, url) {
     'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),
     'POST /api/admin/mail/test': async () => handleAdminMailTest(req, res, await bodyFor()),
     'GET /api/admin/pingme-web/captcha': async () => handleAdminPingmeWebCaptcha(req, res),
+    'GET /api/admin/pingme-web/risk-captcha': async () => handleAdminPingmeWebRiskCaptcha(req, res),
+    'POST /api/admin/pingme-web/risk-captcha': async () => handleAdminPingmeWebRiskConfirm(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/send-code': async () => handleAdminPingmeWebSendCode(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/login': async () => handleAdminPingmeWebLogin(req, res, await bodyFor()),
     'POST /api/admin/pingme-web/logout': async () => handleAdminPingmeWebLogout(req, res),

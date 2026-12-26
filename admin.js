@@ -623,6 +623,18 @@
           <button class="btn sm" data-action="pingme-web-logout">退出 PingMe 网页登录</button>
         </div>
         <p class="hint">「立即检测登录状态」会调用续期接口实测当前登录态：有效则顺带刷新 token；失效或异常会如实显示原因。退出/重新登录后恢复号码只会回退用第三方 lockNumber（对已被上游释放的号码会失败，提示「该号码已过期或无法恢复」）。</p>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px dashed rgba(255,255,255,.14)">
+          <h3>网页端安全验证（取号提示「请输入图形验证码以进行下一步操作」时使用）</h3>
+          <p class="hint">PingMe 网页端在短时间内取号过于频繁会触发风控（retcode 100010），要求完成图形验证码。<br>点「获取/刷新验证码」→ 输入图片中 4 位字符 → 点「提交安全验证」；通过后用户即可继续取号，无需重新登录。</p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="pwRiskCaptcha" style="flex:1;min-width:140px" autocomplete="off" placeholder="输入图片中的字符">
+            <button class="btn sm" type="button" data-action="pingme-web-risk-captcha">获取/刷新验证码</button>
+            <button class="btn primary" type="button" data-action="pingme-web-risk-confirm">提交安全验证</button>
+          </div>
+          <div style="margin-top:8px">${sw.riskSvg
+            ? `<span data-action="pingme-web-risk-captcha" title="点击刷新" style="cursor:pointer;border:1px solid #3a3a3a;border-radius:6px;background:#f5f5f5;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;height:48px;min-width:120px">${sw.riskSvg}</span>`
+            : `<span data-action="pingme-web-risk-captcha" title="点击获取" style="cursor:pointer;border:1px dashed #555;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;height:48px;min-width:120px;padding:0 10px;font-size:12px;color:#9aa">点击获取安全验证图片</span>`}</div>
+        </div>
       </div>`;
     }
     const captchaBox = sw.svg
@@ -1010,6 +1022,20 @@
         await render();
         if (d.valid) toast('登录状态正常，已完成一次续期刷新', 'good');
         else toast('登录状态检测：' + (d.error || (d.invalid ? '登录已失效，请重新登录' : '检测异常')), 'bad');
+      } else if (action === 'pingme-web-risk-captcha') {
+        const d = await api('/api/admin/pingme-web/risk-captcha');
+        state.pingmeWeb.riskCaptchaId = d.captchaId;
+        state.pingmeWeb.riskSvg = d.svg;
+        await render();
+      } else if (action === 'pingme-web-risk-confirm') {
+        const captchaText = ($('#pwRiskCaptcha') ? $('#pwRiskCaptcha').value : '').trim();
+        if (!state.pingmeWeb.riskCaptchaId) throw new Error('请先点击「获取/刷新验证码」');
+        if (!captchaText) throw new Error('请输入图片中的图形验证码');
+        await api('/api/admin/pingme-web/risk-captcha', { method: 'POST', body: { captchaId: state.pingmeWeb.riskCaptchaId, captchaText } });
+        state.pingmeWeb.riskCaptchaId = '';
+        state.pingmeWeb.riskSvg = '';
+        await render();
+        toast('安全验证已通过，请让用户重新点「获取号码」；若仍提示可刷新验证码再试一次', 'good');
       } else if (action === 'pingme-web-relogin') {
         await api('/api/admin/pingme-web/logout', { method: 'POST', body: {} });
         state.pingmeWeb = { captchaId: '', svg: '', email: '' };
