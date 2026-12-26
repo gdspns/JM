@@ -200,6 +200,15 @@
       dialogTitleError: '操作失败',
       dialogOk: '确定',
       dialogCancel: '取消',
+      captchaTitle: '请输入图形验证码',
+      captchaTip: '当前操作过于频繁，需要先完成一次图形验证码校验。请输入图片中的字符，验证通过后会自动继续刚才的操作。',
+      captchaPlaceholder: '请输入图片中的字母或数字',
+      captchaRefresh: '换一张',
+      captchaSubmit: '验证并继续',
+      captchaLoading: '正在获取验证码…',
+      captchaLoadFailed: '获取验证码失败，请点击「换一张」重试',
+      captchaInvalid: '验证码不正确，请按新图片重新输入',
+      captchaInputRequired: '请输入图片中的字符',
       loading: '加载中…',
       retry: '重试',
 
@@ -529,6 +538,15 @@
       dialogTitleError: 'Something went wrong',
       dialogOk: 'OK',
       dialogCancel: 'Cancel',
+      captchaTitle: 'Enter the captcha',
+      captchaTip: 'Too many requests. Please complete a quick image captcha check. Enter the characters shown in the image; the previous action will continue automatically once verified.',
+      captchaPlaceholder: 'Characters in the image',
+      captchaRefresh: 'New image',
+      captchaSubmit: 'Verify & continue',
+      captchaLoading: 'Loading captcha…',
+      captchaLoadFailed: 'Failed to load captcha. Click "New image" to retry.',
+      captchaInvalid: 'Incorrect captcha. Please enter the characters from the new image.',
+      captchaInputRequired: 'Please enter the characters shown in the image',
       loading: 'Loading…',
       retry: 'Retry',
 
@@ -683,7 +701,11 @@
     reuse_unsupported: 'Reusing an existing number is not supported for this region. Please leave it empty to get a new number.',
     web_login_required: 'The PingMe web session is not logged in. Please contact the administrator.',
     web_login_expired: 'The PingMe web session has expired. Please contact the administrator to log in again.',
-    web_captcha_required: 'Too many requests. PingMe requires a graphic captcha check. Please try again later, or contact the administrator to complete verification in the admin panel.',
+    web_captcha_required: 'Too many requests. Please complete the quick graphic captcha check to continue.',
+    invalid_captcha: 'Please enter the characters shown in the image',
+    captcha_invalid: 'Incorrect captcha. Please try again with the new image.',
+    captcha_expired: 'The captcha has expired. Please refresh and try again.',
+    captcha_failed: 'Unable to load a captcha right now. Please try again later.',
     web_phone_required: 'This region requires a linked phone number on the PingMe web account. Please contact the administrator.',
     web_list_failed: 'Unable to read the PingMe web number list. Please try again later.',
     sub_failed: 'Unable to subscribe this number right now. Please try again later.',
@@ -1592,7 +1614,7 @@
   /* ------------------------------------------------------------------ *
    * API 封装
    * ------------------------------------------------------------------ */
-  async function api(path, opts) {
+  async function apiOnce(path, opts) {
     const o = opts || {};
     const init = {
       method: o.method || 'GET',
@@ -1624,6 +1646,23 @@
       throw err;
     }
     return data;
+  }
+
+  /* 统一请求入口：网页端通道触发 PingMe 风控（web_captcha_required）时弹出图形验证码，
+   * 由当前用户自行输入，验证通过后自动重试原请求（最多 2 次），无需管理员介入。 */
+  async function api(path, opts) {
+    const isCaptchaApi = /^\/api\/pingme\/captcha(\?|$)/.test(String(path || ''));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await apiOnce(path, opts);
+      } catch (err) {
+        if (err && err.code === 'web_captcha_required' && !isCaptchaApi && attempt < 2) {
+          const solved = await solveWebCaptcha();
+          if (solved) continue;
+        }
+        throw err;
+      }
+    }
   }
 
   function isConfigured() {
@@ -1744,6 +1783,127 @@
   }
   const confirmDialog = (text, opts) => showDialog(Object.assign({}, opts || {}, { text: text, cancelText: (opts && opts.cancelText) || t('dialogCancel'), tone: (opts && opts.tone) || 'warn' }));
   const alertDialog = (text, opts) => showDialog(Object.assign({}, opts || {}, { text: text, tone: (opts && opts.tone) || 'info' }));
+
+  /* PingMe 网页端风控图形验证码弹窗：用户自己输入图片字符并提交；验证通过返回 true，取消返回 false */
+  let captchaSolvePromise = null;
+  function solveWebCaptcha() {
+    if (captchaSolvePromise) return captchaSolvePromise;
+    const overlay = $('#captchaModal');
+    if (!overlay) return Promise.resolve(false);
+    const imgBox = $('#captchaImg');
+    const input = $('#captchaInput');
+    const errEl = $('#captchaError');
+    const form = $('#captchaForm');
+    const refreshBtn = $('#captchaRefresh');
+    const submitBtn = $('#captchaSubmit');
+    const closeBtn = $('#captchaClose');
+    const titleEl = $('#captchaTitle');
+    const tipEl = $('#captchaTip');
+    if (titleEl) titleEl.textContent = t('captchaTitle');
+    if (tipEl) tipEl.textContent = t('captchaTip');
+    if (input) { input.value = ''; input.placeholder = t('captchaPlaceholder'); }
+    if (refreshBtn) refreshBtn.textContent = t('captchaRefresh');
+    if (submitBtn) { submitBtn.textContent = t('captchaSubmit'); submitBtn.disabled = false; }
+    if (closeBtn) closeBtn.setAttribute('aria-label', t('dialogCancel'));
+    overlay.hidden = false;
+    requestAnimationFrame(() => overlay.classList.add('open'));
+
+    let captchaId = '';
+    let busy = false;
+    const setError = (msg) => {
+      if (!errEl) return;
+      errEl.textContent = msg || '';
+      errEl.classList.toggle('show', !!msg);
+    };
+
+    captchaSolvePromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        state.dialogOpen = false;
+        document.removeEventListener('keydown', onKey, true);
+        if (form) form.removeEventListener('submit', onSubmit);
+        if (input) input.removeEventListener('keydown', onInputKey);
+        if (refreshBtn) refreshBtn.removeEventListener('click', onRefresh);
+        if (imgBox) imgBox.removeEventListener('click', onImgClick);
+        if (closeBtn) closeBtn.removeEventListener('click', onCancel);
+        overlay.removeEventListener('click', onOverlay);
+        overlay.classList.remove('open');
+        setTimeout(() => { if (!overlay.classList.contains('open')) overlay.hidden = true; }, 200);
+        captchaSolvePromise = null;
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+      };
+      const onCancel = () => finish(false);
+      const onOverlay = (e) => { if (e.target === overlay) finish(false); };
+      const onRefresh = () => { loadCaptcha(); };
+      const onImgClick = () => { loadCaptcha(); };
+      const onSubmit = (e) => { if (e) e.preventDefault(); submitCaptcha(); };
+      const onInputKey = (e) => {
+        if (e && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); submitCaptcha(); }
+      };
+
+      async function loadCaptcha() {
+        captchaId = '';
+        setError('');
+        if (input) input.value = '';
+        if (imgBox) imgBox.innerHTML = '<span class="captcha-loading">' + esc(t('captchaLoading')) + '</span>';
+        try {
+          const d = await api('/api/pingme/captcha');
+          if (settled) return;
+          const svg = d && d.svg ? String(d.svg).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son[a-z]+\s*=/gi, ' data-x=') : '';
+          captchaId = d && d.captchaId ? String(d.captchaId) : '';
+          if (imgBox) imgBox.innerHTML = svg;
+          if (!captchaId || !svg) setError(t('captchaLoadFailed'));
+          else if (input) { try { input.focus(); } catch (e) { /* ignore */ } }
+        } catch (err) {
+          if (settled) return;
+          if (imgBox) imgBox.innerHTML = '';
+          setError((err && err.message) || t('captchaLoadFailed'));
+        }
+      }
+
+      async function submitCaptcha() {
+        if (busy) return;
+        const text = String((input && input.value) || '').trim();
+        if (!text) { setError(t('captchaInputRequired')); if (input) input.focus(); return; }
+        if (!captchaId) { await loadCaptcha(); return; }
+        busy = true;
+        if (submitBtn) submitBtn.disabled = true;
+        setError('');
+        try {
+          await api('/api/pingme/captcha', { method: 'POST', body: { captchaId: captchaId, captchaText: text } });
+          if (!settled) finish(true);
+          return;
+        } catch (err) {
+          if (settled) return;
+          const code = err && err.code;
+          setError((err && err.message) || t('captchaInvalid'));
+          if (code === 'captcha_invalid' || code === 'captcha_expired' || code === 'invalid_captcha') {
+            await loadCaptcha();
+            if (!settled) setError((err && err.message) || t('captchaInvalid'));
+          }
+        } finally {
+          busy = false;
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      }
+
+      state.dialogOpen = true;
+      document.addEventListener('keydown', onKey, true);
+      if (form) form.addEventListener('submit', onSubmit);
+      if (input) input.addEventListener('keydown', onInputKey);
+      if (refreshBtn) refreshBtn.addEventListener('click', onRefresh);
+      if (imgBox) imgBox.addEventListener('click', onImgClick);
+      if (closeBtn) closeBtn.addEventListener('click', onCancel);
+      overlay.addEventListener('click', onOverlay);
+      loadCaptcha();
+    });
+    return captchaSolvePromise;
+  }
 
   async function copyText(text) {
     const value = String(text || '');

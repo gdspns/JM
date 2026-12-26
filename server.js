@@ -3357,7 +3357,7 @@ async function handleAdminPingmeWebRiskConfirm(req, res, body) {
   const captchaText = String(body.captchaText || '').trim();
   if (!captchaId || !captchaText) throw new ApiError(400, 'invalid_captcha', '请先输入图形验证码');
   const r = await pingmeWebFetch('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
-  if (!r.ok) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
+  if (!webCaptchaConfirmOk(r)) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
   audit('', 'pingme_web_risk_captcha', '完成 PingMe 网页端图形安全验证', req);
   sendJson(res, 200, { ok: true });
 }
@@ -3784,7 +3784,67 @@ function isWebRiskCaptcha(r) {
   return Number(r.retcode) === 100010 || /图形验证码/.test(msg);
 }
 function webRiskCaptchaError() {
-  return new ApiError(400, 'web_captcha_required', '操作过于频繁，PingMe 网页端要求完成图形验证码校验：请稍后重试，或联系管理员在后台「PingMe 网页端登录」完成安全验证');
+  return new ApiError(400, 'web_captcha_required', '操作过于频繁，需要完成图形验证码校验后继续');
+}
+/* ---- 前台用户自行完成 PingMe 网页端风控图形验证码（无需管理员在线） ---- */
+const webRiskCaptchas = new Map(); // captchaId -> { userId, expiresAt, used }
+const webRiskCaptchaRates = new Map();
+const WEB_RISK_CAPTCHA_TTL_MS = 5 * 60 * 1000;
+function pruneWebRiskCaptchas() {
+  const now = Date.now();
+  for (const [k, v] of webRiskCaptchas) if (v.expiresAt <= now) webRiskCaptchas.delete(k);
+  if (webRiskCaptchaRates.size > 5000) for (const [k, v] of webRiskCaptchaRates) if (v.resetAt <= now) webRiskCaptchaRates.delete(k);
+}
+function extractCaptchaSvg(r) {
+  const t = r && typeof r.text === 'string' ? r.text.trim() : '';
+  if (t.startsWith('<svg')) return t;
+  const d = r && r.data;
+  if (typeof d === 'string' && d.trim().startsWith('<svg')) return d.trim();
+  return '';
+}
+function webCaptchaConfirmOk(r) {
+  if (!r || !r.ok) return false;
+  const rc = r.retcode;
+  if (rc === undefined || rc === null || rc === '') return true;
+  const n = Number(rc);
+  return n === 0 || n === 100000;
+}
+/** GET /api/pingme/captcha：向 PingMe 申请一张风控图形验证码（SVG），仅登录用户可用 */
+async function handlePingmeCaptcha(req, res) {
+  const user = requireUser(req);
+  if (!pingmeWebToken()) throw new ApiError(400, 'web_login_required', 'PingMe 网页端尚未登录，请联系管理员在后台登录后重试');
+  pruneWebRiskCaptchas();
+  if (!checkRate(webRiskCaptchaRates, 'gen|' + user.id, 20, 10 * 60 * 1000) || !checkRate(webRiskCaptchaRates, 'genip|' + clientIp(req), 80, 10 * 60 * 1000)) {
+    throw new ApiError(429, 'too_many_attempts', '验证码获取过于频繁，请稍后再试');
+  }
+  const captchaId = 'jm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const r = await pingmeWebFetch('/genCaptcha', { method: 'GET', params: { captchaId } });
+  const svg = extractCaptchaSvg(r);
+  if (!svg) throw new ApiError(502, 'captcha_failed', '获取安全验证图片失败，请稍后重试');
+  const expiresAt = Date.now() + WEB_RISK_CAPTCHA_TTL_MS;
+  webRiskCaptchas.set(captchaId, { userId: user.id, expiresAt, used: false });
+  sendJson(res, 200, { ok: true, captchaId, svg, expiresAt });
+}
+/** POST /api/pingme/captcha：提交用户输入的图形验证码，通过后原请求即可重试成功 */
+async function handlePingmeCaptchaConfirm(req, res, body) {
+  const user = requireUser(req);
+  if (!pingmeWebToken()) throw new ApiError(400, 'web_login_required', 'PingMe 网页端尚未登录，请联系管理员在后台登录后重试');
+  pruneWebRiskCaptchas();
+  if (!checkRate(webRiskCaptchaRates, 'cfm|' + user.id, 40, 10 * 60 * 1000) || !checkRate(webRiskCaptchaRates, 'cfmip|' + clientIp(req), 150, 10 * 60 * 1000)) {
+    throw new ApiError(429, 'too_many_attempts', '验证尝试过于频繁，请稍后再试');
+  }
+  const captchaId = String(body.captchaId || '').trim();
+  const captchaText = String(body.captchaText || body.inputCaptcha || '').trim();
+  if (!captchaId || !captchaText) throw new ApiError(400, 'invalid_captcha', '请输入图形验证码');
+  if (!/^[A-Za-z0-9]{2,8}$/.test(captchaText)) throw new ApiError(400, 'invalid_captcha', '请输入图片中的字母或数字');
+  const rec = webRiskCaptchas.get(captchaId);
+  if (!rec || rec.userId !== user.id || rec.expiresAt <= Date.now()) throw new ApiError(400, 'captcha_expired', '图形验证码已过期，请刷新后重试');
+  if (rec.used) throw new ApiError(400, 'captcha_expired', '图形验证码已使用，请刷新后重试');
+  rec.used = true; // 一次一用，无论对错都需刷新
+  const r = await pingmeWebFetch('/confirmCaptcha', { method: 'GET', params: { captchaId, inputCaptcha: captchaText } });
+  if (!webCaptchaConfirmOk(r)) throw new ApiError(400, 'captcha_invalid', r.retmsg || '图形验证码不正确，请刷新后重试');
+  audit(user.id, 'pingme_web_risk_captcha', '用户完成 PingMe 网页端图形安全验证', req);
+  sendJson(res, 200, { ok: true });
 }
 /** 网页端账户下已保留/已订阅的号码列表（/web/getCodeNumberListByAccount） */
 async function webAccountNumbers(app) {
@@ -5264,7 +5324,7 @@ async function handleRestore(req, res) {
       try {
         r = await pingmeWebCall('/reSubVerificationCodePhone', { method: 'POST', body: { historyId: String(delRecW._id), date: String(delRecW.date || '') } });
       } catch (err) { failMsgW = (err && err.message) || 'PingMe 网页恢复接口请求失败'; }
-      if (r && isWebRiskCaptcha(r)) failMsgW = '操作过于频繁，PingMe 要求图形验证码校验，请管理员在后台完成安全验证后重试';
+      if (r && isWebRiskCaptcha(r)) throw webRiskCaptchaError();
       else if (r && !r.ok) failMsgW = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`;
       if (r && r.ok) {
         restoredW = await waitPingmeWebNumberRestored(appUse, phone);
@@ -5342,7 +5402,7 @@ async function handleRestore(req, res) {
           }
           break;
         }
-        if (isWebRiskCaptcha(r)) { webFailMsg = '操作过于频繁，PingMe 要求图形验证码校验，请管理员在后台完成安全验证后重试'; break; }
+        if (isWebRiskCaptcha(r)) throw webRiskCaptchaError();
         if (!r.ok) { webFailMsg = r.retmsg || `PingMe 网页恢复接口返回异常（HTTP ${r.status}）`; break; }
         // 接口返回成功：回查有效列表确认已生效（网页恢复通常立即生效）
         restoredItem = await waitPingmeNumberRestored(phone);
@@ -5907,6 +5967,8 @@ async function handleApi(req, res, url) {
     'POST /api/pingme/apps': () => handleApps(req, res),
     'POST /api/pingme/lock': () => handleLock(req, res),
     'GET /api/pingme/lock-status': () => handleLockStatus(req, res, url),
+    'GET /api/pingme/captcha': () => handlePingmeCaptcha(req, res),
+    'POST /api/pingme/captcha': async () => handlePingmeCaptchaConfirm(req, res, await bodyFor()),
     'GET /api/pingme/numbers': () => handleNumbers(req, res, url),
     'POST /api/pingme/sub': () => handleSub(req, res),
     'POST /api/pingme/unsub': () => handleUnsub(req, res),

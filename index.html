@@ -815,6 +815,25 @@ button{font-family:inherit}
 .dialog-actions{display:flex;gap:10px;justify-content:flex-end}
 .dialog-actions .h-btn,.dialog-actions .h-btn-ghost{min-width:88px}
 @media(max-width:520px){.dialog-actions{flex-direction:column-reverse}.dialog-actions .h-btn,.dialog-actions .h-btn-ghost{width:100%}}
+/* ---------- PingMe 风控图形验证码弹窗 ---------- */
+.captcha-card{max-width:400px;padding:24px 22px 20px}
+.captcha-tip{margin:10px 0 14px;font-size:12.5px;line-height:1.75;color:#cbb79e}
+.captcha-img{
+  display:grid;place-items:center;min-height:104px;padding:8px;margin-bottom:14px;
+  background:#fff;border-radius:12px;border:1px solid rgba(230,152,74,.35);
+  overflow:hidden;cursor:pointer;
+}
+.captcha-img svg{display:block;width:100%;height:auto;max-height:150px}
+.captcha-loading{font-size:12.5px;color:#6b5a44;font-weight:700}
+.captcha-form{display:flex;flex-direction:column;gap:10px}
+.captcha-input{
+  width:100%;border:1px solid rgba(230,152,74,.26);background:rgba(0,0,0,.32);color:var(--ink);
+  border-radius:9px;padding:11px 13px;font-size:15px;font-family:inherit;letter-spacing:.12em;
+  outline:none;min-height:44px;transition:border-color .2s,box-shadow .2s,background .2s;
+}
+.captcha-input::placeholder{color:#8c7a66;opacity:1;letter-spacing:normal}
+.captcha-input:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(0,176,186,.16);background:rgba(0,0,0,.44)}
+.captcha-hint{font-size:11.5px;color:#a8947c;line-height:1.6}
 /* ---------- 号码详情侧边抽屉 ---------- */
 .h-filter{
   display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;
@@ -1770,8 +1789,28 @@ function renderSphere(now){
   </div>
 </div>
 
+<!-- ======== PingMe 风控图形验证码弹窗 ======== -->
+<div class="modal-overlay" id="captchaModal" hidden>
+  <div class="modal-card captcha-card" role="dialog" aria-modal="true" aria-labelledby="captchaTitle">
+    <button class="modal-close" id="captchaClose" type="button" aria-label="关闭">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h2 class="modal-title" id="captchaTitle">请输入图形验证码</h2>
+    <p class="captcha-tip" id="captchaTip"></p>
+    <div class="captcha-img" id="captchaImg" role="img" aria-label="图形验证码"></div>
+    <form class="captcha-form" id="captchaForm" novalidate>
+      <input class="captcha-input" id="captchaInput" type="text" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="请输入图片中的字母或数字">
+      <p class="h-error" id="captchaError" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="h-btn-ghost" type="button" id="captchaRefresh">换一张</button>
+        <button class="h-btn" type="submit" id="captchaSubmit">验证并继续</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <script src="assets/qrcode.js"></script>
-<script src="helper.js?v=20261227g"></script>
+<script src="helper.js?v=20261227h"></script>
 <script src="assets/visitor-track.js"></script>
 <script src="/assets/contact-float.js?v=20261224c" defer></script>
 </body>

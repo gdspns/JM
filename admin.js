@@ -625,7 +625,7 @@
         <p class="hint">「立即检测登录状态」会调用续期接口实测当前登录态：有效则顺带刷新 token；失效或异常会如实显示原因。退出/重新登录后恢复号码只会回退用第三方 lockNumber（对已被上游释放的号码会失败，提示「该号码已过期或无法恢复」）。</p>
         <div style="margin-top:14px;padding-top:12px;border-top:1px dashed rgba(255,255,255,.14)">
           <h3>网页端安全验证（取号提示「请输入图形验证码以进行下一步操作」时使用）</h3>
-          <p class="hint">PingMe 网页端在短时间内取号过于频繁会触发风控（retcode 100010），要求完成图形验证码。<br>点「获取/刷新验证码」→ 输入图片中 4 位字符 → 点「提交安全验证」；通过后用户即可继续取号，无需重新登录。</p>
+          <p class="hint">PingMe 网页端在短时间内取号过于频繁会触发风控（retcode 100010），要求完成图形验证码。<br>用户端取号遇到时会自动弹出图形验证码，用户自己输入即可继续，无需管理员在线；本面板作为备用：点「获取/刷新验证码」→ 输入图片中字符 → 点「提交安全验证」，通过后用户即可继续取号，无需重新登录。</p>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input id="pwRiskCaptcha" style="flex:1;min-width:140px" autocomplete="off" placeholder="输入图片中的字符">
             <button class="btn sm" type="button" data-action="pingme-web-risk-captcha">获取/刷新验证码</button>
