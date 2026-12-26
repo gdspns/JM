@@ -89,6 +89,12 @@
       phApp: '选择或输入项目标识（如 jd）',
       appHint: '项目标识来自「项目列表」接口；列表加载失败时可直接手动填写，例如 jd、amazon。',
       labelCountry: '国家 / 地区',
+      countryPlaceholder: '输入或选择国家/地区（如 日本、JP、81）',
+      countryHint: '可直接输入国家/地区名称、两位地区代码或电话区号（如 日本、JP、+81），自动匹配并预览对应地区资费；也可点右侧箭头从列表选择。',
+      countryToggle: '展开国家/地区列表',
+      countryEmpty: '暂无匹配的国家 / 地区',
+      countryNotFound: '未找到匹配的国家 / 地区，请从列表中选择已开放地区',
+      errCountryRequired: '请选择或输入支持的国家 / 地区',
       countryUS: '美国 (+1)',
       countryGB: '英国 (+44)',
       labelReuse: '复用旧号码（可选）',
@@ -412,6 +418,12 @@
       phApp: 'Choose or type an app key (e.g. jd)',
       appHint: 'App keys come from the Projects list API. If the list fails to load, type the key manually (e.g. jd, amazon).',
       labelCountry: 'Country / Region',
+      countryPlaceholder: 'Type or pick a country (e.g. Japan, JP, 81)',
+      countryHint: 'Type a country/region name, 2-letter code or dial code (e.g. Japan, JP, +81) to match and preview rates automatically, or click the arrow to pick from the list.',
+      countryToggle: 'Show country list',
+      countryEmpty: 'No matching country / region',
+      countryNotFound: 'No matching country / region. Please pick an available one from the list.',
+      errCountryRequired: 'Please choose or enter a supported country / region.',
       countryUS: 'United States (+1)',
       countryGB: 'United Kingdom (+44)',
       labelReuse: 'Reuse an existing number (optional)',
@@ -761,6 +773,223 @@
     if (!cc) return '';
     const info = countryInfo(cc);
     return lang === 'en' ? (COUNTRY_NAME_EN[cc] || info.name || cc) : (info.name || cc);
+  }
+
+  /* ---------- 国家/地区输入联想与自定义下拉 ---------- */
+  function matchCountryText(raw) {
+    const q = String(raw || '').trim();
+    if (!q) return '';
+    const up = q.toUpperCase();
+    const list = countryList();
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const cc = String(c.code || '').toUpperCase();
+      const zh = String(c.name || '').toUpperCase();
+      const en = String(COUNTRY_NAME_EN[cc] || '').toUpperCase();
+      const label = countryLabel(cc).toUpperCase();
+      if (up === cc || up === zh || up === en || up === label) return cc;
+    }
+    const bare = up.replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim();
+    if (bare && bare !== up) {
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        const cc = String(c.code || '').toUpperCase();
+        if (bare === cc || bare === String(c.name || '').toUpperCase() || bare === String(COUNTRY_NAME_EN[cc] || '').toUpperCase()) return cc;
+      }
+    }
+    const digits = up.replace(/[\s+-]/g, '');
+    if (/^\d+$/.test(digits)) {
+      const hits = list.filter((c) => String(c.telCode || '') === digits);
+      if (hits.length === 1) return String(hits[0].code || '').toUpperCase();
+    }
+    const prefix = [];
+    const contains = [];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const cc = String(c.code || '').toUpperCase();
+      const names = [cc, String(c.name || '').toUpperCase(), String(COUNTRY_NAME_EN[cc] || '').toUpperCase()];
+      if (names.some((n) => n && n.indexOf(up) === 0)) prefix.push(cc);
+      else if (names.some((n) => n && n.indexOf(up) > -1)) contains.push(cc);
+    }
+    if (prefix.length === 1) return prefix[0];
+    if (!prefix.length && contains.length === 1) return contains[0];
+    return '';
+  }
+  function countryFilterText() {
+    const raw = String(state.countryText || '').trim();
+    if (!raw) return '';
+    // 输入框里就是当前已选国家的规范名称（未在编辑）时，视为无过滤条件，展开全部国家
+    if (state.lastCountry && raw === countryLabel(state.lastCountry)) return '';
+    return raw;
+  }
+  function countryMenuRows(filter) {
+    const list = countryList();
+    const q = String(filter || '').trim();
+    if (!q) return list.slice();
+    const up = q.toUpperCase();
+    const digits = up.replace(/[\s+-]/g, '');
+    return list.filter((c) => {
+      const cc = String(c.code || '').toUpperCase();
+      const names = [cc, String(c.name || '').toUpperCase(), String(COUNTRY_NAME_EN[cc] || '').toUpperCase(), countryLabel(cc).toUpperCase()];
+      if (names.some((n) => n && n.indexOf(up) > -1)) return true;
+      return /^\d+$/.test(digits) && String(c.telCode || '').indexOf(digits) > -1;
+    });
+  }
+  function countryMenuHtml(filter, matchedCode) {
+    const rows = countryMenuRows(filter);
+    if (!rows.length) return '<div class="h-combo-empty">' + esc(t('countryEmpty')) + '</div>';
+    const cur = matchedCode || state.lastCountry || '';
+    return rows.map((c) => {
+      const cc = String(c.code || '').toUpperCase();
+      const sel = cc === cur;
+      return '<button class="h-combo-item' + (sel ? ' is-selected' : '') + '" type="button" tabindex="-1" role="option" aria-selected="' + (sel ? 'true' : 'false') + '" data-action="country-pick" data-code="' + esc(cc) + '">' +
+        '<span>' + esc(countryLabel(cc)) + '</span><small>' + esc(cc) + '</small></button>';
+    }).join('');
+  }
+  function positionCountryMenu() {
+    const menu = $('#countryMenu');
+    const input = $('#lockCountryInput');
+    if (!menu || !input || menu.hidden) return;
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const above = r.top;
+    // 下方空间不够（如手机键盘弹出或输入框在视口底部）时向上展开
+    menu.classList.toggle('is-up', below < 240 && above > below);
+  }
+  function paintCountryMenu(filter, matchedCode) {
+    const menu = $('#countryMenu');
+    if (!menu) return;
+    menu.innerHTML = countryMenuHtml(typeof filter === 'string' ? filter : '', matchedCode);
+    positionCountryMenu();
+  }
+  function openCountryMenu(focusInput) {
+    state.countryOpen = true;
+    const combo = $('#countryCombo');
+    const menu = $('#countryMenu');
+    const input = $('#lockCountryInput');
+    if (combo) combo.classList.add('is-open');
+    if (menu) menu.hidden = false;
+    if (input) {
+      input.setAttribute('aria-expanded', 'true');
+      if (focusInput) input.focus();
+    }
+    paintCountryMenu(countryFilterText(), state.lastCountry);
+  }
+  function closeCountryMenu() {
+    if (!state.countryOpen) return;
+    state.countryOpen = false;
+    const combo = $('#countryCombo');
+    const menu = $('#countryMenu');
+    const input = $('#lockCountryInput');
+    if (combo) combo.classList.remove('is-open');
+    if (menu) menu.hidden = true;
+    if (input) input.setAttribute('aria-expanded', 'false');
+  }
+  function moveCountryActive(delta) {
+    const menu = $('#countryMenu');
+    if (!menu) return;
+    const items = $$('.h-combo-item', menu);
+    if (!items.length) return;
+    let idx = -1;
+    items.forEach((el, i) => { if (el.classList.contains('is-active')) idx = i; });
+    if (idx < 0) idx = delta > 0 ? 0 : items.length - 1;
+    else idx = Math.max(0, Math.min(items.length - 1, idx + delta));
+    items.forEach((el, i) => el.classList.toggle('is-active', i === idx));
+    if (items[idx].scrollIntoView) items[idx].scrollIntoView({ block: 'nearest' });
+  }
+  function resetCountryLockState() {
+    state.lastReuse = '';
+    state.lockResult = null;
+    state.lockError = null;
+    state.lockMessages = null;
+    state.lockMessagesError = '';
+    state.lockMessagesLimited = false;
+    const numEl = $('#lockNumber');
+    if (numEl) numEl.value = '';
+    const slot = $('#lockResultSlot');
+    if (slot) slot.innerHTML = '';
+  }
+  function applyCountryCode(code) {
+    const next = String(code || '').toUpperCase();
+    if (!next || next === state.lastCountry) return false;
+    state.lastCountry = next;
+    resetCountryLockState();
+    return true;
+  }
+  function onCountryInput() {
+    const raw = (state.countryText || '').trim();
+    const code = raw ? matchCountryText(raw) : '';
+    const invalid = !!raw && !code;
+    let changed = false;
+    if (invalid) {
+      if (state.lastCountry !== '') { state.lastCountry = ''; resetCountryLockState(); changed = true; }
+    } else if (code) {
+      changed = applyCountryCode(code);
+    }
+    const combo = $('#countryCombo');
+    if (combo) combo.classList.toggle('is-invalid', invalid);
+    if (changed) refreshReuseSlot();
+    if (state.countryOpen) paintCountryMenu(countryFilterText(), code || state.lastCountry);
+    if (changed) { resetQuote(); ensureQuote(false); }
+    else if (raw && !invalid) ensureQuote(false);
+    else updateQuoteDom();
+  }
+  function commitCountryInput() {
+    if (state.tab !== 'get' || state.lockBusy) return;
+    const input = $('#lockCountryInput');
+    if (!input) return;
+    const raw = (state.countryText || '').trim();
+    if (input.value.trim() !== raw) return;
+    closeCountryMenu();
+    const combo = $('#countryCombo');
+    if (!raw) {
+      state.countryText = '';
+      if (!state.lastCountry) {
+        state.lastCountry = 'US';
+        resetCountryLockState();
+        refreshReuseSlot();
+        resetQuote();
+      }
+      if (combo) combo.classList.remove('is-invalid');
+      input.value = countryLabel(state.lastCountry || 'US');
+      ensureQuote(false);
+      return;
+    }
+    const code = matchCountryText(raw);
+    if (!code) {
+      if (state.lastCountry !== '') {
+        state.lastCountry = '';
+        resetCountryLockState();
+        refreshReuseSlot();
+        resetQuote();
+      }
+      if (combo) combo.classList.add('is-invalid');
+      input.value = raw;
+      updateQuoteDom();
+      return;
+    }
+    const changed = applyCountryCode(code);
+    state.countryText = '';
+    if (combo) combo.classList.remove('is-invalid');
+    input.value = countryLabel(code);
+    if (changed) { refreshReuseSlot(); resetQuote(); }
+    ensureQuote(false);
+  }
+  function pickCountry(code) {
+    const next = String(code || '').toUpperCase();
+    if (!next) return;
+    const changed = applyCountryCode(next);
+    state.countryText = '';
+    state.countryOpen = false;
+    const combo = $('#countryCombo');
+    if (combo) combo.classList.remove('is-invalid');
+    if (!changed) closeCountryMenu();
+    if (changed) resetQuote();
+    renderPanel();
+  }
+  function toggleCountryMenu() {
+    if (state.countryOpen) closeCountryMenu();
+    else openCountryMenu(true);
   }
 
   const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -1296,6 +1525,8 @@
     lockStatusLoading: false,
     lastApp: '',
     lastCountry: 'US',
+    countryText: '',
+    countryOpen: false,
     countries: null,
     lastReuse: '',
     quote: null,
@@ -1940,6 +2171,8 @@
         ? d.countries.map((c) => ({ code: String(c.code || '').toUpperCase(), name: String(c.name || ''), telCode: String(c.telCode || ''), channel: c.channel === 'api' ? 'api' : 'web' })).filter((c) => c.code)
         : FALLBACK_COUNTRIES.slice();
       if (!state.countries.some((c) => c.code === state.lastCountry)) state.lastCountry = 'US';
+      state.countryText = '';
+      state.countryOpen = false;
     } catch (err) {
       if (err.status === 401) { onSessionExpired(); return; }
       state.status = null;
@@ -2349,10 +2582,21 @@
     const form = $('#lockForm');
     if (!form) return;
     const appEl = $('#lockApp');
-    const countryEl = $('#lockCountry');
+    const countryEl = $('#lockCountryInput');
     const numberEl = $('#lockNumber');
     if (appEl) state.lastApp = appEl.value.trim();
-    if (countryEl) state.lastCountry = countryEl.value || 'US';
+    if (countryEl) {
+      const v = String(countryEl.value || '');
+      const cc = state.lastCountry || '';
+      let isDisplay = false;
+      if (cc && v) {
+        const info = countryInfo(cc) || {};
+        const tel = info.telCode ? ' (+' + info.telCode + ')' : '';
+        const labels = [countryLabel(cc), String(info.name || '') + tel, String(COUNTRY_NAME_EN[cc] || '') + tel];
+        isDisplay = labels.indexOf(v) > -1;
+      }
+      state.countryText = isDisplay ? '' : v;
+    }
     if (numberEl) state.lastReuse = numberEl.value.trim();
   }
 
@@ -2379,7 +2623,13 @@
     if (!box) return;
     const app = resolveQuoteApp(state.lastApp || '');
     if (!app || !isConfigured()) { box.innerHTML = ''; return; }
-    const key = quoteKeyFor(app, state.lastCountry || 'US');
+    const country = state.lastCountry || '';
+    if (!country) {
+      const txt = (state.countryText || '').trim();
+      box.innerHTML = txt ? '<div class="lock-quote is-error">' + esc(t('countryNotFound')) + '</div>' : '';
+      return;
+    }
+    const key = quoteKeyFor(app, country);
     const q = state.quote && state.quote.key === key ? state.quote : null;
     if (!q) { box.innerHTML = ''; return; }
     if (q.loading) {
@@ -2425,12 +2675,12 @@
   }
   function ensureQuote(force) {
     const app = resolveQuoteApp(state.lastApp || '');
-    const country = state.lastCountry || 'US';
-    const key = app ? quoteKeyFor(app, country) : '';
+    const country = state.lastCountry || '';
+    const key = app && country ? quoteKeyFor(app, country) : '';
     // 同一项目/国家已有报价或正在请求（含尚未触发的防抖定时器）时直接复用，不能清掉定时器，否则会一直转圈
-    if (!force && app && state.quote && state.quote.key === key) { updateQuoteDom(); return; }
+    if (!force && app && country && state.quote && state.quote.key === key) { updateQuoteDom(); return; }
     if (state.quoteTimer) { clearTimeout(state.quoteTimer); state.quoteTimer = null; }
-    if (!isConfigured() || !app) { state.quote = null; updateQuoteDom(); return; }
+    if (!isConfigured() || !app || !country) { state.quote = null; updateQuoteDom(); return; }
     const seq = ++state.quoteSeq;
     state.quote = { key: key, loading: true };
     updateQuoteDom();
@@ -2519,6 +2769,22 @@
     '</div>';
   }
 
+  function reuseFieldHtml(webCountry) {
+    return webCountry
+      ? '<div class="h-field"><label>' + esc(t('labelReuse')) + '</label><span class="h-hint">' + esc(t('reuseWebHint')) + '</span></div>'
+      : '<div class="h-field">' +
+          '<label for="lockNumber">' + esc(t('labelReuse')) + '</label>' +
+          '<input id="lockNumber" name="number" type="text" inputmode="numeric" maxlength="32" autocomplete="off" placeholder="' + esc(t('phReuse')) + '" value="' + esc(state.lastReuse) + '">' +
+          '<span class="h-hint">' + esc(t('reuseHint')) + '</span>' +
+        '</div>';
+  }
+  function refreshReuseSlot() {
+    const slot = $('#reuseSlot');
+    if (!slot) return;
+    const cc = state.lastCountry || '';
+    slot.innerHTML = cc ? reuseFieldHtml(countryChannel(cc) === 'web') : '';
+  }
+
   function viewGet() {
     const options = (state.apps || []).map((a) => {
       const label = appZh(a.app, a.name);
@@ -2592,18 +2858,24 @@
       }
     }
 
-    const webCountry = countryChannel(state.lastCountry || 'US') === 'web';
-    const countryOptions = countryList().map((c) => {
-      const code = String(c.code || '').toUpperCase();
-      return '<option value="' + esc(code) + '"' + (state.lastCountry === code ? ' selected' : '') + '>' + esc(countryLabel(code)) + '</option>';
-    }).join('');
-    const reuseField = webCountry
-      ? '<div class="h-field"><label>' + esc(t('labelReuse')) + '</label><span class="h-hint">' + esc(t('reuseWebHint')) + '</span></div>'
-      : '<div class="h-field">' +
-          '<label for="lockNumber">' + esc(t('labelReuse')) + '</label>' +
-          '<input id="lockNumber" name="number" type="text" inputmode="numeric" maxlength="32" autocomplete="off" placeholder="' + esc(t('phReuse')) + '" value="' + esc(state.lastReuse) + '">' +
-          '<span class="h-hint">' + esc(t('reuseHint')) + '</span>' +
-        '</div>';
+    const activeCountry = state.lastCountry || '';
+    const webCountry = activeCountry ? countryChannel(activeCountry) === 'web' : false;
+    const countryText = state.countryText !== '' && state.countryText !== null && state.countryText !== undefined
+      ? state.countryText
+      : countryLabel(activeCountry || 'US');
+    const countryInvalid = !!(String(countryText || '').trim() && !activeCountry);
+    const countryField =
+      '<div class="h-field">' +
+        '<label for="lockCountryInput">' + esc(t('labelCountry')) + '</label>' +
+        '<div class="h-combo' + (state.countryOpen ? ' is-open' : '') + (countryInvalid ? ' is-invalid' : '') + '" id="countryCombo">' +
+          '<input id="lockCountryInput" name="countryText" type="text" maxlength="32" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="' + (state.countryOpen ? 'true' : 'false') + '" aria-controls="countryMenu" placeholder="' + esc(t('countryPlaceholder')) + '" value="' + esc(countryText) + '">' +
+          '<button class="h-combo-toggle" id="countryComboToggle" type="button" tabindex="-1" data-action="country-toggle" aria-label="' + esc(t('countryToggle')) + '">' + ICON_CHEVRON + '</button>' +
+          '<div class="h-combo-menu" id="countryMenu" role="listbox" aria-label="' + esc(t('labelCountry')) + '"' + (state.countryOpen ? '' : ' hidden') + '>' +
+            countryMenuHtml(state.countryOpen ? countryFilterText() : '', activeCountry) +
+          '</div>' +
+        '</div>' +
+        '<span class="h-hint">' + esc(t('countryHint')) + '</span>' +
+      '</div>';
 
     return '' +
       '<p class="h-panel-desc">' + esc(t('getDesc')) + '</p>' +
@@ -2614,17 +2886,12 @@
           '<datalist id="appOptions">' + options + '</datalist>' +
           '<span class="h-hint">' + esc(t('appHint')) + '</span>' +
         '</div>' +
-        '<div class="h-field">' +
-          '<label for="lockCountry">' + esc(t('labelCountry')) + '</label>' +
-          '<select id="lockCountry" name="countryCode">' +
-            countryOptions +
-          '</select>' +
-        '</div>' +
-        reuseField +
+        countryField +
+        '<div id="reuseSlot" class="h-field-slot">' + (activeCountry ? reuseFieldHtml(webCountry) : '') + '</div>' +
         '<button class="h-btn h-submit" id="lockSubmit" type="submit"' + (state.lockBusy ? ' disabled' : '') + '>' + esc(state.lockBusy ? t('btnLocking') : t('btnLock')) + '</button>' +
       '</form>' +
       '<div id="lockQuote" class="lock-quote-slot" aria-live="polite"></div>' +
-      resultHtml;
+      '<div id="lockResultSlot">' + resultHtml + '</div>';
   }
 
   function viewNumbers() {
@@ -3178,6 +3445,13 @@
   }
 
   function switchTab(tab) {
+    state.countryOpen = false;
+    if (tab !== 'get' && !state.lastCountry) {
+      state.lastCountry = 'US';
+      state.countryText = '';
+      resetCountryLockState();
+      resetQuote();
+    }
     state.tab = tab;
     writeRouteHash(tab, state.numbersView);
     syncTabUI();
@@ -3362,12 +3636,24 @@
       renderPanel();
       return;
     }
+    if (!state.lastCountry) state.lastCountry = matchCountryText(state.countryText || '');
+    if (!state.lastCountry) {
+      state.lockError = t('errCountryRequired');
+      state.lockResult = null;
+      state.lockMessages = null;
+      renderPanel();
+      return;
+    }
     const app = resolveAppInput(rawApp);
     if (app !== rawApp) {
       state.lastApp = app;
       const appInput = $('#lockApp');
       if (appInput) appInput.value = app;
     }
+    // 把国家/地区输入框规范为「名称 (+区号)」，避免锁号重绘后仍显示手输的别名（如 81）
+    state.countryText = '';
+    const countryInput = $('#lockCountryInput');
+    if (countryInput) countryInput.value = countryLabel(state.lastCountry);
     state.lockBusy = true;
     state.lockError = null;
     state.lockResult = null;
@@ -3377,7 +3663,7 @@
     state.lockMessagesLimited = false;
     renderPanel();
     try {
-      const lockCountry = state.lastCountry || 'US';
+      const lockCountry = state.lastCountry;
       const d = await api('/api/pingme/lock', {
         method: 'POST',
         body: { app: app, countryCode: lockCountry, number: countryChannel(lockCountry) === 'web' ? '' : (state.lastReuse || '') }
@@ -3963,6 +4249,10 @@
     const panel = $('#helperPanel');
     if (panel) {
       panel.addEventListener('click', async (e) => {
+        if (e.target && e.target.id === 'lockCountryInput') {
+          if (!state.countryOpen) openCountryMenu(false);
+          return;
+        }
         const btn = e.target.closest('[data-action]');
         if (!btn) return;
         const action = btn.dataset.action;
@@ -4090,15 +4380,25 @@
         if (action === 'use-app') {
           state.lastApp = btn.dataset.app || '';
           const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === state.lastApp.toLowerCase());
-          if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) state.lastCountry = 'GB';
+          if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
+            state.lastCountry = 'GB';
+            state.countryText = '';
+          }
           switchTab('get');
           const input = $('#lockApp');
           if (input) { input.focus(); }
           return;
         }
+        if (action === 'country-toggle') { toggleCountryMenu(); return; }
+        if (action === 'country-pick') { pickCountry(btn.dataset.code || ''); return; }
         if (action === 'sub' || action === 'unsub') {
           handleSubAction(action, btn.dataset.app || '', btn.dataset.number || '');
         }
+      });
+      // 点国家下拉的箭头/选项时保持输入框焦点（preventDefault 阻止失焦）
+      panel.addEventListener('mousedown', (e) => {
+        const tgt = e.target;
+        if (tgt && tgt.closest && (tgt.closest('#countryComboToggle') || tgt.closest('.h-combo-item'))) e.preventDefault();
       });
       panel.addEventListener('submit', (e) => {
         if (e.target && e.target.id === 'lockForm') submitLock(e);
@@ -4116,6 +4416,11 @@
           ensureQuote(false);
           return;
         }
+        if (e.target && e.target.id === 'lockCountryInput') {
+          state.countryText = e.target.value;
+          onCountryInput();
+          return;
+        }
         if (!e.target || e.target.id !== 'appsSearch') return;
         state.appsQuery = e.target.value || '';
         state.appsLimit = 120;
@@ -4124,34 +4429,72 @@
       // 选了带「推荐英国 +44」标注的项目（如 chatgpt）时自动切到英国
       panel.addEventListener('change', (e) => {
         if (!e.target) return;
-        if (e.target.id === 'lockCountry') {
-          state.lastCountry = e.target.value || 'US';
-          state.lastReuse = '';
-          state.lockResult = null;
-          state.lockError = null;
-          state.lockMessages = null;
-          resetQuote();
-          renderPanel();
-          return;
-        }
         if (e.target.id !== 'lockApp') return;
         const resolved = resolveAppInput(e.target.value);
         state.lastApp = resolved;
         const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
         if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
-          const sel = $('#lockCountry');
-          if (sel) sel.value = 'GB';
           state.lastCountry = 'GB';
+          state.countryText = '';
+          const countryInput = $('#lockCountryInput');
+          if (countryInput) countryInput.value = countryLabel('GB');
+          refreshReuseSlot();
         }
         ensureQuote(false);
       });
+      panel.addEventListener('focusin', (e) => {
+        if (!e.target || e.target.id !== 'lockCountryInput') return;
+        if (!state.countryOpen) openCountryMenu(false);
+      });
+      panel.addEventListener('focusout', (e) => {
+        if (!e.target || e.target.id !== 'lockCountryInput') return;
+        setTimeout(() => {
+          if (state.tab !== 'get' || state.lockBusy) return;
+          const combo = $('#countryCombo');
+          if (combo && document.activeElement && combo.contains(document.activeElement)) return;
+          commitCountryInput();
+        }, 120);
+      });
       panel.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
         const tgt = e.target;
+        if (tgt && tgt.id === 'lockCountryInput') {
+          if (e.key === 'ArrowDown') { e.preventDefault(); if (!state.countryOpen) openCountryMenu(false); moveCountryActive(1); return; }
+          if (e.key === 'ArrowUp') { e.preventDefault(); if (!state.countryOpen) openCountryMenu(false); moveCountryActive(-1); return; }
+          if (e.key === 'Escape') { if (state.countryOpen) { e.preventDefault(); closeCountryMenu(); } return; }
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (state.countryOpen) {
+              const menu = $('#countryMenu');
+              const active = menu ? menu.querySelector('.h-combo-item.is-active') : null;
+              const pick = active || (menu ? menu.querySelector('.h-combo-item.is-selected') : null) || (menu ? menu.querySelector('.h-combo-item') : null);
+              if (pick) { pickCountry(pick.dataset.code || ''); return; }
+            }
+            commitCountryInput();
+            return;
+          }
+          return;
+        }
+        if (e.key !== 'Enter' && e.key !== ' ') return;
         if (tgt && tgt.classList && tgt.classList.contains('h-item') && tgt.dataset.action === 'open-number') {
           e.preventDefault();
           openDrawer(tgt.dataset.key || '');
         }
+      });
+      // 点击国家/地区选择框外部时收起列表并规范输入
+      document.addEventListener('mousedown', (e) => {
+        if (!state.countryOpen) return;
+        const combo = $('#countryCombo');
+        if (combo && e.target && combo.contains(e.target)) return;
+        closeCountryMenu();
+        if (state.tab === 'get' && !state.lockBusy) {
+          setTimeout(() => {
+            if (state.tab !== 'get' || state.lockBusy) return;
+            if ($('#lockCountryInput')) commitCountryInput();
+          }, 0);
+        }
+      });
+      window.addEventListener('resize', () => {
+        if (state.countryOpen) positionCountryMenu();
       });
     }
 
@@ -4232,6 +4575,7 @@
 
     document.addEventListener('jm:langchange', (e) => {
       lang = e.detail && e.detail.lang === 'en' ? 'en' : 'zh';
+      if (state.countryText && state.lastCountry && matchCountryText(state.countryText) === state.lastCountry) state.countryText = '';
       applyStatic();
       updateModalMode();
       if (state.user) {

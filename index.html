@@ -499,10 +499,49 @@ button{font-family:inherit}
 .h-field input:focus,.h-field select:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(0,176,186,.16);background:rgba(0,0,0,.44)}
 .h-field select{
   appearance:none;-webkit-appearance:none;padding-right:34px;cursor:pointer;
+  color-scheme:dark;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d6b894' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 12px center;
 }
+.h-field select option{background:#1d130a;color:#f2e6d7}
 .h-field .h-hint{font-size:11.5px;color:#a8947c;line-height:1.6}
+.h-field-slot{min-width:0}
+.h-field-slot:empty{display:none}
+.h-combo{position:relative;min-width:0}
+.h-combo input{padding-right:38px}
+.h-combo-toggle{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  width:28px;height:30px;display:inline-flex;align-items:center;justify-content:center;
+  border:0;border-radius:7px;background:none;color:#d6b894;cursor:pointer;font-family:inherit;
+}
+.h-combo-toggle:hover{background:rgba(230,152,74,.16);color:#fff}
+.h-combo-toggle svg{width:13px;height:13px;transition:transform .18s}
+.h-combo.is-open .h-combo-toggle svg{transform:rotate(180deg)}
+.h-combo.is-open input{border-color:var(--teal);box-shadow:0 0 0 3px rgba(0,176,186,.16);background:rgba(0,0,0,.44)}
+.h-combo.is-invalid input{border-color:rgba(220,100,80,.65);box-shadow:0 0 0 3px rgba(220,100,80,.12)}
+.h-combo-menu{
+  position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:80;
+  max-height:262px;overflow-y:auto;overscroll-behavior:contain;
+  padding:5px;border-radius:11px;
+  background:#1d130a;border:1px solid rgba(230,152,74,.36);
+  box-shadow:0 18px 42px rgba(0,0,0,.62);
+  -webkit-overflow-scrolling:touch;
+}
+.h-combo-menu.is-up{top:auto;bottom:calc(100% + 6px)}
+.h-combo-menu[hidden]{display:none}
+.h-combo-menu::-webkit-scrollbar{width:8px}
+.h-combo-menu::-webkit-scrollbar-thumb{background:rgba(230,152,74,.28);border-radius:99px}
+.h-combo-menu::-webkit-scrollbar-track{background:transparent}
+.h-combo-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;
+  border:0;background:none;border-radius:8px;padding:9px 10px;
+  color:var(--ink);font-family:inherit;font-size:13.5px;line-height:1.5;text-align:left;cursor:pointer;
+}
+.h-combo-item small{font-size:11px;font-weight:700;letter-spacing:.04em;color:#a8947c;flex:0 0 auto}
+.h-combo-item:hover,.h-combo-item.is-active{background:rgba(230,152,74,.16);color:#fff}
+.h-combo-item.is-selected{color:#8ef2f6;background:rgba(0,176,186,.12)}
+.h-combo-item.is-selected small{color:#7fdce2}
+.h-combo-empty{padding:12px 10px;font-size:12.5px;color:#cbb79e;text-align:center;line-height:1.6}
 .h-error{
   display:none;font-size:12.5px;line-height:1.65;color:#ffb4a6;
   background:rgba(200,70,50,.14);border:1px solid rgba(220,100,80,.4);
@@ -605,7 +644,7 @@ button{font-family:inherit}
   font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#f3d7b3;
   background:rgba(0,0,0,.3);padding:1px 6px;border-radius:5px;word-break:break-all;
 }
-.lock-form{display:grid;grid-template-columns:1.25fr .75fr 1.25fr auto;gap:12px;align-items:start;margin-top:16px}
+.lock-form{display:grid;grid-template-columns:1.15fr 1fr 1.1fr auto;gap:12px;align-items:start;margin-top:16px}
 .lock-form .h-submit{margin-top:24px;min-height:42px}
 .lock-quote-slot{margin-top:12px}
 .lock-quote{
@@ -1728,7 +1767,7 @@ function renderSphere(now){
 </div>
 
 <script src="assets/qrcode.js"></script>
-<script src="helper.js?v=20261227c"></script>
+<script src="helper.js?v=20261227d"></script>
 <script src="assets/visitor-track.js"></script>
 <script src="/assets/contact-float.js?v=20261224c" defer></script>
 </body>
