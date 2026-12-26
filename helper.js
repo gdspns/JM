@@ -185,6 +185,7 @@
       subOff: '未订阅',
       metaExpiry: '下次扣费',
       metaExpireDate: '到期日',
+      metaIdleRelease: '保留至',
       metaRent: '月租',
       metaRate: '短信费率',
       numbersEmptyTitle: '暂无号码',
@@ -225,6 +226,7 @@
       dwUnsub: '取消订阅',
       dwSub: '订阅号码（自动续费）',
       dwUnsubKeep: '已取消订阅：不再自动续费，号码保留至 {date}，期间仍可正常接收验证码。',
+      idleReleaseTip: '未订阅且未收到短信的号码仅保留 30 分钟，将在 {time} 自动释放；订阅或收到短信后不受影响。',
 
       inboxFilter: '仅显示号码 {number} 的短信',
       clearFilter: '清除筛选',
@@ -522,6 +524,7 @@
       subOff: 'Not subscribed',
       metaExpiry: 'Next charge',
       metaExpireDate: 'Expires',
+      metaIdleRelease: 'Kept until',
       metaRent: 'Rent',
       metaRate: 'SMS rate',
       numbersEmptyTitle: 'No numbers yet',
@@ -562,6 +565,7 @@
       dwUnsub: 'Cancel subscription',
       dwSub: 'Subscribe (auto-renew)',
       dwUnsubKeep: 'Subscription cancelled: auto-renewal stopped. The number stays available until {date} and can still receive codes until then.',
+      idleReleaseTip: 'Unsubscribed numbers that have not received any SMS are kept for 30 minutes only and will be released automatically at {time}; subscribing or receiving an SMS keeps the number.',
 
       inboxFilter: 'Showing SMS to {number} only',
       clearFilter: 'Clear filter',
@@ -2532,7 +2536,12 @@
       }
       if (!hit || hit.masked) return;
       const nowSubscribed = Number(hit.subStatus) === 1;
-      if (r.subscribed !== nowSubscribed) {
+      const nextIdleAt = hit.idleReleaseAt || 0;
+      const nextIdleText = hit.idleReleaseText || '';
+      const idleChanged = (r.idleReleaseAt || 0) !== nextIdleAt || (r.idleReleaseText || '') !== nextIdleText;
+      r.idleReleaseAt = nextIdleAt;
+      r.idleReleaseText = nextIdleText;
+      if (r.subscribed !== nowSubscribed || idleChanged) {
         r.subscribed = nowSubscribed;
         if (state.tab === 'get') renderPanel();
       }
@@ -2558,6 +2567,8 @@
         canReceive: d.canReceive !== false,
         smsFeeFen: d.smsFeeFen, smsFeeText: d.smsFeeText, balanceFen: d.balanceFen
       });
+      if (d.idleReleaseAt !== undefined) { next.idleReleaseAt = d.idleReleaseAt; next.idleReleaseText = d.idleReleaseText || ''; }
+      if (d.subscribed !== undefined) next.subscribed = !!d.subscribed;
       state.lockResult = next;
       if (typeof d.balanceFen === 'number' && state.user) state.user.balanceFen = d.balanceFen;
       const nowFunded = !next.masked && !!next.number;
@@ -3018,6 +3029,7 @@
       if (!masked && !isOneTime && r.subFeeText) {
         meta += '<span>' + esc(t('walletPriceSub')) + sep() + '<strong>' + esc(r.subFeeText) + ' ' + esc(t('quotePerMonth')) + '</strong></span>';
       }
+      const idleTip = !r.subscribed && r.idleReleaseText ? t('idleReleaseTip', { time: r.idleReleaseText }) : '';
       if (masked) {
         const feeText = r.firstSmsFeeText || r.smsFeeText || (state.status && state.status.prices && (state.status.prices.firstSmsText || state.status.prices.smsText)) || '';
         const balText = '¥' + (Number(r.balanceFen || 0) / 100).toFixed(2);
@@ -3033,6 +3045,7 @@
               '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
             '</div>' +
             '<p class="lock-tip is-warn">' + esc(t('lockMaskedTip', { fee: feeText, balance: balText })) + '</p>' +
+            (idleTip ? '<p class="lock-tip">' + esc(idleTip) + '</p>' : '') +
           '</div>';
       } else {
         const subCtrl = r.subscribed
@@ -3053,6 +3066,7 @@
               '<button class="h-btn-ghost h-btn-sm" type="button" data-action="goto-numbers">' + esc(t('btnGoNumbers')) + '</button>' +
             '</div>' +
             '<p class="lock-tip">' + esc(isOneTime ? t('oneTimeHint') : t('lockTip')) + '</p>' +
+            (idleTip ? '<p class="lock-tip is-warn">' + esc(idleTip) + '</p>' : '') +
             viewLockSms() +
           '</div>';
       }
@@ -3196,9 +3210,11 @@
       else meta.push('<span class="h-badge' + (subscribed ? ' is-on' : '') + '">' + esc(subscribed ? t('subOn') : t('subOff')) + '</span>');
       if (subscribed) {
         if (n.nextPaymentDate) meta.push('<span>' + esc(t('metaExpiry')) + sep() + esc(n.nextPaymentDate) + '</span>');
-      } else if (!oneTime) {
+      } else {
+        const idleText = n.idleReleaseText || '';
         const exp = n.expireDate || n.expireText || n.expireAt || '';
-        if (exp) meta.push('<span>' + esc(t('metaExpireDate')) + sep() + esc(exp) + '</span>');
+        if (idleText) meta.push('<span>' + esc(t('metaIdleRelease')) + sep() + esc(idleText) + '</span>');
+        else if (!oneTime && exp) meta.push('<span>' + esc(t('metaExpireDate')) + sep() + esc(exp) + '</span>');
       }
       const rent = oneTime ? '' : (n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent));
       if (rent) meta.push('<span>' + esc(t('metaRent')) + sep() + esc(rent) + '</span>');
@@ -3246,7 +3262,9 @@
     const canSub = !masked && !oneTime;
     const busy = state.busyAction === numberKey(n);
     const rent = n.subFeeText || (subscribed ? (n.monthRent || n.subRent) : n.subRent);
-    const expireText = n.expireDate || n.expireText || n.expiredDate || n.expireAt || '';
+    const idleReleaseText = !subscribed ? (n.idleReleaseText || '') : '';
+    const idleHint = idleReleaseText ? t('idleReleaseTip', { time: idleReleaseText }) : '';
+    const expireText = n.expireDate || n.expireText || n.expiredDate || n.expireAt || idleReleaseText || '';
     const nextChargeText = subscribed ? (n.nextPaymentDate || '') : '';
     const note = numberNotes[phone] || '';
     const appText = label + (app && label !== app ? ' (' + app + ')' : '');
@@ -3280,8 +3298,8 @@
           (masked
             ? '<p class="drawer-hint is-warn">' + esc(t('numberMaskedHint')) + '</p>'
             : (oneTime
-              ? '<p class="drawer-hint">' + esc(t('oneTimeHint')) + '</p>'
-              : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : (expireText ? t('dwUnsubKeep', { date: expireText }) : t('dwNotSub'))) + '</p>') +
+              ? '<p class="drawer-hint">' + esc(t('oneTimeHint')) + '</p>' + (idleHint ? '<p class="drawer-hint is-warn">' + esc(idleHint) + '</p>' : '')
+              : '<p class="drawer-hint' + (subscribed ? '' : ' is-warn') + '">' + esc(subscribed ? t('dwAutoRenew') : (idleHint || (expireText ? t('dwUnsubKeep', { date: expireText }) : t('dwNotSub')))) + '</p>') +
               '<p class="drawer-hint">' + esc(t('dwNoteHint')) + '</p>') +
         '</div>' +
         '<div class="drawer-foot">' +

@@ -975,7 +975,7 @@ function recordLockUse(recId) {
   });
 }
 function checkQuota(user, app) {
-  sweepExpiredWebNumbers();
+  sweepWebNumbersLifecycle();
   const max = Number(db.settings.quotaMaxNumbers || 0);
   if (max > 0) {
     // 同项目重新获取会替换旧号码，因此同项目下已有号码不占新的持有名额
@@ -3464,7 +3464,7 @@ async function handleAdminUserCreate(req, res, body) {
 }
 function handleAdminUserDetail(req, res, url) {
   requireAdmin(req);
-  sweepExpiredWebNumbers();
+  sweepWebNumbersLifecycle();
   const user = db.users.find((u) => u.id === url.searchParams.get('userId'));
   if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
   sendJson(res, 200, {
@@ -3898,20 +3898,93 @@ function sweepExpiredWebNumbers() {
   });
   for (const o of released) {
     audit(o.ownerId, 'web_number_expired', `网页端号码到期自动释放 ${o.phone} / ${o.app}`);
-    if (pingmeWebToken()) {
-      pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app: o.app || '', number: o.phone } }).catch(() => {});
-    }
+    notifyUpstreamWebDelete(o.phone, o.app, o.ownerId, 'validity_expired');
   }
   return released.length;
 }
+/** 通知上游删除网页端号码（与 PingMe 网页端未订阅号的「删除」/已订阅号的「取消订阅」同一接口）；失败只记录不阻塞本地释放 */
+function notifyUpstreamWebDelete(phone, app, ownerId, tag) {
+  if (!pingmeWebToken()) return;
+  pingmeWebCall('/unSubVerificationCodePhone', { method: 'GET', params: { app: app || '', number: phone } })
+    .then((ur) => {
+      if (!ur || ur.ok || Number(ur.retcode) === 100000) return; // 100000：上游已无需删除（未订阅临时号等），忽略
+      const note = isWebRiskCaptcha(ur) ? '上游需要图形验证码校验' : `${ur.retcode || '?'} ${ur.retmsg || ''}`.trim();
+      audit(ownerId || '', 'web_number_upstream_delete_failed', `上游删除网页端号码失败 ${phone} / ${app || ''}（${tag}）：${note}`);
+    })
+    .catch((err) => {
+      audit(ownerId || '', 'web_number_upstream_delete_failed', `上游删除网页端号码异常 ${phone} / ${app || ''}（${tag}）：${(err && err.message) || err}`);
+    });
+}
+/** 网页端「未订阅且未收到短信」号码的闲置保留时长：默认 30 分钟，可用 WEB_IDLE_RELEASE_MS 覆盖（毫秒，仅测试/运维用） */
+const WEB_IDLE_RELEASE_MS = (() => {
+  const raw = process.env.WEB_IDLE_RELEASE_MS;
+  if (raw === undefined || raw === '') return 30 * 60 * 1000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 30 * 60 * 1000;
+})();
+const WEB_NUMBER_IDLE_MAX_PER_SWEEP = 50;
+/** 闲置时长的中文描述（用于审计文案，如「30 分钟」/「8 秒」） */
+function webIdleDurationLabel() {
+  return WEB_IDLE_RELEASE_MS >= 60000 ? `${Math.round(WEB_IDLE_RELEASE_MS / 60000)} 分钟` : `${Math.round(WEB_IDLE_RELEASE_MS / 1000)} 秒`;
+}
+/**
+ * 网页端未订阅且从未收到短信的号码的闲置释放时间戳（0 表示不适用）：
+ * 已订阅号码（按月续费）、收到过短信的号码、非网页端号码都不走闲置释放。
+ */
+function webNumberIdleReleaseAt(rec) {
+  if (!rec || rec.channel !== 'web' || rec.to !== null) return 0;
+  if (Number(rec.subStatus) === 1) return 0;
+  if (recordHasMessages(rec)) return 0;
+  const from = Number(rec.from) || 0;
+  return from > 0 ? from + WEB_IDLE_RELEASE_MS : 0;
+}
+/**
+ * 自动释放「未订阅且未收到短信」的网页端号码：
+ * 取号后 30 分钟内既未订阅也未收到任何短信的网页端号码，自动关闭本地记录（不再显示持有中、不占持有名额），
+ * 并按上游网页端「删除」逻辑通知 /web/unSubVerificationCodePhone 释放该未订阅临时号。
+ * 已订阅号码、收到过短信的号码、非网页端号码不受影响。
+ */
+function sweepIdleUnsubscribedWebNumbers() {
+  const now = Date.now();
+  const due = [];
+  for (const n of db.numbers) {
+    const at = webNumberIdleReleaseAt(n);
+    if (at > 0 && at <= now) due.push(n);
+    if (due.length >= WEB_NUMBER_IDLE_MAX_PER_SWEEP) break;
+  }
+  if (!due.length) return 0;
+  const ids = new Set(due.map((n) => n.id));
+  const released = [];
+  mutate((s) => {
+    for (const r of s.numbers) {
+      if (!ids.has(r.id) || r.to !== null) continue;
+      r.to = now;
+      r.subStatus = 0;
+      r.releasedReason = 'idle_timeout';
+      r.expiredAt = now;
+      r.releasedAt = now;
+      released.push({ ownerId: r.ownerId, app: r.app, phone: r.phone });
+    }
+  });
+  for (const o of released) {
+    audit(o.ownerId, 'web_number_idle_released', `网页端未订阅且未收到短信超过 ${webIdleDurationLabel()}，自动释放 ${o.phone} / ${o.app}`);
+    notifyUpstreamWebDelete(o.phone, o.app, o.ownerId, 'idle_timeout');
+  }
+  return released.length;
+}
+/** 网页端号码生命周期清理：到期自动释放 + 未订阅且未收到短信的闲置自动释放 */
+function sweepWebNumbersLifecycle() {
+  sweepExpiredWebNumbers();
+  sweepIdleUnsubscribedWebNumbers();
+}
 const WEB_NUMBER_EXPIRY_TICK_MS = 60 * 1000;
 let webNumberExpiryTimer = null;
-/** 定时清理到期网页端号码：服务启动先跑一次，此后每分钟一次 */
+/** 定时清理网页端号码：服务启动先跑一次，此后每分钟一次（到期未订阅号 + 闲置未订阅且无短信号） */
 function initWebNumberExpirySweeper() {
   if (webNumberExpiryTimer) return;
-  try { sweepExpiredWebNumbers(); } catch (err) { console.warn('[web-number-expiry] 启动清理异常：', err && err.message ? err.message : err); }
+  try { sweepWebNumbersLifecycle(); } catch (err) { console.warn('[web-number-expiry] 启动清理异常：', err && err.message ? err.message : err); }
   webNumberExpiryTimer = setInterval(() => {
-    try { sweepExpiredWebNumbers(); } catch (err) { console.warn('[web-number-expiry] 定时清理异常：', err && err.message ? err.message : err); }
+    try { sweepWebNumbersLifecycle(); } catch (err) { console.warn('[web-number-expiry] 定时清理异常：', err && err.message ? err.message : err); }
   }, WEB_NUMBER_EXPIRY_TICK_MS);
   if (webNumberExpiryTimer.unref) webNumberExpiryTimer.unref();
 }
@@ -4389,6 +4462,8 @@ function buildLockView(rec, user, extra) {
     lockFeeText: fenYuan(lockFee),
     chargedFen: lockFee
   };
+  const idleAt = webNumberIdleReleaseAt(rec);
+  if (idleAt) { view.idleReleaseAt = idleAt; view.idleReleaseText = formatDateTimeCN(idleAt); }
   if (gate.gated) {
     const feeLabel = rec && recordHasMessages(rec) ? `每条短信 ${fenYuan(gate.fee)}` : `首条短信 ${fenYuan(gate.fee)}`;
     view.message = `余额不足，无法接收短信：${feeLabel}，当前余额 ${fenYuan(gate.balance)}，充值后即可查看完整号码并接收短信`;
@@ -4969,7 +5044,7 @@ async function handleLock(req, res) {
 }
 function handleLockStatus(req, res, url) {
   const user = requireUser(req);
-  sweepExpiredWebNumbers();
+  sweepWebNumbersLifecycle();
   const id = String(url.searchParams.get('id') || '').trim();
   const rec = id ? db.numbers.find((n) => n.id === id && n.ownerId === user.id) : null;
   if (!rec || rec.to !== null) throw new ApiError(404, 'number_expired', '该号码已失效，请重新获取');
@@ -4977,7 +5052,7 @@ function handleLockStatus(req, res, url) {
 }
 async function handleNumbers(req, res, url) {
   const user = requireUser(req);
-  sweepExpiredWebNumbers();
+  sweepWebNumbersLifecycle();
   const app = String(url.searchParams.get('app') || '').trim();
   let numbers = [];
   let apiError = null;
@@ -5059,6 +5134,8 @@ async function handleNumbers(req, res, url) {
     copy.canReceive = !gate.gated;
     const expireDate = formatDateCN(rec.expiresAt);
     if (expireDate) { copy.expireDate = expireDate; copy.expireText = expireDate; }
+    const idleAt = webNumberIdleReleaseAt(rec);
+    if (idleAt) { copy.idleReleaseAt = idleAt; copy.idleReleaseText = formatDateTimeCN(idleAt); }
     if (subscribedNow) {
       if (!copy.nextPaymentDate && rec.nextPaymentDate) copy.nextPaymentDate = rec.nextPaymentDate;
     } else {
@@ -5246,7 +5323,7 @@ async function handleUnsub(req, res) {
 /** 我的号码 → 订阅记录：只展示当前用户名下号码的订阅/删除记录，未到期的删除记录可恢复 */
 async function handleSubHistory(req, res, url) {
   const user = requireUser(req);
-  sweepExpiredWebNumbers();
+  sweepWebNumbersLifecycle();
   let ym = String(url.searchParams.get('ym') || '').trim();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) ym = currentMonthCN();
   // 用户可能停留在「订阅记录」tab 而不请求 /api/numbers，此时若号码在 PingMe 网页端已恢复，

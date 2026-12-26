@@ -886,7 +886,11 @@
 
   /* ---------------- 操作 ---------------- */
   function userNumberState(n) {
-    if (n.to !== null) return n.releasedReason === 'validity_expired' ? '已释放（到期自动释放）' : '已释放';
+    if (n.to !== null) {
+      if (n.releasedReason === 'validity_expired') return '已释放（到期自动释放）';
+      if (n.releasedReason === 'idle_timeout') return '已释放（超时未订阅自动释放）';
+      return '已释放';
+    }
     if (n.channel !== 'web') return '持有中';
     if (Number(n.subStatus) === 1) return '持有中 · 已订阅' + (n.nextPaymentDate ? '（下次扣费 ' + n.nextPaymentDate + '）' : '');
     const until = n.expiresText || n.nextPaymentDate || '';
