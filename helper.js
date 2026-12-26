@@ -90,7 +90,6 @@
       appHint: '项目标识来自「项目列表」接口；列表加载失败时可直接手动填写，例如 jd、amazon。',
       labelCountry: '国家 / 地区',
       countryPlaceholder: '输入或选择国家/地区（如 日本、JP、81）',
-      countryHint: '可直接输入国家/地区名称、两位地区代码或电话区号（如 日本、JP、+81），自动匹配并预览对应地区资费；也可点右侧箭头从列表选择。',
       countryToggle: '展开国家/地区列表',
       countryEmpty: '暂无匹配的国家 / 地区',
       countryNotFound: '未找到匹配的国家 / 地区，请从列表中选择已开放地区',
@@ -428,7 +427,6 @@
       appHint: 'App keys come from the Projects list API. If the list fails to load, type the key manually (e.g. jd, amazon).',
       labelCountry: 'Country / Region',
       countryPlaceholder: 'Type or pick a country (e.g. Japan, JP, 81)',
-      countryHint: 'Type a country/region name, 2-letter code or dial code (e.g. Japan, JP, +81) to match and preview rates automatically, or click the arrow to pick from the list.',
       countryToggle: 'Show country list',
       countryEmpty: 'No matching country / region',
       countryNotFound: 'No matching country / region. Please pick an available one from the list.',
@@ -3077,7 +3075,6 @@
             countryMenuHtml(state.countryOpen ? countryFilterText() : '', activeCountry) +
           '</div>' +
         '</div>' +
-        '<span class="h-hint">' + esc(t('countryHint')) + '</span>' +
         '<div class="h-app-note" id="lockAppNote"' + (appNote ? '' : ' hidden') + '>' + esc(appNote) + '</div>' +
       '</div>';
 
