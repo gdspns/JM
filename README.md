@@ -75,7 +75,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 后台「邮件与支付 → 虚拟币收款」支持三种方式独立开关、收款地址校验（TRON `T` 开头 34 位 / BSC `0x` 开头 40 位十六进制）、汇率模式（实时/手动）、兜底汇率、TronGrid API Key（可选，不回显）、BSC RPC 节点（可选，需 https）、「刷新币安汇率」与「用最后一次实时汇率填入兜底汇率」；不提供手续费配置项。
 
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情）、充值订单与支付宝查单/虚拟币链上查单、流水对账与 CSV 导出、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情，状态列在「正常/停用」标签后显示「在线/离线」标签，在线按前台 30 秒心跳、90 秒内有活动判定，悬停可看最后活跃时间，列表每 15 秒自动刷新在线标签）、充值订单与支付宝查单/虚拟币链上查单、流水对账与 CSV 导出、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
 
 访客记录由前台公开页的 `assets/visitor-track.js` 采集（访问/心跳/离开事件上报 `POST /api/track`），后台不记录；IP 优先取 Cloudflare `CF-Connecting-IP`，地区优先用 `CF-IPCountry` 并异步补全，停留时间按心跳累计，最多保留 3000 条会话记录。后台顶部「自动刷新」按钮可开关定时刷新（10/30/60 秒），访客记录页开启时只增量刷新列表，不打断操作。
 
@@ -200,6 +200,7 @@ server {
 - `GET /api/auth/captcha` 图形验证码；`POST /api/auth/send-code` 发送邮箱验证码（用途 register/reset/verify）
 - `POST /api/auth/register`（邮箱验证码 + 图形验证码 + 同意协议）、`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`
 - `POST /api/auth/verify-email`、`POST /api/auth/reset-password`
+- `POST /api/presence/heartbeat`（登录用户前台心跳，刷新内存中的最近活跃时间；所有需登录请求也会自动刷新；在线状态仅存服务端内存：90 秒内有活动为在线，退出登录/被停用/重置密码立即离线）
 - `GET /api/billing/summary`、`GET /api/billing/ledger`、`GET /api/billing/orders`、`POST /api/billing/orders`（`method: alipay|crypto`；支付宝传 `channel: "qr"` 返回扫码二维码内容 `qrCode` 与手机直付 `payUrl`，当面付未签约时自动降级为网页支付链接二维码；虚拟币传 `method: "crypto"` + `cryptoMethod: "trx|usdt_trc20|usdt_bep20"`，返回 `order.crypto` 含 `payableFen/payableCnyText/coinAmount/sendAmount/feeCoin/rateCnyPerCoin/rateSource/address/networkLabel` 等；TRX 的 `feeCoin` 恒为 `0`、`sendAmount` 等于 `coinAmount`；人工充值已下线，传 `manual` 或其他未知方式返回 400 `manual_recharge_disabled`）
 - `GET /api/billing/pay-methods`、`POST /api/billing/order/query`（支付宝主动查单；虚拟币订单查链上到账并自动入账；前端支付弹窗支付宝每 3 秒、虚拟币每 5 秒轮询到账并刷新余额）
 - `POST /api/billing/orders/delete`（用户删除自己未完成的充值订单，body `{orderId}`；已到账订单不可删；支付宝待支付订单先官方查单，虚拟币订单先查链上，已付款会自动入账并拒绝删除，未付款则支付宝尝试关闭交易/虚拟币直接删除；钱包页「充值订单」「消费流水」可展开/收起，订单列表每 10 秒静默同步一次）

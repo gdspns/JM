@@ -1567,6 +1567,7 @@
     selectedKey: null,
     inboxFilterNumber: '',
     pollTimer: null,
+    presenceTimer: null,
     toastTimer: null,
     captcha: { login: null, register: null, reset: null },
     billing: null,
@@ -1675,7 +1676,25 @@
   /* ------------------------------------------------------------------ *
    * 顶部栏渲染
    * ------------------------------------------------------------------ */
+  /* 在线状态心跳：登录后每 30 秒上报一次，切回页面时立即上报；服务端 90 秒内有心跳视为在线 */
+  function pingPresence() {
+    if (!state.user || document.hidden) return;
+    api('/api/presence/heartbeat', { method: 'POST', body: {} }).catch(() => {});
+  }
+  function syncPresenceHeartbeat() {
+    if (state.user) {
+      if (!state.presenceTimer) {
+        state.presenceTimer = setInterval(pingPresence, 30000);
+        pingPresence();
+      }
+    } else if (state.presenceTimer) {
+      clearInterval(state.presenceTimer);
+      state.presenceTimer = null;
+    }
+  }
+
   function renderHeader() {
+    syncPresenceHeartbeat();
     const authBtn = $('#authBtn');
     const userMenu = $('#userMenu');
     if (!authBtn || !userMenu) return;
@@ -4786,6 +4805,10 @@
       const overlay = $('#authModal');
       if (overlay && !overlay.hidden) { closeAuthModal(); return; }
       closeUserMenu();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) pingPresence();
     });
 
     window.addEventListener('hashchange', () => {

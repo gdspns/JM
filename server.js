@@ -89,6 +89,27 @@ const CONFIG = {
 
 const SESSION_COOKIE = 'jm_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/* 用户在线状态：仅存内存（最近活跃时间），心跳每 30 秒一次，90 秒内有活动视为在线 */
+const PRESENCE_ONLINE_MS = 90 * 1000;
+const presenceLastSeen = new Map(); // userId -> 最近活跃毫秒
+function markUserPresence(userId) {
+  if (!userId) return;
+  const now = Date.now();
+  presenceLastSeen.set(String(userId), now);
+  if (presenceLastSeen.size > 20000) {
+    for (const [k, v] of presenceLastSeen) if (now - Number(v || 0) > PRESENCE_ONLINE_MS * 10) presenceLastSeen.delete(k);
+  }
+}
+function userPresence(userId) {
+  const t = Number(presenceLastSeen.get(String(userId || '')) || 0);
+  const online = t > 0 && Date.now() - t <= PRESENCE_ONLINE_MS;
+  return { online, lastSeenAt: t, lastSeenText: t ? formatDateTimeCN(t) : '' };
+}
+function clearPresenceIfNoSessions(userId) {
+  if (!userId) return;
+  const still = Object.values(db.sessions || {}).some((sess) => sess && sess.userId === userId);
+  if (!still) presenceLastSeen.delete(String(userId));
+}
 const ADMIN_SESSION_COOKIE = 'jm_admin_session';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const adminLoginFailures = new Map();
@@ -635,6 +656,7 @@ function createSession(userId) {
     s.sessions[sha(token)] = { userId, expiresAt: Date.now() + SESSION_TTL_MS };
     pruneSessionsIn(s);
   });
+  markUserPresence(userId);
   return token;
 }
 function pruneSessionsIn(s) {
@@ -658,6 +680,7 @@ function getSession(req) {
     mutate((s) => { delete s.sessions[key]; });
     return null;
   }
+  if (user.status !== 'suspended') markUserPresence(user.id);
   return { token, key, session, user };
 }
 function requireUser(req) {
@@ -830,7 +853,14 @@ function handleLogout(req, res) {
   const ctx = getSession(req);
   if (ctx) audit(ctx.user.id, 'logout', '退出登录', req);
   destroySession(req);
+  if (ctx) clearPresenceIfNoSessions(ctx.user.id);
   sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', req, 0) });
+}
+/** 前台在线心跳：登录后的页面每 30 秒调用一次；requireUser 内的 getSession 也会刷新最近活跃时间 */
+function handlePresenceHeartbeat(req, res) {
+  const user = requireUser(req);
+  markUserPresence(user.id);
+  sendJson(res, 200, { ok: true, online: true });
 }
 
 function handleMe(req, res) {
@@ -893,6 +923,7 @@ async function handleResetPassword(req, res) {
     userId = u.id;
     for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
   });
+  presenceLastSeen.delete(String(userId));
   audit(userId, 'reset_password', '通过邮箱重置密码', req);
   sendJson(res, 200, { ok: true });
 }
@@ -2718,7 +2749,10 @@ function adminSortTimeMs(v) {
 function handleAdminList(req, res, url, kind) {
   requireAdmin(req);
   let list = [];
-  if (kind === 'users') list = db.users.map((u) => Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id) })).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
+  if (kind === 'users') list = db.users.map((u) => {
+    const p = userPresence(u.id);
+    return Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id), online: p.online, lastSeenAt: p.lastSeenAt, lastSeenText: p.lastSeenText });
+  }).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
   else if (kind === 'orders') list = db.orders.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'ledger') list = db.ledger.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'audit') list = db.audit.slice().reverse();
@@ -2768,6 +2802,7 @@ function handleAdminUser(req, res, body, action) {
       const u = s.users.find((x) => x.id === user.id);
       u.status = action === 'suspend' ? 'suspended' : 'active';
     });
+    if (action === 'suspend') presenceLastSeen.delete(String(user.id));
   } else if (action === 'adjust') {
     const delta = Math.round(Number(body.amountFen));
     if (!Number.isFinite(delta) || delta === 0) throw new ApiError(400, 'invalid_amount', '调整金额不能为 0');
@@ -3476,6 +3511,7 @@ function handleAdminUserDetail(req, res, url) {
   sendJson(res, 200, {
     ok: true,
     user: publicUser(user),
+    presence: userPresence(user.id),
     numbers: db.numbers.filter((n) => n.ownerId === user.id).slice(-30).reverse(),
     orders: db.orders.filter((o) => o.userId === user.id).slice().reverse().slice(0, 30),
     ledger: db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, 30),
@@ -3495,6 +3531,7 @@ async function handleAdminUserResetPassword(req, res, body) {
     u.passSalt = salt; u.passHash = hash;
     for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
   });
+  presenceLastSeen.delete(String(user.id));
   audit(user.id, 'admin_reset_password', '管理员重置密码', req);
   let mailSent = false;
   if (body.notify !== false) {
@@ -6082,6 +6119,7 @@ async function handleApi(req, res, url) {
     'POST /api/auth/login': () => handleLogin(req, res),
     'POST /api/auth/logout': () => handleLogout(req, res),
     'GET /api/auth/me': () => handleMe(req, res),
+    'POST /api/presence/heartbeat': () => handlePresenceHeartbeat(req, res),
 
     'GET /api/billing/summary': () => handleBillingSummary(req, res),
     'GET /api/billing/ledger': () => handleLedger(req, res, url),

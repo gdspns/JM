@@ -19,12 +19,13 @@
     autoRefresh: false,
     autoRefreshMs: 30000,
     autoRefreshTimer: null,
+    usersPollTimer: null,
     visitorFilter: 'all',
     pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
-    users: ['用户管理', '创建账号、启停、调整余额、重置密码'],
+    users: ['用户管理', '创建账号、启停、调整余额、重置密码，查看在线状态（在线状态每 15 秒自动刷新）'],
     orders: ['充值订单', '订单确认与支付宝官方查单'],
     ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
     audit: ['审计日志', '关键操作记录'],
@@ -71,6 +72,13 @@
     if (s === 'pending') return tag('待处理', 'warn');
     if (s === 'rejected' || s === 'suspended' || s === 'arrears') return tag(s === 'rejected' ? '已拒绝' : s === 'suspended' ? '已停用' : '欠费', 'bad');
     return tag(s || '—');
+  }
+  /** 用户在线状态标签：紧跟在账号状态标签后面显示，在线为绿色，离线为灰色（悬停可见最后活跃时间） */
+  function presenceTag(online, lastSeenText) {
+    const title = lastSeenText ? '最后活跃：' + lastSeenText : (online ? '当前在线' : '暂未检测到活跃');
+    return online
+      ? `<span class="tag ok" title="${esc(title)}">在线</span>`
+      : `<span class="tag" title="${esc(title)}">离线</span>`;
   }
   function empty(text) { return `<div class="empty">${esc(text)}</div>`; }
 
@@ -198,7 +206,7 @@
     const d = await api('/api/admin/users?limit=300');
     const rows = d.users.map((u) => `<tr>
       <td class="mono">${esc(u.id)}</td><td>${esc(u.email)}</td><td>${esc(u.nickname)}</td>
-      <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}${u.emailVerified ? '' : ' ' + tag('未验证邮箱', 'warn')}</td>
+      <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}${u.emailVerified ? '' : ' ' + tag('未验证邮箱', 'warn')}<span data-presence-id="${esc(u.id)}"> ${presenceTag(u.online, u.lastSeenText)}</span></td>
       <td>${u.activeNumbers}</td><td>${fmtTime(u.createdAt)}</td>
       <td><button class="btn sm" data-action="user-detail" data-id="${esc(u.id)}">详情</button>
         <button class="btn sm" data-action="user-adjust" data-id="${esc(u.id)}" data-email="${esc(u.email)}">调额</button>
@@ -209,10 +217,29 @@
       </td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="panel"><h2>用户列表 <button class="btn primary sm" data-action="create-user">＋ 创建用户</button></h2>
-        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。</p>
+        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。状态列的「在线 / 离线」按前台页面心跳判断（30 秒一次，超过 90 秒无心跳即离线），鼠标悬停可看最后活跃时间。</p>
         <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额</th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody></table></div>
       </div>`;
+    clearInterval(state.usersPollTimer);
+    state.usersPollTimer = setInterval(() => {
+      if (state.section === 'users' && state.authed) refreshUserPresence();
+    }, 15000);
+  }
+
+  /** 只刷新用户列表「状态」列里的在线/离线标签，不重绘整张表 */
+  async function refreshUserPresence() {
+    try {
+      const d = await api('/api/admin/users?limit=300');
+      const map = {};
+      (d.users || []).forEach((u) => { map[u.id] = u; });
+      document.querySelectorAll('[data-presence-id]').forEach((el) => {
+        const u = map[el.dataset.presenceId];
+        if (!u) return;
+        const html = ' ' + presenceTag(u.online, u.lastSeenText);
+        if (el.innerHTML !== html) el.innerHTML = html;
+      });
+    } catch (e) { /* 后台轮询失败静默忽略 */ }
   }
 
   function cryptoMethodName(id) {
@@ -863,6 +890,8 @@
   async function render() {
     clearTimeout(state.pricesPollTimer);
     state.pricesPollTimer = null;
+    clearInterval(state.usersPollTimer);
+    state.usersPollTimer = null;
     syncAutoRefresh();
     const [title, sub] = TITLES[state.section] || TITLES.overview;
     $('#sectionTitle').textContent = title;
@@ -901,9 +930,10 @@
     try {
       const d = await api('/api/admin/user/detail?userId=' + encodeURIComponent(id));
       const u = d.user;
+      const pr = d.presence || {};
       const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
       openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
-        <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)}　注册：${fmtTime(u.createdAt)}</p>
+        <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)} ${presenceTag(pr.online, pr.lastSeenText)}${pr.lastSeenText ? '（最后活跃：' + esc(pr.lastSeenText) + '）' : ''}　注册：${fmtTime(u.createdAt)}</p>
         ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${esc(userNumberState(n))}</td></tr>`).join(''), ['平台', '号码', '状态'])}
         ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
         ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);
