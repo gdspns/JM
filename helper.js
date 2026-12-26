@@ -2660,11 +2660,14 @@
       rows += '<div class="lock-quote-item is-primary"><span>' + esc(t('quoteOneTime')) + '</span><strong>' + range + '<small>' + esc(t('quotePerSms')) + '</small></strong></div>';
     }
     if (hasStd || !hasOneTime) {
+      // 一次性号码（网页端）：首条/后续/月租均为月度号码资费，不适用于一次性号码，置灰弱化
+      const oneTimeMode = hasOneTime && (d.channel ? d.channel === 'web' : countryChannel(country) === 'web');
+      const feeCls = 'lock-quote-item' + (hasOneTime ? (oneTimeMode ? ' is-disabled' : '') : ' is-primary');
       rows +=
         '<div class="lock-quote-item' + (hasOneTime ? '' : ' is-primary') + '"><span>' + esc(t('quoteLock')) + '</span><strong>' + esc(t('quoteFree')) + '</strong></div>' +
-        '<div class="lock-quote-item' + (hasOneTime ? '' : ' is-primary') + '"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.hasFirst ? (d.firstSmsText || '—') : t('quoteAfterLock')) + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.hasSms ? (d.smsText || '—') : t('quoteAfterLock')) + (d.hasSms ? '<small>' + esc(t('quotePerSms')) + '</small>' : '') + '</strong></div>' +
-        '<div class="lock-quote-item"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.hasSub ? (d.subText || '—') : t('quoteAfterLock')) + (d.hasSub ? '<small>' + esc(t('quotePerMonth')) + '</small>' : '') + '</strong></div>';
+        '<div class="' + feeCls + '"><span>' + esc(t('quoteFirstSms')) + '</span><strong>' + esc(d.hasFirst ? (d.firstSmsText || '—') : t('quoteAfterLock')) + '</strong></div>' +
+        '<div class="' + feeCls + '"><span>' + esc(t('quoteNextSms')) + '</span><strong>' + esc(d.hasSms ? (d.smsText || '—') : t('quoteAfterLock')) + (d.hasSms ? '<small>' + esc(t('quotePerSms')) + '</small>' : '') + '</strong></div>' +
+        '<div class="' + feeCls + '"><span>' + esc(t('quoteSub')) + '</span><strong>' + esc(d.hasSub ? (d.subText || '—') : t('quoteAfterLock')) + (d.hasSub ? '<small>' + esc(t('quotePerMonth')) + '</small>' : '') + '</strong></div>';
     }
     box.innerHTML =
       '<div class="lock-quote">' +
