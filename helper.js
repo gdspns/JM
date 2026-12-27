@@ -3545,8 +3545,6 @@
           (b.arrears ? ' · <strong style="color:#ffb4a6">' + esc(t('walletArrears')) + '</strong>' : '') + '</div>' +
         '<div class="wallet-grid">' +
           '<div class="wallet-metric"><strong>' + esc(prices.lockText || '—') + '</strong><span>' + esc(t('walletPriceLock')) + '</span></div>' +
-          '<div class="wallet-metric"><strong>' + esc(prices.subText || '—') + '</strong><span>' + esc(t('walletPriceSub')) + '</span></div>' +
-          '<div class="wallet-metric"><strong>' + esc(prices.smsText || '—') + '</strong><span>' + esc(t('walletPriceSms')) + '</span></div>' +
           '<div class="wallet-metric"><strong>' + esc(usage.lockedToday || 0) + '/' + esc(quota.dailyLock || '∞') + '</strong><span>' + esc(t('walletLockedToday')) + '</span></div>' +
           '<div class="wallet-metric"><strong>' + esc(usage.activeNumbers || 0) + '/' + esc(quota.maxNumbers || '∞') + '</strong><span>' + esc(t('walletActiveNumbers')) + '</span></div>' +
         '</div>' +
