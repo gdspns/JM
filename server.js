@@ -3230,6 +3230,7 @@ function normalizeMailInput(input) {
     } else delete next.notifyEmail;
   }
   if (input.notifyRecharge !== undefined) next.notifyRecharge = Boolean(input.notifyRecharge);
+  if (input.notifyViaSmtp !== undefined) next.notifyViaSmtp = Boolean(input.notifyViaSmtp);
   // QQ/163 等邮箱服务商要求信封发件人（MAIL FROM）与登录账号一致，保存前拦截并给出明确提示
   const mailHost = String(next.smtpHost || '').toLowerCase();
   const strictHosts = ['qq.com', 'foxmail.com', '163.com', '126.com', 'yeah.net', 'sina.com', 'sina.cn', 'sohu.com', 'aliyun.com', 'gmail.com'];
@@ -3384,6 +3385,8 @@ function mailConfigStatus() {
     webhookTokenFromDb: Boolean(saved.webhookToken),
     resendKeyFromDb: Boolean(saved.resendApiKey),
     notifyRecharge: saved.notifyRecharge !== false,
+    notifyViaSmtp: saved.notifyViaSmtp === true,
+    notifySmtpConfigured: mailer.smtpReady(),
     notifyEmail: String(saved.notifyEmail || ''),
     notifyTo: rechargeNotifyRecipients().join(', ')
   });
@@ -3453,11 +3456,19 @@ async function sendRechargeNotify(orderId, channelLabel) {
     (adminUrl ? `<p style="margin-top:16px"><a href="${esc(adminUrl)}">打开管理后台</a></p>` : '') +
     `<p style="color:#999;font-size:12px">此邮件由 JM 系统在充值到账时自动发送，可在后台「邮件与支付」关闭或修改通知邮箱。</p>` +
     `</div>`;
-  const results = await Promise.allSettled(to.map((email) => mailer.send(mailer.buildMail({
-    to: email, subject, text: lines.join('\n'), html
-  }))));
+  const savedMail = (db.settings && db.settings.mail && typeof db.settings.mail === 'object') ? db.settings.mail : {};
+  // 后台可让「充值成功通知」单独走 SMTP（QQ 邮箱等），不消耗 Resend 额度；验证码邮件仍走主通道
+  const viaSmtp = savedMail.notifyViaSmtp === true;
+  if (viaSmtp && !mailer.smtpReady()) {
+    console.error('[mail] 充值通知设置为 SMTP 发送，但 SMTP 配置不完整（需服务器、账号、授权码），本次通知未发送，也不会回退消耗 Resend');
+    return;
+  }
+  const results = await Promise.allSettled(to.map((email) => {
+    const built = mailer.buildMail({ to: email, subject, text: lines.join('\n'), html });
+    return viaSmtp ? mailer.sendViaSmtp(built) : mailer.send(built);
+  }));
   results.forEach((r, i) => {
-    if (r.status === 'rejected') console.error('[mail] 充值通知发送失败：', to[i], r.reason && r.reason.message ? r.reason.message : r.reason);
+    if (r.status === 'rejected') console.error(`[mail] 充值通知发送失败${viaSmtp ? '（SMTP）' : ''}：`, to[i], r.reason && r.reason.message ? r.reason.message : r.reason);
   });
 }
 function handleAdminPrices(req, res, url) {

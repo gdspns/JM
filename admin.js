@@ -831,10 +831,12 @@
             <input id="mlToken" type="password" autocomplete="new-password" style="width:100%" placeholder="${c.mail.hasWebhookToken ? '已保存，留空表示不修改' : '请求头 Authorization: Bearer <token>'}">
             ${c.mail.webhookTokenFromDb ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mlClearToken"> 清除已保存的 Token</label>' : ''}</div>
         </div>
-        <h3>用户充值成功通知</h3>
+        <h3>用户充值成功通知（只通知管理员，不影响用户验证码邮件）</h3>
         <div class="grid2">
           <div class="field"><label>通知开关</label>
             <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="mlNotifyRecharge" ${c.mail.notifyRecharge !== false ? 'checked' : ''}> 用户充值成功时发邮件通知我</label>
+            <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="mlNotifyViaSmtp" ${c.mail.notifyViaSmtp ? 'checked' : ''}> 充值通知单独走 SMTP 发送（不消耗 Resend 额度）</label>
+            <div class="hint" style="margin-top:4px">勾选后，充值通知用上方「SMTP 设置」里的服务器和账号发送（发件人自动使用 SMTP 账号，QQ 邮箱也能送达）；用户注册/找回密码验证码仍走当前发信通道（如 Resend），互不影响。当前 SMTP 配置：<b>${c.mail.notifySmtpConfigured ? '已配置完整' : '未配置完整（需服务器、账号、授权码）'}</b>。SMTP 未配好时充值通知不会发送，也不会回退消耗 Resend。</div>
           </div>
           <div class="field"><label for="mlNotifyEmail">通知邮箱（多个用逗号分隔）</label>
             <input id="mlNotifyEmail" style="width:100%" value="${esc(c.mail.notifyEmail || '')}" placeholder="留空则发送到管理员登录邮箱">
@@ -1234,6 +1236,7 @@
           clearWebhookToken: Boolean($('#mlClearToken') && $('#mlClearToken').checked),
           clearResendApiKey: Boolean($('#mlClearResendKey') && $('#mlClearResendKey').checked),
           notifyRecharge: Boolean($('#mlNotifyRecharge') && $('#mlNotifyRecharge').checked),
+          notifyViaSmtp: Boolean($('#mlNotifyViaSmtp') && $('#mlNotifyViaSmtp').checked),
           notifyEmail: $('#mlNotifyEmail') ? $('#mlNotifyEmail').value.trim() : ''
         };
         const d = await api('/api/admin/settings', { method: 'POST', body: { mail } });
