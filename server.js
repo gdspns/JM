@@ -2844,11 +2844,26 @@ function parseAdminDateParam(text, endOfDay) {
 }
 function isDeletedOrder(o) { return !!(o && (o.deleted === true || o.deletedAt)); }
 function isDeletedLedger(l) { return !!(l && (l.deleted === true || l.deletedAt)); }
+/** 后台订单/流水按用户搜索：返回匹配的 userId 集合（按邮箱、昵称、用户ID 模糊匹配，大小写不敏感）；空查询返回 null */
+function adminUserMatchIds(raw) {
+  const q = String(raw || '').trim().toLowerCase();
+  if (!q) return null;
+  const ids = new Set();
+  for (const u of (db.users || [])) {
+    if (!u) continue;
+    if (String(u.id || '').toLowerCase().includes(q) || String(u.email || '').toLowerCase().includes(q) || String(u.nickname || '').toLowerCase().includes(q)) {
+      ids.add(String(u.id));
+    }
+  }
+  return ids;
+}
 /** 后台充值订单列表 + 日/月/年/总收入统计（已删除订单不参与统计，列表也不显示） */
 function handleAdminOrdersList(req, res, url) {
   requireAdmin(req);
   const fromMs = parseAdminDateParam(url.searchParams.get('from'), false);
   const toMs = parseAdminDateParam(url.searchParams.get('to'), true);
+  const userQuery = String(url.searchParams.get('user') || '').trim();
+  const userMatched = adminUserMatchIds(userQuery);
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
   const now = Date.now();
   const live = db.orders.filter((o) => o && !isDeletedOrder(o));
@@ -2871,8 +2886,13 @@ function handleAdminOrdersList(req, res, url) {
     year: sum(adminPeriodStartMs(now, 'year'), maxTs),
     total: sum(0, maxTs)
   };
-  const filtered = (fromMs || toMs) ? live.filter((o) => { const t = timeOf(o); return (!fromMs || t >= fromMs) && (!toMs || t <= toMs); }) : live;
-  const range = sum((fromMs || 0), (toMs || maxTs));
+  const filtered = live.filter((o) => {
+    const t = timeOf(o);
+    if (fromMs && t < fromMs) return false;
+    if (toMs && t > toMs) return false;
+    if (userMatched && !userMatched.has(String(o.userId || ''))) return false;
+    return true;
+  });
   // 当前筛选区间只统计区间内订单
   const rangeInFiltered = (() => {
     let fen = 0, count = 0;
@@ -2889,6 +2909,8 @@ function handleAdminOrdersList(req, res, url) {
   stats.from = fromMs ? formatDateCN(fromMs) : '';
   stats.to = toMs ? formatDateCN(toMs) : '';
   stats.deletedExcluded = db.orders.filter(isDeletedOrder).length;
+  stats.userQuery = userQuery;
+  stats.userMatched = userMatched ? userMatched.size : 0;
   const list = filtered.slice()
     .sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt) || String(b.id || '').localeCompare(String(a.id || '')))
     .slice(0, limit);
@@ -2940,6 +2962,8 @@ function handleAdminLedgerList(req, res, url) {
   requireAdmin(req);
   const fromMs = parseAdminDateParam(url.searchParams.get('from'), false);
   const toMs = parseAdminDateParam(url.searchParams.get('to'), true);
+  const userQuery = String(url.searchParams.get('user') || '').trim();
+  const userMatched = adminUserMatchIds(userQuery);
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '400', 10) || 400));
   const live = db.ledger.filter((l) => l && !isDeletedLedger(l));
   const ctx = { msgById: new Map(), numsByOwnerPhone: new Map(), cache: new Map() };
@@ -2977,7 +3001,13 @@ function handleAdminLedgerList(req, res, url) {
     year: agg(adminPeriodStartMs(now, 'year'), maxTs),
     total: agg(0, maxTs)
   };
-  const filtered = (fromMs || toMs) ? live.filter((l) => { const t = Number(l.createdAt || 0); return (!fromMs || t >= fromMs) && (!toMs || t <= toMs); }) : live;
+  const filtered = live.filter((l) => {
+    const t = Number(l.createdAt || 0);
+    if (fromMs && t < fromMs) return false;
+    if (toMs && t > toMs) return false;
+    if (userMatched && !userMatched.has(String(l.userId || ''))) return false;
+    return true;
+  });
   const rangeStats = (() => {
     let consumedFen = 0, costFen = 0, count = 0;
     for (const l of filtered) {
@@ -3000,6 +3030,8 @@ function handleAdminLedgerList(req, res, url) {
   stats.userBalanceFen = userBalanceFen;
   stats.userBalanceText = fenYuan(userBalanceFen);
   stats.deletedExcluded = db.ledger.filter(isDeletedLedger).length;
+  stats.userQuery = userQuery;
+  stats.userMatched = userMatched ? userMatched.size : 0;
   const list = filtered.slice()
     .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
     .slice(0, limit);

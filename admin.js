@@ -21,7 +21,9 @@
     autoRefreshTimer: null,
     usersPollTimer: null,
     ordersRange: { preset: 'all', from: '', to: '' },
+    ordersUser: '',
     ledgerRange: { preset: 'all', from: '', to: '' },
+    ledgerUser: '',
     visitorFilter: 'all',
     pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
@@ -270,7 +272,7 @@
     if (rg && rg.to) qs.set('to', rg.to);
     return qs;
   }
-  function dateFilterBar(prefix, rg) {
+  function dateFilterBar(prefix, rg, userQ) {
     const btn = (p, label) => `<button class="btn sm ${rg.preset === p ? 'primary' : ''}" data-action="${prefix}-preset" data-preset="${p}">${label}</button>`;
     return `<div class="toolbar">
       ${btn('today', '今日')}${btn('month', '本月')}${btn('year', '今年')}${btn('all', '全部')}
@@ -278,14 +280,18 @@
       <input type="date" id="${prefix}From" value="${esc(rg.from || '')}" style="width:150px">
       <span class="hint" style="margin:0 2px">至</span>
       <input type="date" id="${prefix}To" value="${esc(rg.to || '')}" style="width:150px">
-      <button class="btn sm" data-action="${prefix}-filter">按日期查看</button>
+      <span class="hint" style="margin:0 2px">用户：</span>
+      <input type="search" id="${prefix}User" value="${esc(userQ || '')}" placeholder="邮箱 / 昵称 / 用户ID" style="width:200px">
+      <button class="btn sm" data-action="${prefix}-filter">筛选</button>
       <button class="btn sm danger" data-action="${prefix}-batch-delete">批量删除所选</button>
     </div>`;
   }
 
   async function renderOrders() {
     const rg = state.ordersRange || { preset: 'all', from: '', to: '' };
+    const userQ = state.ordersUser || '';
     const qs = rangeQuery(rg);
+    if (userQ) qs.set('user', userQ);
     qs.set('limit', '300');
     const [o, u] = await Promise.all([api('/api/admin/orders?' + qs.toString()), api('/api/admin/users?limit=500')]);
     const st = o.stats || {};
@@ -298,6 +304,7 @@
     const rangeLine = (rg.from || rg.to)
       ? `当前筛选：${esc(rg.from || '最早')} 至 ${esc(rg.to || '最新')}，区间已到账收入 <b>${esc((st.range && st.range.text) || yuan(0))}</b>（${Number((st.range && st.range.count) || 0)} 笔）`
       : `当前显示全部订单，已到账收入 <b>${esc((st.range && st.range.text) || yuan(0))}</b>（${Number((st.range && st.range.count) || 0)} 笔）`;
+    const userLine = userQ ? `；用户筛选「${esc(userQ)}」匹配 ${Number(st.userMatched || 0)} 个用户，共 ${Number(o.total || 0)} 条记录` : '';
     const rows = o.orders.map((x) => {
       const acts = [];
       if (x.method === 'alipay') {
@@ -328,8 +335,8 @@
     $('#content').innerHTML = `
       <div class="cards">${cards}</div>
       <div class="panel"><h2>充值订单 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 笔（不显示、不计入任何收入统计）</span></h2>
-        ${dateFilterBar('orders', rg)}
-        <p class="hint">${rangeLine}。可勾选多条订单后点「批量删除所选」。删除仅把订单从列表和收入统计中移除（已到账的测试订单也可删除，不会改动用户余额和充值流水）；待处理订单删除前会先核对支付状态。</p>
+        ${dateFilterBar('orders', rg, userQ)}
+        <p class="hint">${rangeLine}${userLine}。可勾选多条订单后点「批量删除所选」。删除仅把订单从列表和收入统计中移除（已到账的测试订单也可删除，不会改动用户余额和充值流水）；待处理订单删除前会先核对支付状态。输入邮箱、昵称或用户ID后点「筛选」可只看该用户订单（清空后点「筛选」恢复全部）。</p>
         <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="orderCheckAll" title="全选"></th><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
       </div>`;
@@ -337,31 +344,37 @@
 
   async function renderLedger() {
     const rg = state.ledgerRange || { preset: 'all', from: '', to: '' };
+    const userQ = state.ledgerUser || '';
     const qs = rangeQuery(rg);
+    if (userQ) qs.set('user', userQ);
     qs.set('limit', '400');
-    const d = await api('/api/admin/ledger?' + qs.toString());
+    const [d, u] = await Promise.all([api('/api/admin/ledger?' + qs.toString()), api('/api/admin/users?limit=500')]);
     const st = d.stats || {};
+    const emails = {};
+    (u.users || []).forEach((x) => { emails[x.id] = x.email; });
     const statRow = (label, s, active) => `<tr${active ? ' style="background:rgba(224,170,90,.08)"' : ''}><td>${label}</td><td>${esc(s.consumedText || yuan(0))}</td><td>${esc(s.costText || yuan(0))}</td><td style="color:var(--ok);font-weight:700">${esc(s.profitText || yuan(0))}</td><td>${Number(s.count || 0)}</td></tr>`;
-    const rangeLabel = (st.from || st.to) ? `当前筛选（${esc(st.from || '最早')} ~ ${esc(st.to || '最新')}）` : '当前显示范围';
-    const rows = d.ledger.map((l) => `<tr><td><input type="checkbox" data-ledger-check value="${esc(l.id)}"></td><td class="mono">${esc(l.id)}</td><td class="mono">${esc(l.userId)}</td>
+    const periodPart = (st.from || st.to) ? `${esc(st.from || '最早')} ~ ${esc(st.to || '最新')}` : '';
+    const rangeLabel = userQ ? `用户「${esc(userQ)}」${periodPart ? ' · ' + periodPart : ''}` : (periodPart ? `当前筛选（${periodPart}）` : '当前显示范围');
+    const userLine = userQ ? `；当前仅看用户「${esc(userQ)}」相关流水（匹配 ${Number(st.userMatched || 0)} 个用户，共 ${Number(d.total || 0)} 条）` : '';
+    const rows = d.ledger.map((l) => `<tr><td><input type="checkbox" data-ledger-check value="${esc(l.id)}"></td><td class="mono">${esc(l.id)}</td><td class="mono">${esc(l.userId)}${emails[l.userId] ? `<div class="hint" style="margin:0;font-size:11px">${esc(emails[l.userId])}</div>` : ''}</td>
       <td>${esc(l.type)}</td><td style="color:${l.amountFen >= 0 ? 'var(--ok)' : 'var(--danger)'}">${yuan(l.amountFen)}</td>
       <td>${yuan(l.balanceAfterFen)}</td><td>${esc(l.note || l.ref || '')}</td><td>${fmtTime(l.createdAt)}</td>
       <td><button class="btn sm danger" data-action="ledger-delete" data-id="${esc(l.id)}">删除</button></td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="cards">
-        <div class="card"><div class="k">用户消费（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.consumedText) || yuan(0))}</div><div class="hint">短信 + 订阅扣费，${Number((st.range && st.range.count) || 0)} 笔</div></div>
-        <div class="card"><div class="k">PingMe 原价成本（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.costText) || yuan(0))}</div><div class="hint">按号码原价 × 当前汇率估算</div></div>
-        <div class="card"><div class="k">网站收益（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.profitText) || yuan(0))}</div><div class="hint">用户消费 − PingMe 原价成本</div></div>
+        <div class="card"><div class="k">用户消费（${rangeLabel}）</div><div class="v">${esc((st.range && st.range.consumedText) || yuan(0))}</div><div class="hint">短信 + 订阅扣费，${Number((st.range && st.range.count) || 0)} 笔</div></div>
+        <div class="card"><div class="k">PingMe 原价成本（${rangeLabel}）</div><div class="v">${esc((st.range && st.range.costText) || yuan(0))}</div><div class="hint">按号码原价 × 当前汇率估算</div></div>
+        <div class="card"><div class="k">网站收益（${rangeLabel}）</div><div class="v">${esc((st.range && st.range.profitText) || yuan(0))}</div><div class="hint">用户消费 − PingMe 原价成本</div></div>
       </div>
       <div class="panel"><h2>流水明细 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 条（不显示、不计入统计与导出）</span><button class="btn sm" data-action="export-csv">导出对账 CSV</button></h2>
-        ${dateFilterBar('ledger', rg)}
-        <p class="hint">日 / 月 / 年 / 总计的 PingMe 原价花费、用户消费与网站收益（已删除记录不计算；PingMe 原价按每条短信/订阅对应号码的首条/后续/月租原价 × 汇率估算，用户消费只统计短信与订阅扣费，收益只按已消费部分计算；用户充值未消费的余额属预收款，不计入网站收益，合计见「用户管理」余额列标题）。</p>
+        ${dateFilterBar('ledger', rg, userQ)}
+        <p class="hint">日 / 月 / 年 / 总计的 PingMe 原价花费、用户消费与网站收益（已删除记录不计算；PingMe 原价按每条短信/订阅对应号码的首条/后续/月租原价 × 汇率估算，用户消费只统计短信与订阅扣费，收益只按已消费部分计算；用户充值未消费的余额属预收款，不计入网站收益，合计见「用户管理」余额列标题）${userLine}。输入邮箱、昵称或用户ID后点「筛选」可只看该用户流水（清空后点「筛选」恢复全部）。</p>
         <div class="table-wrap" style="margin-bottom:14px"><table><thead><tr><th>周期</th><th>用户消费</th><th>PingMe 原价成本</th><th>网站收益（消费−成本）</th><th>计费笔数</th></tr></thead><tbody>
-          ${statRow('今日', st.today || {}, rg.preset === 'today')}
-          ${statRow('本月', st.month || {}, rg.preset === 'month')}
-          ${statRow('今年', st.year || {}, rg.preset === 'year')}
-          ${statRow('总计', st.total || {}, rg.preset === 'all')}
-          ${(rg.from || rg.to) ? statRow(rangeLabel, st.range || {}, true) : ''}
+          ${statRow('今日', st.today || {}, rg.preset === 'today' && !userQ)}
+          ${statRow('本月', st.month || {}, rg.preset === 'month' && !userQ)}
+          ${statRow('今年', st.year || {}, rg.preset === 'year' && !userQ)}
+          ${statRow('总计', st.total || {}, rg.preset === 'all' && !userQ)}
+          ${(rg.from || rg.to || userQ) ? statRow(rangeLabel, st.range || {}, true) : ''}
         </tbody></table></div>
         <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ledgerCheckAll" title="全选"></th><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9">${empty('暂无流水')}</td></tr>`}</tbody></table></div>
@@ -1078,6 +1091,7 @@
         let from = ($('#ordersFrom') ? $('#ordersFrom').value : '').trim();
         let to = ($('#ordersTo') ? $('#ordersTo').value : '').trim();
         if (from && to && from > to) { const t = from; from = to; to = t; }
+        state.ordersUser = ($('#ordersUser') ? $('#ordersUser').value : '').trim();
         state.ordersRange = { preset: (from || to) ? 'custom' : 'all', from, to };
         await render();
       } else if (action === 'ledger-delete') {
@@ -1099,6 +1113,7 @@
         let from = ($('#ledgerFrom') ? $('#ledgerFrom').value : '').trim();
         let to = ($('#ledgerTo') ? $('#ledgerTo').value : '').trim();
         if (from && to && from > to) { const t = from; from = to; to = t; }
+        state.ledgerUser = ($('#ledgerUser') ? $('#ledgerUser').value : '').trim();
         state.ledgerRange = { preset: (from || to) ? 'custom' : 'all', from, to };
         await render();
       } else if (action === 'export-csv') {
@@ -1451,6 +1466,10 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target && e.target.id === 'pricesQuery') {
       onAction('prices-search', e.target);
+      return;
+    }
+    if (e.key === 'Enter' && e.target && /^(orders|ledger)(User|From|To)$/.test(e.target.id)) {
+      onAction(e.target.id.indexOf('orders') === 0 ? 'orders-filter' : 'ledger-filter', e.target);
       return;
     }
     if (e.key === 'Escape') { closeModal(); closeDrawer(); }
