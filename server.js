@@ -2935,7 +2935,7 @@ function adminLedgerCostFen(row, ctx) {
   ctx.cache.set(cacheKey, cost);
   return cost;
 }
-/** 后台流水对账列表 + 日/月/年/总 的 PingMe 原价成本、消费收入、网站收益与用户总剩余余额（已删除流水不计算） */
+/** 后台流水对账列表 + 日/月/年/总 的 PingMe 原价成本、消费收入、网站收益与用户预存余额（预收款，不计入收益；已删除流水不计算） */
 function handleAdminLedgerList(req, res, url) {
   requireAdmin(req);
   const fromMs = parseAdminDateParam(url.searchParams.get('from'), false);
@@ -3008,15 +3008,20 @@ function handleAdminLedgerList(req, res, url) {
 function handleAdminList(req, res, url, kind) {
   requireAdmin(req);
   let list = [];
-  if (kind === 'users') list = db.users.map((u) => {
-    const p = userPresence(u.id);
-    return Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id), online: p.online, lastSeenAt: p.lastSeenAt, lastSeenText: p.lastSeenText });
-  }).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
+  let extra = {};
+  if (kind === 'users') {
+    const totalBalanceFen = db.users.reduce((n, u) => n + Number((u && u.balanceFen) || 0), 0);
+    extra = { total: db.users.length, totalBalanceFen, totalBalanceText: fenYuan(totalBalanceFen) };
+    list = db.users.map((u) => {
+      const p = userPresence(u.id);
+      return Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id), online: p.online, lastSeenAt: p.lastSeenAt, lastSeenText: p.lastSeenText });
+    }).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
+  }
   else if (kind === 'orders') list = db.orders.filter((o) => o && !isDeletedOrder(o)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'ledger') list = db.ledger.filter((l) => l && !isDeletedLedger(l)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'audit') list = db.audit.slice().reverse();
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
-  sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });
+  sendJson(res, 200, Object.assign({ ok: true, [kind]: list.slice(0, limit) }, extra));
 }
 async function handleAdminOrder(req, res, body, action) {
   requireAdmin(req);

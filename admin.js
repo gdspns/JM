@@ -208,7 +208,7 @@
     const d = await api('/api/admin/users?limit=300');
     const rows = d.users.map((u) => `<tr>
       <td class="mono">${esc(u.id)}</td><td>${esc(u.email)}</td><td>${esc(u.nickname)}</td>
-      <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}${u.emailVerified ? '' : ' ' + tag('未验证邮箱', 'warn')}<span data-presence-id="${esc(u.id)}"> ${presenceTag(u.online, u.lastSeenText)}</span></td>
+      <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}<span data-presence-id="${esc(u.id)}"> ${presenceTag(u.online, u.lastSeenText)}</span></td>
       <td>${u.activeNumbers}</td><td>${fmtTime(u.createdAt)}</td>
       <td><button class="btn sm" data-action="user-detail" data-id="${esc(u.id)}">详情</button>
         <button class="btn sm" data-action="user-adjust" data-id="${esc(u.id)}" data-email="${esc(u.email)}">调额</button>
@@ -219,8 +219,8 @@
       </td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="panel"><h2>用户列表 <button class="btn primary sm" data-action="create-user">＋ 创建用户</button></h2>
-        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。状态列的「在线 / 离线」按前台页面心跳判断（30 秒一次，超过 90 秒无心跳即离线），鼠标悬停可看最后活跃时间。</p>
-        <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额</th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
+        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。状态列的「在线 / 离线」按前台页面心跳判断（30 秒一次，超过 90 秒无心跳即离线），鼠标悬停可看最后活跃时间。余额列标题后的「合计」为全部用户当前余额之和（充值未消费部分，属预收款，不计入网站收益）。</p>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额<span class="th-total">合计 ${esc(d.totalBalanceText || yuan(0))}</span></th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody></table></div>
       </div>`;
     clearInterval(state.usersPollTimer);
@@ -349,14 +349,13 @@
       <td><button class="btn sm danger" data-action="ledger-delete" data-id="${esc(l.id)}">删除</button></td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="cards">
-        <div class="card"><div class="k">用户总剩余余额</div><div class="v">${esc(st.userBalanceText || yuan(0))}</div><div class="hint">全部用户当前余额合计</div></div>
         <div class="card"><div class="k">用户消费（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.consumedText) || yuan(0))}</div><div class="hint">短信 + 订阅扣费，${Number((st.range && st.range.count) || 0)} 笔</div></div>
         <div class="card"><div class="k">PingMe 原价成本（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.costText) || yuan(0))}</div><div class="hint">按号码原价 × 当前汇率估算</div></div>
         <div class="card"><div class="k">网站收益（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.profitText) || yuan(0))}</div><div class="hint">用户消费 − PingMe 原价成本</div></div>
       </div>
       <div class="panel"><h2>流水明细 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 条（不显示、不计入统计与导出）</span><button class="btn sm" data-action="export-csv">导出对账 CSV</button></h2>
         ${dateFilterBar('ledger', rg)}
-        <p class="hint">日 / 月 / 年 / 总计的 PingMe 原价花费、用户消费与网站收益（已删除记录不计算；PingMe 原价按每条短信/订阅对应号码的首条/后续/月租原价 × 汇率估算，用户消费只统计短信与订阅扣费）。</p>
+        <p class="hint">日 / 月 / 年 / 总计的 PingMe 原价花费、用户消费与网站收益（已删除记录不计算；PingMe 原价按每条短信/订阅对应号码的首条/后续/月租原价 × 汇率估算，用户消费只统计短信与订阅扣费，收益只按已消费部分计算；用户充值未消费的余额属预收款，不计入网站收益，合计见「用户管理」余额列标题）。</p>
         <div class="table-wrap" style="margin-bottom:14px"><table><thead><tr><th>周期</th><th>用户消费</th><th>PingMe 原价成本</th><th>网站收益（消费−成本）</th><th>计费笔数</th></tr></thead><tbody>
           ${statRow('今日', st.today || {}, rg.preset === 'today')}
           ${statRow('本月', st.month || {}, rg.preset === 'month')}
