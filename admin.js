@@ -20,14 +20,16 @@
     autoRefreshMs: 30000,
     autoRefreshTimer: null,
     usersPollTimer: null,
+    ordersRange: { preset: 'all', from: '', to: '' },
+    ledgerRange: { preset: 'all', from: '', to: '' },
     visitorFilter: 'all',
     pingmeWeb: { captchaId: '', svg: '', email: '' }
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
     users: ['用户管理', '创建账号、启停、调整余额、重置密码，查看在线状态（在线状态每 15 秒自动刷新）'],
-    orders: ['充值订单', '订单确认与支付宝官方查单'],
-    ledger: ['流水对账', '消费与充值流水，支持导出 CSV'],
+    orders: ['充值订单', '订单确认与支付宝官方查单，支持单选/多选删除与按日期统计收入（已删除不计入）'],
+    ledger: ['流水对账', '消费与充值流水，支持单选/多选删除、导出 CSV 与日/月/年/总成本收益统计（已删除不计入）'],
     audit: ['审计日志', '关键操作记录'],
     visitors: ['访客记录', '访客 IP、地区、停留时间、访问页面、来源应用与设备，支持单独删除与自动刷新'],
     settings: ['资费与额度', '在不改代码的情况下调整计费参数'],
@@ -249,10 +251,53 @@
     return '虚拟币';
   }
 
+  function ymdInput(d) {
+    const x = d || new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return x.getFullYear() + '-' + p(x.getMonth() + 1) + '-' + p(x.getDate());
+  }
+  function rangeByPreset(preset) {
+    const now = new Date();
+    const today = ymdInput(now);
+    if (preset === 'today') return { preset, from: today, to: today };
+    if (preset === 'month') return { preset, from: today.slice(0, 8) + '01', to: today };
+    if (preset === 'year') return { preset, from: today.slice(0, 5) + '01-01', to: today };
+    return { preset: 'all', from: '', to: '' };
+  }
+  function rangeQuery(rg) {
+    const qs = new URLSearchParams();
+    if (rg && rg.from) qs.set('from', rg.from);
+    if (rg && rg.to) qs.set('to', rg.to);
+    return qs;
+  }
+  function dateFilterBar(prefix, rg) {
+    const btn = (p, label) => `<button class="btn sm ${rg.preset === p ? 'primary' : ''}" data-action="${prefix}-preset" data-preset="${p}">${label}</button>`;
+    return `<div class="toolbar">
+      ${btn('today', '今日')}${btn('month', '本月')}${btn('year', '今年')}${btn('all', '全部')}
+      <span class="hint" style="margin:0 2px">自定义日期：</span>
+      <input type="date" id="${prefix}From" value="${esc(rg.from || '')}" style="width:150px">
+      <span class="hint" style="margin:0 2px">至</span>
+      <input type="date" id="${prefix}To" value="${esc(rg.to || '')}" style="width:150px">
+      <button class="btn sm" data-action="${prefix}-filter">按日期查看</button>
+      <button class="btn sm danger" data-action="${prefix}-batch-delete">批量删除所选</button>
+    </div>`;
+  }
+
   async function renderOrders() {
-    const [o, u] = await Promise.all([api('/api/admin/orders?limit=300'), api('/api/admin/users?limit=500')]);
+    const rg = state.ordersRange || { preset: 'all', from: '', to: '' };
+    const qs = rangeQuery(rg);
+    qs.set('limit', '300');
+    const [o, u] = await Promise.all([api('/api/admin/orders?' + qs.toString()), api('/api/admin/users?limit=500')]);
+    const st = o.stats || {};
     const emails = {};
     u.users.forEach((x) => { emails[x.id] = x.email; });
+    const cards = [['today', '今日收入（日）'], ['month', '本月收入（月）'], ['year', '今年收入（年）'], ['total', '总收入（累计）']].map(([k, label]) => {
+      const v = st[k] || {};
+      return `<div class="card"><div class="k">${label}${rg.preset === k ? ' · 当前筛选' : ''}</div><div class="v">${esc(v.text || yuan(0))}</div><div class="hint">${Number(v.count || 0)} 笔已到账订单</div></div>`;
+    }).join('');
+    const rangeLine = (rg.from || rg.to)
+      ? `当前筛选：${esc(rg.from || '最早')} 至 ${esc(rg.to || '最新')}，区间已到账收入 <b>${esc((st.range && st.range.text) || yuan(0))}</b>（${Number((st.range && st.range.count) || 0)} 笔）`
+      : `当前显示全部订单，已到账收入 <b>${esc((st.range && st.range.text) || yuan(0))}</b>（${Number((st.range && st.range.count) || 0)} 笔）`;
     const rows = o.orders.map((x) => {
       const acts = [];
       if (x.method === 'alipay') {
@@ -267,36 +312,60 @@
         acts.push(`<button class="btn sm" data-action="order-confirm" data-id="${esc(x.id)}">确认到账</button>`);
         acts.push(`<button class="btn sm danger" data-action="order-reject" data-id="${esc(x.id)}">拒绝</button>`);
       }
-      if (x.status !== 'paid') {
-        acts.push(`<button class="btn sm danger" data-action="order-delete" data-id="${esc(x.id)}">删除</button>`);
-      }
+      acts.push(`<button class="btn sm danger" data-action="order-delete" data-id="${esc(x.id)}">删除</button>`);
       const methodText = x.method === 'crypto' ? cryptoMethodName(x.cryptoMethod) : (x.method === 'alipay' ? '支付宝' : '人工充值');
       const cryptoLine = x.method === 'crypto'
         ? `<div class="hint" style="margin-top:3px">${esc(x.coinAmount || '')} ${esc(x.cryptoMethod === 'trx' ? 'TRX' : 'USDT')}（应付 ${yuan(x.payableFen || x.amountFen)}）${x.cryptoPaid && x.cryptoPaid.txHash ? '<br>tx: ' + esc(String(x.cryptoPaid.txHash).slice(0, 22)) + '…' : ''}</div>`
         : '';
       return `<tr>
+      <td><input type="checkbox" data-order-check value="${esc(x.id)}"></td>
       <td class="mono">${esc(x.id)}</td><td>${esc(emails[x.userId] || x.userId)}</td>
       <td>${yuan(x.amountFen)}${x.method === 'crypto' && x.payableFen && Number(x.payableFen) !== Number(x.amountFen) ? `<div class="hint">实付 ${yuan(x.payableFen)}</div>` : ''}</td>
       <td>${esc(methodText)}${cryptoLine}</td><td>${statusTag(x.status)}</td>
       <td class="mono">${esc(x.tradeNo || '—')}</td><td>${fmtTime(x.createdAt)}</td>
-      <td>${acts.length ? acts.join('') : '—'}</td></tr>`;
+      <td>${acts.join('')}</td></tr>`;
     }).join('');
     $('#content').innerHTML = `
-      <div class="panel"><h2>充值订单 <span class="hint">支付宝订单只能由官方网关确认到账；虚拟币订单每 15 秒自动查链上到账，也可点「链上查单」立即核对；未完成订单可删除，删除前会先查链上状态</span></h2>
-        <div class="table-wrap"><table><thead><tr><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="8">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
+      <div class="cards">${cards}</div>
+      <div class="panel"><h2>充值订单 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 笔（不显示、不计入任何收入统计）</span></h2>
+        ${dateFilterBar('orders', rg)}
+        <p class="hint">${rangeLine}。可勾选多条订单后点「批量删除所选」。删除仅把订单从列表和收入统计中移除（已到账的测试订单也可删除，不会改动用户余额和充值流水）；待处理订单删除前会先核对支付状态。</p>
+        <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="orderCheckAll" title="全选"></th><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="9">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
 
   async function renderLedger() {
-    const d = await api('/api/admin/ledger?limit=400');
-    const rows = d.ledger.map((l) => `<tr><td class="mono">${esc(l.id)}</td><td class="mono">${esc(l.userId)}</td>
+    const rg = state.ledgerRange || { preset: 'all', from: '', to: '' };
+    const qs = rangeQuery(rg);
+    qs.set('limit', '400');
+    const d = await api('/api/admin/ledger?' + qs.toString());
+    const st = d.stats || {};
+    const statRow = (label, s, active) => `<tr${active ? ' style="background:rgba(224,170,90,.08)"' : ''}><td>${label}</td><td>${esc(s.consumedText || yuan(0))}</td><td>${esc(s.costText || yuan(0))}</td><td style="color:var(--ok);font-weight:700">${esc(s.profitText || yuan(0))}</td><td>${Number(s.count || 0)}</td></tr>`;
+    const rangeLabel = (st.from || st.to) ? `当前筛选（${esc(st.from || '最早')} ~ ${esc(st.to || '最新')}）` : '当前显示范围';
+    const rows = d.ledger.map((l) => `<tr><td><input type="checkbox" data-ledger-check value="${esc(l.id)}"></td><td class="mono">${esc(l.id)}</td><td class="mono">${esc(l.userId)}</td>
       <td>${esc(l.type)}</td><td style="color:${l.amountFen >= 0 ? 'var(--ok)' : 'var(--danger)'}">${yuan(l.amountFen)}</td>
-      <td>${yuan(l.balanceAfterFen)}</td><td>${esc(l.note || l.ref || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join('');
+      <td>${yuan(l.balanceAfterFen)}</td><td>${esc(l.note || l.ref || '')}</td><td>${fmtTime(l.createdAt)}</td>
+      <td><button class="btn sm danger" data-action="ledger-delete" data-id="${esc(l.id)}">删除</button></td></tr>`).join('');
     $('#content').innerHTML = `
-      <div class="panel"><h2>流水明细 <button class="btn sm" data-action="export-csv">导出对账 CSV</button></h2>
-        <div class="table-wrap"><table><thead><tr><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7">${empty('暂无流水')}</td></tr>`}</tbody></table></div>
+      <div class="cards">
+        <div class="card"><div class="k">用户总剩余余额</div><div class="v">${esc(st.userBalanceText || yuan(0))}</div><div class="hint">全部用户当前余额合计</div></div>
+        <div class="card"><div class="k">用户消费（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.consumedText) || yuan(0))}</div><div class="hint">短信 + 订阅扣费，${Number((st.range && st.range.count) || 0)} 笔</div></div>
+        <div class="card"><div class="k">PingMe 原价成本（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.costText) || yuan(0))}</div><div class="hint">按号码原价 × 当前汇率估算</div></div>
+        <div class="card"><div class="k">网站收益（${esc(rangeLabel)}）</div><div class="v">${esc((st.range && st.range.profitText) || yuan(0))}</div><div class="hint">用户消费 − PingMe 原价成本</div></div>
+      </div>
+      <div class="panel"><h2>流水明细 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 条（不显示、不计入统计与导出）</span><button class="btn sm" data-action="export-csv">导出对账 CSV</button></h2>
+        ${dateFilterBar('ledger', rg)}
+        <p class="hint">日 / 月 / 年 / 总计的 PingMe 原价花费、用户消费与网站收益（已删除记录不计算；PingMe 原价按每条短信/订阅对应号码的首条/后续/月租原价 × 汇率估算，用户消费只统计短信与订阅扣费）。</p>
+        <div class="table-wrap" style="margin-bottom:14px"><table><thead><tr><th>周期</th><th>用户消费</th><th>PingMe 原价成本</th><th>网站收益（消费−成本）</th><th>计费笔数</th></tr></thead><tbody>
+          ${statRow('今日', st.today || {}, rg.preset === 'today')}
+          ${statRow('本月', st.month || {}, rg.preset === 'month')}
+          ${statRow('今年', st.year || {}, rg.preset === 'year')}
+          ${statRow('总计', st.total || {}, rg.preset === 'all')}
+          ${(rg.from || rg.to) ? statRow(rangeLabel, st.range || {}, true) : ''}
+        </tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ledgerCheckAll" title="全选"></th><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="9">${empty('暂无流水')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
 
@@ -991,9 +1060,48 @@
         }
         render();
       } else if (action === 'order-delete') {
-        if (!window.confirm('确定删除这条未完成的充值订单吗？\n删除后用户端订单也会同步消失，且无法再对该订单付款。')) return;
-        await api('/api/admin/order/delete', { method: 'POST', body: { orderId: id } });
-        toast('订单已删除，用户端已同步移除', 'good'); render();
+        if (!window.confirm('确定删除这条充值订单吗？\n删除后订单不再显示在后台与用户端，也不再计入任何收入统计（已知到账的测试订单同样适用）；不会改动用户余额和充值流水。')) return;
+        const d = await api('/api/admin/orders/delete', { method: 'POST', body: { orderIds: [id] } });
+        const skipped = (d.skipped && d.skipped[0] && d.skipped[0].reason) || '';
+        toast(d.deletedCount ? '订单已删除，已从收入统计中扣除' : ('未删除：' + (skipped || '订单不存在或已删除')), d.deletedCount ? 'good' : 'bad');
+        render();
+      } else if (action === 'orders-batch-delete') {
+        const ids = Array.from(document.querySelectorAll('[data-order-check]:checked')).map((c) => c.value);
+        if (!ids.length) { toast('请先勾选要删除的订单', 'bad'); return; }
+        if (!window.confirm(`确定删除选中的 ${ids.length} 条充值订单吗？\n删除后这些订单不再显示，也不再计入日/月/年/总收入统计；不会改动用户余额和充值流水。`)) return;
+        const d = await api('/api/admin/orders/delete', { method: 'POST', body: { orderIds: ids } });
+        toast(`已删除 ${Number(d.deletedCount || 0)} 条订单${d.skipped && d.skipped.length ? '，' + d.skipped.length + ' 条未删除：' + d.skipped[0].reason : ''}`, d.deletedCount ? 'good' : 'bad');
+        render();
+      } else if (action === 'orders-preset') {
+        state.ordersRange = rangeByPreset(el.dataset.preset || 'all');
+        await render();
+      } else if (action === 'orders-filter') {
+        let from = ($('#ordersFrom') ? $('#ordersFrom').value : '').trim();
+        let to = ($('#ordersTo') ? $('#ordersTo').value : '').trim();
+        if (from && to && from > to) { const t = from; from = to; to = t; }
+        state.ordersRange = { preset: (from || to) ? 'custom' : 'all', from, to };
+        await render();
+      } else if (action === 'ledger-delete') {
+        if (!window.confirm('确定删除这条流水记录吗？\n删除后仅从对账明细、统计和导出中移除，不改变用户余额与短信/订阅扣费状态。')) return;
+        const d = await api('/api/admin/ledger/delete', { method: 'POST', body: { ids: [id] } });
+        toast(d.deletedCount ? '流水已删除，已从统计中排除' : '该流水不存在或已删除', d.deletedCount ? 'good' : 'bad');
+        render();
+      } else if (action === 'ledger-batch-delete') {
+        const ids = Array.from(document.querySelectorAll('[data-ledger-check]:checked')).map((c) => c.value);
+        if (!ids.length) { toast('请先勾选要删除的流水', 'bad'); return; }
+        if (!window.confirm(`确定删除选中的 ${ids.length} 条流水吗？\n删除后仅从对账明细、统计和导出中移除，不改变用户余额与扣费状态。`)) return;
+        const d = await api('/api/admin/ledger/delete', { method: 'POST', body: { ids } });
+        toast(`已删除 ${Number(d.deletedCount || 0)} 条流水${d.deletedCount ? '，已从统计中排除' : ''}`, d.deletedCount ? 'good' : 'bad');
+        render();
+      } else if (action === 'ledger-preset') {
+        state.ledgerRange = rangeByPreset(el.dataset.preset || 'all');
+        await render();
+      } else if (action === 'ledger-filter') {
+        let from = ($('#ledgerFrom') ? $('#ledgerFrom').value : '').trim();
+        let to = ($('#ledgerTo') ? $('#ledgerTo').value : '').trim();
+        if (from && to && from > to) { const t = from; from = to; to = t; }
+        state.ledgerRange = { preset: (from || to) ? 'custom' : 'all', from, to };
+        await render();
       } else if (action === 'export-csv') {
         const resp = await fetch('/api/admin/reconcile?format=csv', { credentials: 'same-origin' });
         if (!resp.ok) throw new Error('导出失败 HTTP ' + resp.status);
@@ -1310,6 +1418,12 @@
       state.pricesCountry = e.target.value || '';
       state.pricesPage = 0;
       render();
+    }
+    if (e.target && e.target.id === 'orderCheckAll') {
+      document.querySelectorAll('[data-order-check]').forEach((c) => { c.checked = e.target.checked; });
+    }
+    if (e.target && e.target.id === 'ledgerCheckAll') {
+      document.querySelectorAll('[data-ledger-check]').forEach((c) => { c.checked = e.target.checked; });
     }
   });
   $('#autoRefreshBtn').addEventListener('click', toggleAutoRefresh);

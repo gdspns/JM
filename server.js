@@ -1869,7 +1869,7 @@ function handleBillingSummary(req, res) {
 function handleLedger(req, res, url) {
   const user = requireUser(req);
   const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10) || 50));
-  const list = db.ledger.filter((l) => l.userId === user.id).slice()
+  const list = db.ledger.filter((l) => l.userId === user.id && !isDeletedLedger(l)).slice()
     .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
     .slice(0, limit).map((l) => ({
       id: l.id, type: l.type, amountFen: l.amountFen, amountText: fenYuan(Math.abs(l.amountFen)),
@@ -1880,7 +1880,7 @@ function handleLedger(req, res, url) {
 }
 function handleOrders(req, res) {
   const user = requireUser(req);
-  const list = db.orders.filter((o) => o.userId === user.id).slice()
+  const list = db.orders.filter((o) => o.userId === user.id && !isDeletedOrder(o)).slice()
     .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
     .map(decorateOrder);
   sendJson(res, 200, { ok: true, orders: list });
@@ -1959,7 +1959,7 @@ function randomInt(n) {
 function allocateCryptoAmount(method, baseFen, rateCny, decimals) {
   const d = 2;
   const cutoff = Date.now() - 48 * 3600 * 1000;
-  const active = (db.orders || []).filter((o) => o && o.method === 'crypto' && o.cryptoMethod === method && o.status === 'pending' && Number(o.createdAt || 0) > cutoff);
+  const active = (db.orders || []).filter((o) => o && !isDeletedOrder(o) && o.method === 'crypto' && o.cryptoMethod === method && o.status === 'pending' && Number(o.createdAt || 0) > cutoff);
   const usedCoin = new Set(active.map((o) => String(o.coinAmount || '')));
   const usedFen = new Set(active.map((o) => Number(o.payableFen || 0)));
   const baseCoin = cryptoPay.fiatFenToCoin(baseFen, rateCny, d);
@@ -2097,11 +2097,11 @@ function normalizeCryptoInput(input) {
 /** 虚拟币到账入账（与订单状态同一次 mutate，幂等；同一笔链上交易不能给多单入账） */
 function settleCryptoOrder(order, result) {
   const txHash = String((result && result.txHash) || '').trim().slice(0, 128);
-  if (!order || !txHash) return false;
+  if (!order || !txHash || isDeletedOrder(order)) return false;
   let done = false;
   mutate((s) => {
     const o = s.orders.find((x) => x.id === order.id);
-    if (!o || o.status !== 'pending') return;
+    if (!o || isDeletedOrder(o) || o.status !== 'pending') return;
     const lower = txHash.toLowerCase();
     if (s.orders.some((x) => x && x.id !== o.id && x.status === 'paid' && x.method === 'crypto' && String(x.tradeNo || '').toLowerCase() === lower)) return;
     const u = s.users.find((x) => x.id === o.userId);
@@ -2132,7 +2132,7 @@ function settleCryptoOrder(order, result) {
 
 /** 立即校验一笔虚拟币订单是否到账（只读链上查询，命中则入账） */
 async function checkCryptoOrderPaid(order) {
-  if (!order || order.method !== 'crypto' || order.status !== 'pending') return { paid: Boolean(order && order.status === 'paid'), error: '' };
+  if (!order || isDeletedOrder(order) || order.method !== 'crypto' || order.status !== 'pending') return { paid: Boolean(order && order.status === 'paid' && !isDeletedOrder(order)), error: '' };
   const cfg = cryptoMethodCfg(order.cryptoMethod);
   let res;
   try {
@@ -2165,7 +2165,7 @@ async function pollCryptoOrders() {
   cryptoPolling = true;
   try {
     const now = Date.now();
-    const list = (db.orders || []).filter((o) => o && o.method === 'crypto' && o.status === 'pending' && now - Number(o.createdAt || 0) < 48 * 3600 * 1000).slice(-20);
+    const list = (db.orders || []).filter((o) => o && !isDeletedOrder(o) && o.method === 'crypto' && o.status === 'pending' && now - Number(o.createdAt || 0) < 48 * 3600 * 1000).slice(-20);
     for (const o of list) {
       await checkCryptoOrderPaid(o);
     }
@@ -2317,7 +2317,7 @@ function settleAlipayOrder(order, tradeNo) {
   let done = false;
   mutate((s) => {
     const o = s.orders.find((x) => x.id === order.id);
-    if (!o || o.status !== 'pending') return;
+    if (!o || isDeletedOrder(o) || o.status !== 'pending') return;
     const u = s.users.find((x) => x.id === o.userId);
     if (!u) return;
     const next = Number(u.balanceFen || 0) + Number(o.amountFen);
@@ -2344,7 +2344,7 @@ function settleAlipayOrder(order, tradeNo) {
 
 async function handleOrderQuery(req, res, body) {
   const user = requireUser(req);
-  const order = db.orders.find((o) => o.id === body.orderId && o.userId === user.id);
+  const order = db.orders.find((o) => o.id === body.orderId && o.userId === user.id && !isDeletedOrder(o));
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   if (order.method === 'crypto') {
     const r = await checkCryptoOrderPaid(order);
@@ -2416,7 +2416,7 @@ async function removeUnfinishedOrder(order) {
 /** 用户删除自己未完成的充值订单 */
 async function handleDeleteOrder(req, res, body) {
   const user = requireUser(req);
-  const order = db.orders.find((o) => o.id === String(body.orderId || '') && o.userId === user.id);
+  const order = db.orders.find((o) => o.id === String(body.orderId || '') && o.userId === user.id && !isDeletedOrder(o));
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   const removed = await removeUnfinishedOrder(order);
   audit(user.id, 'recharge_order_delete', `删除未完成充值订单 ${removed.id} ${fenYuan(removed.amountFen)}（${removed.method}）`, req);
@@ -2424,14 +2424,92 @@ async function handleDeleteOrder(req, res, body) {
 }
 
 /** 管理员删除未完成充值订单：删除的是同一条订单记录，用户端订单列表随即消失且无法再对该订单付款 */
-async function handleAdminDeleteOrder(req, res, body) {
+/** 管理员删除充值订单（支持单条/批量，含已到账订单）：只做软删除（保留记录用于审计），不再展示且不计入任何收入统计；不改变用户余额与流水 */
+async function adminDeleteOrders(rawIds, req) {
   const auth = requireAdmin(req);
-  const order = db.orders.find((o) => o.id === String(body.orderId || ''));
-  if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
-  const removed = await removeUnfinishedOrder(order);
   const actor = auth.email || 'admin-token';
-  audit(removed.userId, 'recharge_order_delete_admin', `管理员 ${actor} 删除未完成充值订单 ${removed.id} ${fenYuan(removed.amountFen)}（${removed.method}）`, req);
-  sendJson(res, 200, { ok: true, deleted: removed.id, userId: removed.userId });
+  const list = Array.isArray(rawIds) ? rawIds : [rawIds];
+  const ids = Array.from(new Set(list.map((x) => String(x || '').trim()).filter(Boolean)));
+  if (!ids.length) throw new ApiError(400, 'order_ids_required', '请选择要删除的订单');
+  if (ids.length > 500) throw new ApiError(400, 'too_many_orders', '单次最多删除 500 条订单');
+  const deleted = [], skipped = [];
+  for (const id of ids) {
+    const order = db.orders.find((o) => o && o.id === id);
+    if (!order || isDeletedOrder(order)) { skipped.push({ id, reason: '订单不存在或已删除' }); continue; }
+    if (order.status === 'pending') {
+      // 待处理订单删除前仍尽力确认支付状态，避免漏掉刚支付成功的订单（已到账后也允许管理员移除记录）
+      if (order.method === 'crypto') {
+        let r = { paid: false, error: '' };
+        try { r = await checkCryptoOrderPaid(order); } catch (err) { r = { paid: false, error: err.message || '查询异常' }; }
+        const fresh = db.orders.find((o) => o && o.id === id) || order;
+        if (!(r.paid || fresh.status === 'paid') && r.error && cryptoMethodReady(order.cryptoMethod)) {
+          skipped.push({ id, reason: '暂时无法确认链上状态，请稍后再试' });
+          continue;
+        }
+      } else if (order.method === 'alipay' && alipay.configured()) {
+        let result = null;
+        try { result = await alipay.query(id); } catch (err) {
+          const msg = String(err.message || '');
+          if (!/TRADE_NOT_EXIST|交易不存在/i.test(msg)) { skipped.push({ id, reason: '暂时无法确认支付宝订单状态，请稍后再试' }); continue; }
+        }
+        if (result) {
+          const amountOk = Math.abs(Number(result.total_amount || 0) * 100 - Number(order.amountFen)) < 1;
+          if (alipay.isPaid(result) && amountOk) settleAlipayOrder(order, String(result.trade_no || ''));
+          else { try { await alipay.close(id); } catch (_) { /* 订单未创建或已关闭，忽略 */ } }
+        }
+      }
+    }
+    const now = Date.now();
+    let removed = null;
+    mutate((s) => {
+      const o = s.orders.find((x) => x && x.id === id);
+      if (!o || isDeletedOrder(o)) return;
+      o.deleted = true; o.deletedAt = now; o.deletedBy = actor;
+      removed = { userId: o.userId, amountFen: o.amountFen, method: o.method, status: o.status };
+    });
+    if (!removed) { skipped.push({ id, reason: '订单不存在或已删除' }); continue; }
+    audit(removed.userId, 'recharge_order_delete_admin', `管理员 ${actor} 删除充值订单 ${id} ${fenYuan(removed.amountFen)}（${removed.method}${removed.status === 'paid' ? '，已到账仅移除记录不计入收入' : ''}）`, req);
+    deleted.push(id);
+  }
+  return { deleted, skipped };
+}
+async function handleAdminDeleteOrder(req, res, body) {
+  const r = await adminDeleteOrders(body.orderId || [], req);
+  if (!r.deleted.length) {
+    const reason = (r.skipped[0] && r.skipped[0].reason) || '该订单无法删除';
+    throw new ApiError(400, 'order_delete_failed', reason);
+  }
+  sendJson(res, 200, { ok: true, deleted: r.deleted[0], deletedIds: r.deleted, skipped: r.skipped });
+}
+async function handleAdminDeleteOrders(req, res, body) {
+  const raw = Array.isArray(body.orderIds) ? body.orderIds : (Array.isArray(body.ids) ? body.ids : (body.orderId ? [body.orderId] : []));
+  const r = await adminDeleteOrders(raw, req);
+  sendJson(res, 200, { ok: true, deleted: r.deleted, deletedIds: r.deleted, deletedCount: r.deleted.length, skipped: r.skipped });
+}
+/** 管理员删除流水记录（支持单条/批量）：只做软删除，仅从对账明细/统计/导出中移除，不改变用户余额与短信扣费状态 */
+async function handleAdminDeleteLedger(req, res, body) {
+  const auth = requireAdmin(req);
+  const actor = auth.email || 'admin-token';
+  const raw = Array.isArray(body.ids) ? body.ids : (Array.isArray(body.ledgerIds) ? body.ledgerIds : (body.id ? [body.id] : []));
+  const ids = Array.from(new Set(raw.map((x) => String(x || '').trim()).filter(Boolean)));
+  if (!ids.length) throw new ApiError(400, 'ledger_ids_required', '请选择要删除的流水');
+  if (ids.length > 500) throw new ApiError(400, 'too_many_ledger', '单次最多删除 500 条流水');
+  const idSet = new Set(ids);
+  const deleted = [];
+  const now = Date.now();
+  mutate((s) => {
+    for (const l of s.ledger) {
+      if (!l || !idSet.has(l.id) || isDeletedLedger(l)) continue;
+      l.deleted = true; l.deletedAt = now; l.deletedBy = actor;
+      deleted.push({ id: l.id, userId: l.userId, type: l.type, amountFen: l.amountFen });
+    }
+  });
+  for (const d of deleted) {
+    audit(d.userId, 'ledger_delete_admin', `管理员 ${actor} 删除流水 ${d.id}（${d.type} ${fenYuan(d.amountFen)}），仅从对账统计移除，不改变余额`, req);
+  }
+  const deletedIds = deleted.map((d) => d.id);
+  const skipped = ids.filter((id) => !deletedIds.includes(id)).map((id) => ({ id, reason: '流水不存在或已删除' }));
+  sendJson(res, 200, { ok: true, deleted: deletedIds, deletedCount: deletedIds.length, skipped });
 }
 
 /** 支付宝异步通知：必须用原始 body 验签，校验金额并二次查单后入账 */
@@ -2443,7 +2521,7 @@ async function handleAlipayNotify(req, res) {
     return sendText(res, 200, 'failure');
   }
   const p = parsed.params;
-  const order = db.orders.find((o) => o.id === p.out_trade_no);
+  const order = db.orders.find((o) => o.id === p.out_trade_no && !isDeletedOrder(o));
   if (!order || order.method !== 'alipay') return sendText(res, 200, 'failure');
   if (order.status === 'paid') return sendText(res, 200, 'success');
   if (!alipay.isPaid(p)) return sendText(res, 200, 'success');
@@ -2724,9 +2802,9 @@ async function handleAdminSetAdminStatus(req, res) {
 function handleAdminOverview(req, res) {
   requireAdmin(req);
   const totalBalance = db.users.reduce((n, u) => n + Number(u.balanceFen || 0), 0);
-  const paidOrders = db.orders.filter((o) => o.status === 'paid');
+  const paidOrders = db.orders.filter((o) => o && o.status === 'paid' && !isDeletedOrder(o));
   const totalRecharged = paidOrders.reduce((n, o) => n + o.amountFen, 0);
-  const consumed = db.ledger.filter((l) => l.amountFen < 0).reduce((n, l) => n + Math.abs(l.amountFen), 0);
+  const consumed = db.ledger.filter((l) => l && !isDeletedLedger(l) && l.amountFen < 0).reduce((n, l) => n + Math.abs(l.amountFen), 0);
   sendJson(res, 200, {
     ok: true,
     users: db.users.length,
@@ -2735,7 +2813,7 @@ function handleAdminOverview(req, res) {
     totalBalanceFen: totalBalance, totalBalanceText: fenYuan(totalBalance),
     totalRechargedFen: totalRecharged, totalRechargedText: fenYuan(totalRecharged),
     consumedFen: consumed, consumedText: fenYuan(consumed),
-    pendingOrders: db.orders.filter((o) => o.status === 'pending').length,
+    pendingOrders: db.orders.filter((o) => o && o.status === 'pending' && !isDeletedOrder(o)).length,
     arrearsUsers: db.users.filter((u) => u.arrears).length,
     store: store.kind
   });
@@ -2746,6 +2824,187 @@ function adminSortTimeMs(v) {
   const t = Date.parse(String(v || ''));
   return Number.isFinite(t) ? t : 0;
 }
+const ADMIN_TZ_OFFSET_MS = 8 * 3600 * 1000;
+/** 北京时间下某时间戳所在「日/月/年」的起始毫秒（unit: day | month | year） */
+function adminPeriodStartMs(ts, unit) {
+  const d = new Date((Number(ts) || Date.now()) + ADMIN_TZ_OFFSET_MS);
+  let y = d.getUTCFullYear(), m = d.getUTCMonth(), day = 1;
+  if (unit === 'day') day = d.getUTCDate();
+  else if (unit === 'year') m = 0;
+  return Date.UTC(y, m, day) - ADMIN_TZ_OFFSET_MS;
+}
+/** 解析后台日期筛选参数 YYYY-MM-DD（按北京时间计算，endOfDay=true 取当天 23:59:59.999） */
+function parseAdminDateParam(text, endOfDay) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(text || '').trim());
+  if (!m) return 0;
+  const y = Number(m[1]), mo = Number(m[2]), day = Number(m[3]);
+  if (!y || mo < 1 || mo > 12 || day < 1 || day > 31) return 0;
+  const base = Date.UTC(y, mo - 1, day) - ADMIN_TZ_OFFSET_MS;
+  return { start: base, end: base + 24 * 3600 * 1000 - 1 }[endOfDay ? 'end' : 'start'];
+}
+function isDeletedOrder(o) { return !!(o && (o.deleted === true || o.deletedAt)); }
+function isDeletedLedger(l) { return !!(l && (l.deleted === true || l.deletedAt)); }
+/** 后台充值订单列表 + 日/月/年/总收入统计（已删除订单不参与统计，列表也不显示） */
+function handleAdminOrdersList(req, res, url) {
+  requireAdmin(req);
+  const fromMs = parseAdminDateParam(url.searchParams.get('from'), false);
+  const toMs = parseAdminDateParam(url.searchParams.get('to'), true);
+  const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
+  const now = Date.now();
+  const live = db.orders.filter((o) => o && !isDeletedOrder(o));
+  const timeOf = (o) => adminSortTimeMs(o.paidAt || o.createdAt);
+  const maxTs = Number.MAX_SAFE_INTEGER;
+  const sum = (a, b) => {
+    let fen = 0, count = 0;
+    for (const o of live) {
+      if (o.status !== 'paid') continue;
+      const t = timeOf(o);
+      if (t < a || t > b) continue;
+      fen += Number(o.amountFen || 0);
+      count++;
+    }
+    return { fen, text: fenYuan(fen), count };
+  };
+  const stats = {
+    today: sum(adminPeriodStartMs(now, 'day'), maxTs),
+    month: sum(adminPeriodStartMs(now, 'month'), maxTs),
+    year: sum(adminPeriodStartMs(now, 'year'), maxTs),
+    total: sum(0, maxTs)
+  };
+  const filtered = (fromMs || toMs) ? live.filter((o) => { const t = timeOf(o); return (!fromMs || t >= fromMs) && (!toMs || t <= toMs); }) : live;
+  const range = sum((fromMs || 0), (toMs || maxTs));
+  // 当前筛选区间只统计区间内订单
+  const rangeInFiltered = (() => {
+    let fen = 0, count = 0;
+    for (const o of filtered) {
+      if (o.status !== 'paid') continue;
+      const t = timeOf(o);
+      if (fromMs && t < fromMs) continue;
+      if (toMs && t > toMs) continue;
+      fen += Number(o.amountFen || 0); count++;
+    }
+    return { fen, text: fenYuan(fen), count };
+  })();
+  stats.range = rangeInFiltered;
+  stats.from = fromMs ? formatDateCN(fromMs) : '';
+  stats.to = toMs ? formatDateCN(toMs) : '';
+  stats.deletedExcluded = db.orders.filter(isDeletedOrder).length;
+  const list = filtered.slice()
+    .sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt) || String(b.id || '').localeCompare(String(a.id || '')))
+    .slice(0, limit);
+  sendJson(res, 200, { ok: true, orders: list.map(decorateOrder), stats, total: filtered.length });
+}
+
+/** 流水对账里一条扣费流水对应的 PingMe 原价成本（分）：短信按所属号码首条/后续原价、订阅按月租原价估算 */
+function adminLedgerCostFen(row, ctx) {
+  const type = String((row && row.type) || '');
+  if (type !== 'sms' && type !== 'sub') return 0;
+  const amount = Math.abs(Number(row.amountFen || 0));
+  const cacheKey = type + '|' + String(row.userId || '') + '|' + String(row.ref || '') + '|' + String(row.note || '');
+  if (ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
+  let cost = 0;
+  if (type === 'sms') {
+    const msg = ctx.msgById.get(String(row.ref || ''));
+    const rec = msg ? ownerNumberRecordForMessage(msg, row.userId) : null;
+    if (rec) {
+      const first = isFirstMessageForRecord(msg, rec);
+      const usd = numberBaseUsd(rec, [first ? 'lockPriceUsd' : 'codeRateUsd'], first ? DEFAULT_FIRST_SMS_USD : DEFAULT_CODE_RATE_USD);
+      cost = usdToFen(usd);
+    } else {
+      const markup = Math.max(0, Number((db.settings && db.settings.priceSms) || 0));
+      cost = Math.max(0, amount - markup);
+    }
+  } else {
+    const phone = normPhone(row.ref || '');
+    const appFromNote = String(row.note || '').replace(/^订阅\s*/, '').trim().toLowerCase();
+    const t = Number(row.createdAt || 0);
+    const list = ctx.numsByOwnerPhone.get(String(row.userId || '') + '|' + phone) || [];
+    let candidates = list.filter((n) => !appFromNote || String(n.app || '').toLowerCase() === appFromNote);
+    if (!candidates.length) candidates = list;
+    // 优先取扣费当时有效的号码记录（from <= t 且 to 为空或 t < to），否则取最近一条
+    let rec = candidates.find((n) => Number(n.from || 0) <= t && (n.to === null || n.to === undefined || t < Number(n.to || 0)));
+    if (!rec && candidates.length) rec = candidates.slice().sort((a, b) => Number(b.from || 0) - Number(a.from || 0))[0];
+    if (rec) {
+      const usd = numberBaseUsd(rec, ['subRentUsd', 'monthRentUsd'], DEFAULT_SUB_RENT_USD);
+      cost = usdToFen(usd);
+    } else {
+      const markup = Math.max(0, Number((db.settings && db.settings.priceSub) || 0));
+      cost = Math.max(0, amount - markup);
+    }
+  }
+  ctx.cache.set(cacheKey, cost);
+  return cost;
+}
+/** 后台流水对账列表 + 日/月/年/总 的 PingMe 原价成本、消费收入、网站收益与用户总剩余余额（已删除流水不计算） */
+function handleAdminLedgerList(req, res, url) {
+  requireAdmin(req);
+  const fromMs = parseAdminDateParam(url.searchParams.get('from'), false);
+  const toMs = parseAdminDateParam(url.searchParams.get('to'), true);
+  const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '400', 10) || 400));
+  const live = db.ledger.filter((l) => l && !isDeletedLedger(l));
+  const ctx = { msgById: new Map(), numsByOwnerPhone: new Map(), cache: new Map() };
+  for (const m of (db.messages || [])) if (m && m.id) ctx.msgById.set(String(m.id), m);
+  for (const n of (db.numbers || [])) {
+    if (!n) continue;
+    const key = String(n.ownerId || '') + '|' + normPhone(n.phone);
+    if (!ctx.numsByOwnerPhone.has(key)) ctx.numsByOwnerPhone.set(key, []);
+    ctx.numsByOwnerPhone.get(key).push(n);
+  }
+  const now = Date.now();
+  const maxTs = Number.MAX_SAFE_INTEGER;
+  const agg = (a, b) => {
+    let consumedFen = 0, costFen = 0, count = 0;
+    for (const l of live) {
+      const t = Number(l.createdAt || 0);
+      if (t < a || t > b) continue;
+      const type = String(l.type || '');
+      if ((type !== 'sms' && type !== 'sub') || !(Number(l.amountFen) < 0)) continue;
+      consumedFen += Math.abs(Number(l.amountFen) || 0);
+      costFen += adminLedgerCostFen(l, ctx);
+      count++;
+    }
+    const profitFen = consumedFen - costFen;
+    return {
+      consumedFen, consumedText: fenYuan(consumedFen),
+      costFen, costText: fenYuan(costFen),
+      profitFen, profitText: fenYuan(profitFen),
+      count
+    };
+  };
+  const stats = {
+    today: agg(adminPeriodStartMs(now, 'day'), maxTs),
+    month: agg(adminPeriodStartMs(now, 'month'), maxTs),
+    year: agg(adminPeriodStartMs(now, 'year'), maxTs),
+    total: agg(0, maxTs)
+  };
+  const filtered = (fromMs || toMs) ? live.filter((l) => { const t = Number(l.createdAt || 0); return (!fromMs || t >= fromMs) && (!toMs || t <= toMs); }) : live;
+  const rangeStats = (() => {
+    let consumedFen = 0, costFen = 0, count = 0;
+    for (const l of filtered) {
+      const t = Number(l.createdAt || 0);
+      if (fromMs && t < fromMs) continue;
+      if (toMs && t > toMs) continue;
+      const type = String(l.type || '');
+      if ((type !== 'sms' && type !== 'sub') || !(Number(l.amountFen) < 0)) continue;
+      consumedFen += Math.abs(Number(l.amountFen) || 0);
+      costFen += adminLedgerCostFen(l, ctx);
+      count++;
+    }
+    const profitFen = consumedFen - costFen;
+    return { consumedFen, consumedText: fenYuan(consumedFen), costFen, costText: fenYuan(costFen), profitFen, profitText: fenYuan(profitFen), count };
+  })();
+  stats.range = rangeStats;
+  stats.from = fromMs ? formatDateCN(fromMs) : '';
+  stats.to = toMs ? formatDateCN(toMs) : '';
+  const userBalanceFen = db.users.reduce((n, u) => n + Number((u && u.balanceFen) || 0), 0);
+  stats.userBalanceFen = userBalanceFen;
+  stats.userBalanceText = fenYuan(userBalanceFen);
+  stats.deletedExcluded = db.ledger.filter(isDeletedLedger).length;
+  const list = filtered.slice()
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || String(b.id || '').localeCompare(String(a.id || '')))
+    .slice(0, limit);
+  sendJson(res, 200, { ok: true, ledger: list, stats, total: filtered.length });
+}
 function handleAdminList(req, res, url, kind) {
   requireAdmin(req);
   let list = [];
@@ -2753,15 +3012,15 @@ function handleAdminList(req, res, url, kind) {
     const p = userPresence(u.id);
     return Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id), online: p.online, lastSeenAt: p.lastSeenAt, lastSeenText: p.lastSeenText });
   }).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
-  else if (kind === 'orders') list = db.orders.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-  else if (kind === 'ledger') list = db.ledger.slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  else if (kind === 'orders') list = db.orders.filter((o) => o && !isDeletedOrder(o)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  else if (kind === 'ledger') list = db.ledger.filter((l) => l && !isDeletedLedger(l)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'audit') list = db.audit.slice().reverse();
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
   sendJson(res, 200, { ok: true, [kind]: list.slice(0, limit) });
 }
 async function handleAdminOrder(req, res, body, action) {
   requireAdmin(req);
-  const order = db.orders.find((o) => o.id === body.orderId);
+  const order = db.orders.find((o) => o.id === body.orderId && !isDeletedOrder(o));
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   if (order.status !== 'pending') throw new ApiError(409, 'order_closed', '订单已处理');
   if (order.method === 'alipay') {
@@ -3114,7 +3373,7 @@ async function sendRechargeNotify(orderId, channelLabel) {
   const to = rechargeNotifyRecipients();
   if (!to.length) return;
   const order = (db.orders || []).find((o) => o.id === orderId);
-  if (!order || order.status !== 'paid') return;
+  if (!order || isDeletedOrder(order) || order.status !== 'paid') return;
   const user = (db.users || []).find((u) => u.id === order.userId);
   const userEmail = user ? user.email : (order.userId || '未知用户');
   const amountText = fenYuan(order.amountFen);
@@ -3513,8 +3772,8 @@ function handleAdminUserDetail(req, res, url) {
     user: publicUser(user),
     presence: userPresence(user.id),
     numbers: db.numbers.filter((n) => n.ownerId === user.id).slice(-30).reverse(),
-    orders: db.orders.filter((o) => o.userId === user.id).slice().reverse().slice(0, 30),
-    ledger: db.ledger.filter((l) => l.userId === user.id).slice().reverse().slice(0, 30),
+    orders: db.orders.filter((o) => o.userId === user.id && !isDeletedOrder(o)).slice().reverse().slice(0, 30),
+    ledger: db.ledger.filter((l) => l.userId === user.id && !isDeletedLedger(l)).slice().reverse().slice(0, 30),
     messages: db.messages.filter((m) => m.ownerId === user.id).slice().reverse().slice(0, 30)
   });
 }
@@ -3548,7 +3807,7 @@ async function handleAdminUserResetPassword(req, res, body) {
 }
 async function handleAdminOrderQuery(req, res, body) {
   requireAdmin(req);
-  const order = db.orders.find((o) => o.id === body.orderId);
+  const order = db.orders.find((o) => o.id === body.orderId && !isDeletedOrder(o));
   if (!order) throw new ApiError(404, 'order_not_found', '订单不存在');
   if (order.method === 'crypto') {
     const r = await checkCryptoOrderPaid(order);
@@ -3580,7 +3839,7 @@ function handleAdminReconcile(req, res, url) {
   requireAdmin(req);
   const from = Date.parse(url.searchParams.get('from') || '') || 0;
   const to = Date.parse(url.searchParams.get('to') || '') || Date.now() + 86400000;
-  const rows = db.ledger.filter((l) => l.createdAt >= from && l.createdAt <= to);
+  const rows = db.ledger.filter((l) => l && !isDeletedLedger(l) && l.createdAt >= from && l.createdAt <= to);
   const byUser = {};
   for (const u of db.users) byUser[u.id] = { email: u.email, rechargeFen: 0, spentFen: 0, balanceFen: Number(u.balanceFen || 0) };
   for (const l of rows) {
@@ -6145,8 +6404,8 @@ async function handleApi(req, res, url) {
     'POST /api/admin/apps/visibility': async () => handleAdminAppVisibility(req, res, await bodyFor()),
     'POST /api/admin/apps/note': async () => handleAdminAppNote(req, res, await bodyFor()),
     'GET /api/admin/users': () => handleAdminList(req, res, url, 'users'),
-    'GET /api/admin/orders': () => handleAdminList(req, res, url, 'orders'),
-    'GET /api/admin/ledger': () => handleAdminList(req, res, url, 'ledger'),
+    'GET /api/admin/orders': () => handleAdminOrdersList(req, res, url),
+    'GET /api/admin/ledger': () => handleAdminLedgerList(req, res, url),
     'GET /api/admin/audit': () => handleAdminList(req, res, url, 'audit'),
     'GET /api/admin/visitors': () => handleAdminVisitors(req, res, url),
     'POST /api/admin/visitor/delete': async () => handleAdminDeleteVisitor(req, res, await bodyFor()),
@@ -6155,6 +6414,8 @@ async function handleApi(req, res, url) {
     'POST /api/admin/order/confirm': async () => handleAdminOrder(req, res, await bodyFor(), 'confirm'),
     'POST /api/admin/order/reject': async () => handleAdminOrder(req, res, await bodyFor(), 'reject'),
     'POST /api/admin/order/delete': async () => handleAdminDeleteOrder(req, res, await bodyFor()),
+    'POST /api/admin/orders/delete': async () => handleAdminDeleteOrders(req, res, await bodyFor()),
+    'POST /api/admin/ledger/delete': async () => handleAdminDeleteLedger(req, res, await bodyFor()),
     'POST /api/admin/user/suspend': async () => handleAdminUser(req, res, await bodyFor(), 'suspend'),
     'POST /api/admin/user/activate': async () => handleAdminUser(req, res, await bodyFor(), 'activate'),
     'POST /api/admin/user/adjust': async () => handleAdminUser(req, res, await bodyFor(), 'adjust'),

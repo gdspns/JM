@@ -71,11 +71,11 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 防撞单：每笔订单先按汇率把充值金额换算成 2 位小数的币额（XX.XX），再在小数点后第 2 位随机加 0.01~0.09 个币（如 5.00 TRX → 5.07 TRX、1.38 USDT → 1.42 USDT），对应人民币参考金额按「币额 × 汇率」折算并展示；同时避开 48 小时内同方式未完成订单已占用的金额；用户余额仍按订单原人民币金额（`amountFen`）入账。
 - 手续费：后台不配置手续费。用户收银台显示的实际提币数量为**未加手续费的实际到账数量**（即应付币额），复制金额也复制到账数量；提币时的网络手续费在**币安购买与提币教程**中说明（TRC20 约 `2 USDT`、BEP20 约 `0.01 USDT`，教程会给出「实际到账 + 手续费」的提币填写数量）。**TRX** 的网络费由波场从付款方钱包余额自动扣除，收款方全额到账，用户按应付 TRX 数量转账即可（钱包内需额外保留少量 TRX 作网络费，教程中会提示）。二维码下方的**币安购买与提币教程**按当前订单金额动态生成（5 步，含网络与手续费说明），支持中/英文。
 - 链上校验：TRON 走 TronGrid（TRX `TransferContract` 金额按 SUN 校验；TRC20 校验合约 `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`、收款地址与 `value`）；BSC 走 JSON-RPC `eth_blockNumber` + `eth_getLogs` 扫 USDT 合约 `0x55d398326f99059fF775485246999027B3197955` 的 Transfer 事件，默认 12 个确认、区块游标断点续扫。到账金额必须与订单应付币额完全一致才入账，同一笔链上交易不可重复入账。
-- 自动到账：后台每 15 秒轮询 48 小时内待支付的虚拟币订单；用户收银台每 5 秒查询一次；后台「充值订单」可「链上查单 / 确认到账 / 拒绝 / 删除」，确认前也会先查链上；删除未完成订单前先查链上，已到账则入账并拒绝删除（409）。
+- 自动到账：后台每 15 秒轮询 48 小时内待支付的虚拟币订单；用户收银台每 5 秒查询一次；后台「充值订单」可「链上查单 / 确认到账 / 拒绝 / 删除」，确认前也会先查链上；管理员删除订单（含已到账的测试订单）为软删除（记录保留用于审计，列表/用户端/收入统计/导出均排除，不改变用户余额与充值流水），待处理订单删除前仍先核对支付状态（虚拟币查链、支付宝查单/关单）。
 - 后台「邮件与支付 → 虚拟币收款」支持三种方式独立开关、收款地址校验（TRON `T` 开头 34 位 / BSC `0x` 开头 40 位十六进制）、汇率模式（实时/手动）、兜底汇率、TronGrid API Key（可选，不回显）、BSC RPC 节点（可选，需 https）、「刷新币安汇率」与「用最后一次实时汇率填入兜底汇率」；不提供手续费配置项。
 
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情，状态列在「正常/停用」标签后显示「在线/离线」标签，在线按前台 30 秒心跳、90 秒内有活动判定，悬停可看最后活跃时间，列表每 15 秒自动刷新在线标签）、充值订单与支付宝查单/虚拟币链上查单、流水对账与 CSV 导出、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+`/admin.html` 提供总览、用户管理（创建/启停/调额/重置密码/详情，状态列在「正常/停用」标签后显示「在线/离线」标签，在线按前台 30 秒心跳、90 秒内有活动判定，悬停可看最后活跃时间，列表每 15 秒自动刷新在线标签）、充值订单（支付宝查单/虚拟币链上查单、单选/多选批量删除、今日/本月/今年/总收入卡片与自定义日期范围查看，已删除订单不计入）、流水对账（单选/多选批量删除、今日/本月/今年/总计的 PingMe 原价成本/用户消费/网站收益统计与用户总剩余余额，支持自定义日期筛选与 CSV 导出，已删除流水不计入）、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
 
 访客记录由前台公开页的 `assets/visitor-track.js` 采集（访问/心跳/离开事件上报 `POST /api/track`），后台不记录；IP 优先取 Cloudflare `CF-Connecting-IP`，地区优先用 `CF-IPCountry` 并异步补全，停留时间按心跳累计，最多保留 3000 条会话记录。后台顶部「自动刷新」按钮可开关定时刷新（10/30/60 秒），访客记录页开启时只增量刷新列表，不打断操作。
 
@@ -224,7 +224,8 @@ server {
 - `POST /api/admin/order/query`（支付宝官方查单或虚拟币链上查单，body `{orderId}`，返回 `paid/tradeStatus/order/crypto`）
 - `POST /api/admin/crypto/rate`（立即刷新币安实时汇率 USDT/CNY 与 TRX/USDT，写入 `jm_settings.cryptoLastRates` 并返回 `rates` 与 `crypto` 状态；失败返回 502 `crypto_rate_failed`）
 - `POST /api/admin/settings` 支持 `crypto` 字段（三种方式各自 `enabled/address/rateMode/manualRate/fee/apiKey/rpcUrl`；`trx` 的 `fee` 会被忽略并固定存为 `0`；API Key 留空保留、`clearApiKey: true` 清除；`cryptoRateFill: true` 仅按最后一次实时汇率填入空的兜底汇率）
-- `POST /api/admin/order/delete`（管理员删除未完成订单；用户端订单列表同步移除，用户再点旧订单会提示已失效并刷新，无法继续付款）
+- `POST /api/admin/order/delete`（兼容旧接口，管理员删除单条订单，body `{orderId}`）、`POST /api/admin/orders/delete`（管理员单选/多选批量删除订单，body `{orderIds:[...]}`，单次最多 500 条；允许删除已到账的测试订单，软删除标记 `deleted/deletedAt/deletedBy`，不再展示且不计入收入统计/对账导出，不改变用户余额与充值流水；待处理订单删除前先核对支付状态）、`POST /api/admin/ledger/delete`（管理员单选/多选删除流水对账记录，body `{ids:[...]}`，软删除标记，仅从流水列表/统计/CSV 导出排除，不改变用户余额与短信扣费状态）
+- `GET /api/admin/orders?from=&to=&limit=`（返回未删除订单列表与 `stats`：`today/month/year/total/range` 各含 `{fen,text,count}`，按已到账且未删除订单的 `paidAt||createdAt` 统计，`from/to` 为北京时间 `YYYY-MM-DD`）、`GET /api/admin/ledger?from=&to=&limit=`（返回未删除流水列表与 `stats`：`today/month/year/total/range` 各含 `consumedFen/consumedText/costFen/costText/profitFen/profitText/count`，另有 `userBalanceFen/userBalanceText` 与 `deletedExcluded`；PingMe 原价成本按每条短信所属号码首条/后续原价或订阅月租原价 × 当前美元汇率估算，网站收益 = 用户消费（短信+订阅扣费）− 原价成本）
 - `POST /api/admin/alipay/test`（实际调用支付宝网关校验签名：返回 `valid`/`key_mismatch`、网关原文，以及由已存应用私钥推导出的应用公钥 `derivedPublicKey`，用于核对开放平台登记的应用公钥；后台「邮件与支付」页面已提供「验证签名」按钮）
 - `POST /api/admin/user/create`、`/user/reset-password`、`/user/suspend`、`/user/activate`、`/user/adjust`
 - `GET /api/admin/user/detail?userId=...`
