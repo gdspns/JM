@@ -77,9 +77,9 @@
     if (s === 'rejected' || s === 'suspended' || s === 'arrears') return tag(s === 'rejected' ? '已拒绝' : s === 'suspended' ? '已停用' : '欠费', 'bad');
     return tag(s || '—');
   }
-  /** 用户在线状态标签：紧跟在账号状态标签后面显示，在线为绿色，离线为灰色（悬停可见最后活跃时间） */
+  /** 用户在线状态标签：紧跟在账号状态标签后面显示，在线为绿色，离线为灰色（悬停可见最后在线时间，退出/重启后仍保留） */
   function presenceTag(online, lastSeenText) {
-    const title = lastSeenText ? '最后活跃：' + lastSeenText : (online ? '当前在线' : '暂未检测到活跃');
+    const title = lastSeenText ? '最后在线：' + lastSeenText : (online ? '当前在线' : '暂无在线记录');
     return online
       ? `<span class="tag ok" title="${esc(title)}">在线</span>`
       : `<span class="tag" title="${esc(title)}">离线</span>`;
@@ -1017,7 +1017,7 @@
       const pr = d.presence || {};
       const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
       openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
-        <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)} ${presenceTag(pr.online, pr.lastSeenText)}${pr.lastSeenText ? '（最后活跃：' + esc(pr.lastSeenText) + '）' : ''}　注册：${fmtTime(u.createdAt)}</p>
+        <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)} ${presenceTag(pr.online, pr.lastSeenText)}${pr.lastSeenText ? '（最后在线：' + esc(pr.lastSeenText) + '）' : ''}　注册：${fmtTime(u.createdAt)}</p>
         ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${esc(userNumberState(n))}</td></tr>`).join(''), ['平台', '号码', '状态'])}
         ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
         ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);

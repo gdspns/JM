@@ -89,26 +89,60 @@ const CONFIG = {
 
 const SESSION_COOKIE = 'jm_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/* 用户在线状态：仅存内存（最近活跃时间），心跳每 30 秒一次，90 秒内有活动视为在线 */
+/* 用户在线状态：内存记录最近活跃（心跳每 30 秒一次，90 秒内有活动视为在线）；最后活跃时间另存用户记录 lastSeenAt，离线/退出/重启后仍可显示 */
 const PRESENCE_ONLINE_MS = 90 * 1000;
-const presenceLastSeen = new Map(); // userId -> 最近活跃毫秒
+const PRESENCE_PERSIST_MS = 2 * 60 * 1000; // 最后活跃时间写库节流：同一用户最多每 2 分钟写一次
+const presenceLastSeen = new Map(); // userId -> 最近活跃毫秒（内存，判断在线）
+const presencePersistAt = new Map(); // userId -> 最近写库毫秒（节流用）
+function persistUserLastSeen(userId, at) {
+  const id = String(userId || '');
+  const t = Number(at) || 0;
+  if (!id || !t) return;
+  const u = (db.users || []).find((x) => x && x.id === id);
+  if (!u || Number(u.lastSeenAt || 0) >= t) return;
+  try {
+    mutate((s) => {
+      const hit = (s.users || []).find((x) => x && x.id === id);
+      if (hit && Number(hit.lastSeenAt || 0) < t) hit.lastSeenAt = t;
+    });
+    presencePersistAt.set(id, Date.now());
+  } catch (err) {
+    console.warn('[presence] 保存最后在线时间失败：', err && err.message ? err.message : err);
+  }
+}
 function markUserPresence(userId) {
   if (!userId) return;
+  const id = String(userId);
   const now = Date.now();
-  presenceLastSeen.set(String(userId), now);
+  presenceLastSeen.set(id, now);
+  const u = (db.users || []).find((x) => x && x.id === id);
+  const persisted = Number((u && u.lastSeenAt) || 0);
+  if (now - persisted >= PRESENCE_PERSIST_MS) persistUserLastSeen(id, now);
   if (presenceLastSeen.size > 20000) {
     for (const [k, v] of presenceLastSeen) if (now - Number(v || 0) > PRESENCE_ONLINE_MS * 10) presenceLastSeen.delete(k);
   }
 }
 function userPresence(userId) {
-  const t = Number(presenceLastSeen.get(String(userId || '')) || 0);
-  const online = t > 0 && Date.now() - t <= PRESENCE_ONLINE_MS;
-  return { online, lastSeenAt: t, lastSeenText: t ? formatDateTimeCN(t) : '' };
+  const id = String(userId || '');
+  const mem = Number(presenceLastSeen.get(id) || 0);
+  const u = (db.users || []).find((x) => x && x.id === id);
+  const persisted = Number((u && u.lastSeenAt) || 0);
+  const last = Math.max(mem, persisted);
+  const online = mem > 0 && Date.now() - mem <= PRESENCE_ONLINE_MS;
+  return { online, lastSeenAt: last, lastSeenText: last ? formatDateTimeCN(last) : '' };
+}
+/** 结束在线状态（登出/停用/重置密码）：先把最后活跃时间落库，再清内存在线标记 */
+function clearUserPresence(userId) {
+  const id = String(userId || '');
+  if (!id) return;
+  const t = Number(presenceLastSeen.get(id) || 0);
+  if (t > 0) persistUserLastSeen(id, t);
+  presenceLastSeen.delete(id);
 }
 function clearPresenceIfNoSessions(userId) {
   if (!userId) return;
   const still = Object.values(db.sessions || {}).some((sess) => sess && sess.userId === userId);
-  if (!still) presenceLastSeen.delete(String(userId));
+  if (!still) clearUserPresence(userId);
 }
 const ADMIN_SESSION_COOKIE = 'jm_admin_session';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -923,7 +957,7 @@ async function handleResetPassword(req, res) {
     userId = u.id;
     for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
   });
-  presenceLastSeen.delete(String(userId));
+  clearUserPresence(userId);
   audit(userId, 'reset_password', '通过邮箱重置密码', req);
   sendJson(res, 200, { ok: true });
 }
@@ -3098,7 +3132,7 @@ function handleAdminUser(req, res, body, action) {
       const u = s.users.find((x) => x.id === user.id);
       u.status = action === 'suspend' ? 'suspended' : 'active';
     });
-    if (action === 'suspend') presenceLastSeen.delete(String(user.id));
+    if (action === 'suspend') clearUserPresence(user.id);
   } else if (action === 'adjust') {
     const delta = Math.round(Number(body.amountFen));
     if (!Number.isFinite(delta) || delta === 0) throw new ApiError(400, 'invalid_amount', '调整金额不能为 0');
@@ -3838,7 +3872,7 @@ async function handleAdminUserResetPassword(req, res, body) {
     u.passSalt = salt; u.passHash = hash;
     for (const [k, sess] of Object.entries(s.sessions)) if (sess.userId === u.id) delete s.sessions[k];
   });
-  presenceLastSeen.delete(String(user.id));
+  clearUserPresence(user.id);
   audit(user.id, 'admin_reset_password', '管理员重置密码', req);
   let mailSent = false;
   if (body.notify !== false) {
