@@ -1001,6 +1001,7 @@
     if (n.to !== null) {
       if (n.releasedReason === 'validity_expired') return '已释放（到期自动释放）';
       if (n.releasedReason === 'idle_timeout') return '已释放（超时未订阅自动释放）';
+      if (n.releasedReason === 'upstream_gone') return '已释放（上游已失效）';
       return '已释放';
     }
     if (n.channel !== 'web') return '持有中';

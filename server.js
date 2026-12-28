@@ -4327,6 +4327,47 @@ function sweepWebNumbersLifecycle() {
   sweepExpiredWebNumbers();
   sweepIdleUnsubscribedWebNumbers();
 }
+/**
+ * 接口通道（US/GB 第三方 API 号）与上游持有列表对账：
+ * 这类号码由 PingMe 上游管理，可能已在上游自动失效/被释放，但本地记录若一直没人再请求「我的号码」就会残留「持有中」。
+ * 每 5 分钟（以及服务启动时）拉一次 getNumberList，把上游已不存在的本地活跃 API 号码按 syncOwnedNumbers 的 10 分钟宽限关闭。
+ */
+const API_NUMBER_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+let apiNumberSyncTimer = null;
+let apiNumberSyncRunning = false;
+let apiNumberSyncLastAt = 0;
+async function syncApiNumbersFromUpstream(opts) {
+  const force = !!(opts && opts.force);
+  if (apiNumberSyncRunning || !pingmeConfigured()) return 0;
+  const now = Date.now();
+  if (!force && now - apiNumberSyncLastAt < API_NUMBER_SYNC_INTERVAL_MS) return 0;
+  const active = db.numbers.filter((n) => n && n.to === null && n.channel !== 'web');
+  if (!active.length) return 0;
+  apiNumberSyncRunning = true;
+  apiNumberSyncLastAt = now;
+  try {
+    const result = await pingmeRequest('/thirdparty/getNumberList', { method: 'GET', query: { userId: CONFIG.pingme.userId } });
+    syncOwnedNumbers(normalizeNumberList(result), '');
+    const closed = [];
+    for (const a of active) {
+      const cur = db.numbers.find((x) => x.id === a.id);
+      if (cur && cur.to !== null) closed.push(cur);
+    }
+    for (const c of closed) {
+      audit(c.ownerId, 'api_number_upstream_gone', `接口通道号码 ${c.phone} / ${c.app || ''} 已不在上游持有列表，自动释放本地记录`);
+    }
+    return closed.length;
+  } catch (err) {
+    console.warn('[api-number-sync] 同步上游号码列表失败：', err && err.message ? err.message : err);
+    return 0;
+  } finally { apiNumberSyncRunning = false; }
+}
+function initApiNumberReconciler() {
+  syncApiNumbersFromUpstream({ force: true }).catch(() => {});
+  if (apiNumberSyncTimer) return;
+  apiNumberSyncTimer = setInterval(() => { syncApiNumbersFromUpstream().catch(() => {}); }, API_NUMBER_SYNC_INTERVAL_MS);
+  if (apiNumberSyncTimer.unref) apiNumberSyncTimer.unref();
+}
 const WEB_NUMBER_EXPIRY_TICK_MS = 60 * 1000;
 let webNumberExpiryTimer = null;
 /** 定时清理网页端号码：服务启动先跑一次，此后每分钟一次（到期未订阅号 + 闲置未订阅且无短信号） */
@@ -4859,7 +4900,11 @@ function syncOwnedNumbers(upstreamNumbers, appFilter) {
       if (scope && String(rec.app || '').toLowerCase() !== scope) continue;
       if (present.has(rec.phone)) { rec.seenAt = now; continue; }
       const lastSeen = Number(rec.seenAt || rec.from || 0);
-      if (!lastSeen || now - lastSeen >= GRACE) rec.to = now;
+      if (!lastSeen || now - lastSeen >= GRACE) {
+        rec.to = now;
+        if (!rec.releasedReason) rec.releasedReason = 'upstream_gone';
+        if (!rec.releasedAt) rec.releasedAt = now;
+      }
     }
   });
 }
@@ -6577,6 +6622,7 @@ function listenOn(port, attempt) {
     initPingmeWebKeepAlive();
     initPingmeWebSmsPoller();
     initWebNumberExpirySweeper();
+    initApiNumberReconciler();
   });
 }
 ensureAdminSeed();
