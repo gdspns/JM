@@ -245,6 +245,7 @@
       appsCount: '共 {total} 个项目，已显示 {shown} 个',
       appsMatch: '匹配到 {n} 个项目',
       appsSearchEmpty: '没有匹配的项目，换个关键词试试',
+      appsMoreInMenu: '还有 {n} 个项目，输入关键词筛选',
       btnMoreApps: '显示更多',
       rawFallback: '查看接口原始返回',
       ncBody: '服务暂未完成配置，请联系管理员处理。',
@@ -584,6 +585,7 @@
       appsCount: '{total} projects, showing {shown}',
       appsMatch: '{n} projects matched',
       appsSearchEmpty: 'No matching project. Try another keyword.',
+      appsMoreInMenu: '{n} more projects — keep typing to filter',
       btnMoreApps: 'Show more',
       rawFallback: 'Show raw API response',
       ncBody: 'The service is not configured yet. Please contact the administrator.',
@@ -1531,6 +1533,128 @@
     return v;
   }
 
+  /* ---------- 项目/应用输入联想与自定义下拉（替代原生 datalist，背景与滚动条跟随站点深色主题） ---------- */
+  function appMenuRows(filter) {
+    const list = (state.apps || []).slice();
+    const q = String(filter || '').trim().toLowerCase();
+    if (!q) return list;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return list.filter((a) => {
+      const hay = appSearchText(a);
+      return tokens.every((tk) => hay.indexOf(tk) > -1);
+    });
+  }
+  function appMenuHtml(filter, selectedApp) {
+    const rows = appMenuRows(filter);
+    if (!rows.length) return '<div class="h-combo-empty">' + esc(t('appsSearchEmpty')) + '</div>';
+    const max = 200;
+    const shown = rows.slice(0, max);
+    const rawSel = String(selectedApp || '').trim();
+    const cur = String(resolveAppInput(rawSel) || rawSel).toLowerCase();
+    let html = shown.map((a) => {
+      const app = String(a.app || '');
+      const val = appInputLabel(app);
+      const zh = appZh(app, a.name);
+      const desc = val !== app ? zh : (zh === app ? app : zh + ' · ' + app);
+      const sel = app.toLowerCase() === cur;
+      return '<button class="h-combo-item h-combo-item-app' + (sel ? ' is-selected' : '') + '" type="button" tabindex="-1" role="option" aria-selected="' + (sel ? 'true' : 'false') + '" data-action="app-pick" data-app="' + esc(app) + '">' +
+        '<span>' + esc(val) + '</span><small>' + esc(desc) + '</small></button>';
+    }).join('');
+    if (rows.length > shown.length) html += '<div class="h-combo-empty">' + esc(t('appsMoreInMenu', { n: rows.length - shown.length })) + '</div>';
+    return html;
+  }
+  function positionAppMenu() {
+    const menu = $('#appMenu');
+    const input = $('#lockApp');
+    if (!menu || !input || menu.hidden) return;
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const above = r.top;
+    menu.classList.toggle('is-up', below < 240 && above > below);
+  }
+  function paintAppMenu(filter, selectedApp) {
+    const menu = $('#appMenu');
+    if (!menu) return;
+    menu.innerHTML = appMenuHtml(typeof filter === 'string' ? filter : '', selectedApp);
+    positionAppMenu();
+  }
+  function openAppMenu(focusInput, showAll) {
+    state.appOpen = true;
+    state.appMenuAll = !!showAll;
+    const combo = $('#appCombo');
+    const menu = $('#appMenu');
+    const input = $('#lockApp');
+    if (combo) combo.classList.add('is-open');
+    if (menu) menu.hidden = false;
+    if (input) {
+      input.setAttribute('aria-expanded', 'true');
+      if (focusInput) input.focus();
+    }
+    const filter = showAll ? '' : (input ? String(input.value || '').trim() : '');
+    paintAppMenu(filter, state.lastApp || resolveQuoteApp(filter));
+  }
+  function closeAppMenu() {
+    if (!state.appOpen) return;
+    state.appOpen = false;
+    state.appMenuAll = false;
+    const combo = $('#appCombo');
+    const menu = $('#appMenu');
+    const input = $('#lockApp');
+    if (combo) combo.classList.remove('is-open');
+    if (menu) menu.hidden = true;
+    if (input) input.setAttribute('aria-expanded', 'false');
+  }
+  function moveAppActive(delta) {
+    const menu = $('#appMenu');
+    if (!menu) return;
+    const items = $$('.h-combo-item', menu);
+    if (!items.length) return;
+    let idx = -1;
+    items.forEach((el, i) => { if (el.classList.contains('is-active')) idx = i; });
+    if (idx < 0) idx = delta > 0 ? 0 : items.length - 1;
+    else idx = Math.max(0, Math.min(items.length - 1, idx + delta));
+    items.forEach((el, i) => el.classList.toggle('is-active', i === idx));
+    if (items[idx].scrollIntoView) items[idx].scrollIntoView({ block: 'nearest' });
+  }
+  function applyAppSelection(value) {
+    const raw = String(value || '').trim();
+    const resolved = resolveAppInput(raw);
+    state.lastApp = resolved || raw;
+    const input = $('#lockApp');
+    const label = resolved ? appInputLabel(resolved) : raw;
+    if (input && label && input.value.trim() !== label) input.value = label;
+    const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === String(resolved || '').toLowerCase());
+    if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
+      state.lastCountry = 'GB';
+      state.countryText = '';
+      const countryInput = $('#lockCountryInput');
+      if (countryInput) countryInput.value = countryLabel('GB');
+      refreshReuseSlot();
+    }
+    updateAppNote();
+    ensureQuote(false);
+  }
+  function pickApp(appKey) {
+    const key = String(appKey || '').trim();
+    if (!key) return;
+    state.appOpen = false;
+    state.appMenuAll = false;
+    const combo = $('#appCombo');
+    const menu = $('#appMenu');
+    const input = $('#lockApp');
+    if (combo) combo.classList.remove('is-open');
+    if (menu) menu.hidden = true;
+    if (input) {
+      input.value = appInputLabel(key);
+      input.setAttribute('aria-expanded', 'false');
+    }
+    applyAppSelection(key);
+  }
+  function toggleAppMenu() {
+    if (state.appOpen) closeAppMenu();
+    else openAppMenu(true, true);
+  }
+
   /* ------------------------------------------------------------------ *
    * 状态
    * ------------------------------------------------------------------ */
@@ -1571,6 +1695,8 @@
     lastCountry: 'US',
     countryText: '',
     countryOpen: false,
+    appOpen: false,
+    appMenuAll: false,
     countries: null,
     appNotes: {},
     lastReuse: '',
@@ -3034,13 +3160,6 @@
   }
 
   function viewGet() {
-    const options = (state.apps || []).map((a) => {
-      const label = appZh(a.app, a.name);
-      const val = appInputLabel(a.app);
-      const desc = val !== a.app ? label : (label === a.app ? a.app : label + ' · ' + a.app);
-      return '<option value="' + esc(val) + '" label="' + esc(desc) + '"></option>';
-    }).join('');
-
     let resultHtml = '';
     if (state.lockError) {
       resultHtml += '<div class="h-error show" style="margin-top:16px" role="alert">' + esc(state.lockError) + '</div>';
@@ -3118,6 +3237,18 @@
       : countryLabel(activeCountry || 'US');
     const countryInvalid = !!(String(countryText || '').trim() && !activeCountry);
     const appNote = appNoteText(state.lastApp);
+    const appField =
+      '<div class="h-field">' +
+        '<label for="lockApp">' + esc(t('labelApp')) + '</label>' +
+        '<div class="h-combo' + (state.appOpen ? ' is-open' : '') + '" id="appCombo">' +
+          '<input id="lockApp" name="app" type="text" maxlength="64" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="' + (state.appOpen ? 'true' : 'false') + '" aria-controls="appMenu" placeholder="' + esc(t('phApp')) + '" value="' + esc(appInputLabel(state.lastApp)) + '" required>' +
+          '<button class="h-combo-toggle" id="appComboToggle" type="button" tabindex="-1" data-action="app-toggle" aria-label="' + esc(t('labelApp')) + '">' + ICON_CHEVRON + '</button>' +
+          '<div class="h-combo-menu" id="appMenu" role="listbox" aria-label="' + esc(t('labelApp')) + '"' + (state.appOpen ? '' : ' hidden') + '>' +
+            (state.appOpen ? appMenuHtml('', state.lastApp) : '') +
+          '</div>' +
+        '</div>' +
+        '<span class="h-hint">' + esc(t('appHint')) + '</span>' +
+      '</div>';
     const countryField =
       '<div class="h-field">' +
         '<label for="lockCountryInput">' + esc(t('labelCountry')) + '</label>' +
@@ -3134,12 +3265,7 @@
     return '' +
       '<p class="h-panel-desc">' + esc(t('getDesc')) + '</p>' +
       '<form class="lock-form" id="lockForm" novalidate>' +
-        '<div class="h-field">' +
-          '<label for="lockApp">' + esc(t('labelApp')) + '</label>' +
-          '<input id="lockApp" name="app" type="text" list="appOptions" maxlength="64" autocomplete="off" placeholder="' + esc(t('phApp')) + '" value="' + esc(appInputLabel(state.lastApp)) + '" required>' +
-          '<datalist id="appOptions">' + options + '</datalist>' +
-          '<span class="h-hint">' + esc(t('appHint')) + '</span>' +
-        '</div>' +
+        appField +
         countryField +
         '<div id="reuseSlot" class="h-field-slot">' + (activeCountry ? reuseFieldHtml(webCountry) : '') + '</div>' +
         '<button class="h-btn h-submit" id="lockSubmit" type="submit"' + (state.lockBusy ? ' disabled' : '') + '>' + esc(state.lockBusy ? t('btnLocking') : t('btnLock')) + '</button>' +
@@ -3702,6 +3828,8 @@
 
   function switchTab(tab) {
     state.countryOpen = false;
+    state.appOpen = false;
+    state.appMenuAll = false;
     if (tab !== 'get' && !state.lastCountry) {
       state.lastCountry = 'US';
       state.countryText = '';
@@ -4511,6 +4639,10 @@
           if (!state.countryOpen) openCountryMenu(false);
           return;
         }
+        if (e.target && e.target.id === 'lockApp') {
+          if (!state.appOpen) openAppMenu(false, true);
+          return;
+        }
         const btn = e.target.closest('[data-action]');
         if (!btn) return;
         const action = btn.dataset.action;
@@ -4651,6 +4783,8 @@
         }
         if (action === 'country-toggle') { toggleCountryMenu(); return; }
         if (action === 'country-pick') { pickCountry(btn.dataset.code || ''); return; }
+        if (action === 'app-toggle') { toggleAppMenu(); return; }
+        if (action === 'app-pick') { pickApp(btn.dataset.app || ''); return; }
         if (action === 'sub' || action === 'unsub') {
           handleSubAction(action, btn.dataset.app || '', btn.dataset.number || '');
         }
@@ -4658,7 +4792,7 @@
       // 点国家下拉的箭头/选项时保持输入框焦点（preventDefault 阻止失焦）
       panel.addEventListener('mousedown', (e) => {
         const tgt = e.target;
-        if (tgt && tgt.closest && (tgt.closest('#countryComboToggle') || tgt.closest('.h-combo-item'))) e.preventDefault();
+        if (tgt && tgt.closest && (tgt.closest('#countryComboToggle') || tgt.closest('#appComboToggle') || tgt.closest('.h-combo-item'))) e.preventDefault();
       });
       panel.addEventListener('submit', (e) => {
         if (e.target && e.target.id === 'lockForm') submitLock(e);
@@ -4673,6 +4807,9 @@
         }
         if (e.target && e.target.id === 'lockApp') {
           state.lastApp = e.target.value.trim();
+          state.appMenuAll = false;
+          if (!state.appOpen) openAppMenu(false, false);
+          else paintAppMenu(e.target.value.trim(), resolveQuoteApp(state.lastApp || ''));
           updateAppNote();
           ensureQuote(false);
           return;
@@ -4687,30 +4824,30 @@
         state.appsLimit = 120;
         renderAppsGrid();
       });
-      // 选了带「推荐英国 +44」标注的项目（如 chatgpt）时自动切到英国
       panel.addEventListener('change', (e) => {
         if (!e.target) return;
         if (e.target.id !== 'lockApp') return;
-        const resolved = resolveAppInput(e.target.value);
-        state.lastApp = resolved;
-        if (resolved && appInputLabel(resolved) !== e.target.value.trim()) e.target.value = appInputLabel(resolved);
-        const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
-        if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
-          state.lastCountry = 'GB';
-          state.countryText = '';
-          const countryInput = $('#lockCountryInput');
-          if (countryInput) countryInput.value = countryLabel('GB');
-          refreshReuseSlot();
-        }
-        updateAppNote();
-        ensureQuote(false);
+        closeAppMenu();
+        applyAppSelection(e.target.value);
       });
       panel.addEventListener('focusin', (e) => {
         if (!e.target || e.target.id !== 'lockCountryInput') return;
         if (!state.countryOpen) openCountryMenu(false);
       });
       panel.addEventListener('focusout', (e) => {
-        if (!e.target || e.target.id !== 'lockCountryInput') return;
+        if (!e.target) return;
+        if (e.target.id === 'lockApp') {
+          setTimeout(() => {
+            if (state.tab !== 'get' || state.lockBusy) return;
+            const combo = $('#appCombo');
+            if (combo && document.activeElement && combo.contains(document.activeElement)) return;
+            closeAppMenu();
+            const input = $('#lockApp');
+            if (input) applyAppSelection(input.value);
+          }, 120);
+          return;
+        }
+        if (e.target.id !== 'lockCountryInput') return;
         setTimeout(() => {
           if (state.tab !== 'get' || state.lockBusy) return;
           const combo = $('#countryCombo');
@@ -4720,6 +4857,21 @@
       });
       panel.addEventListener('keydown', (e) => {
         const tgt = e.target;
+        if (tgt && tgt.id === 'lockApp') {
+          if (e.key === 'ArrowDown') { e.preventDefault(); if (!state.appOpen) openAppMenu(false, true); moveAppActive(1); return; }
+          if (e.key === 'ArrowUp') { e.preventDefault(); if (!state.appOpen) openAppMenu(false, true); moveAppActive(-1); return; }
+          if (e.key === 'Escape') { if (state.appOpen) { e.preventDefault(); closeAppMenu(); } return; }
+          if (e.key === 'Enter') {
+            if (state.appOpen) {
+              const menu = $('#appMenu');
+              const active = menu ? menu.querySelector('.h-combo-item.is-active') : null;
+              if (active) { e.preventDefault(); pickApp(active.dataset.app || ''); return; }
+              closeAppMenu();
+            }
+            return;
+          }
+          return;
+        }
         if (tgt && tgt.id === 'lockCountryInput') {
           if (e.key === 'ArrowDown') { e.preventDefault(); if (!state.countryOpen) openCountryMenu(false); moveCountryActive(1); return; }
           if (e.key === 'ArrowUp') { e.preventDefault(); if (!state.countryOpen) openCountryMenu(false); moveCountryActive(-1); return; }
@@ -4743,8 +4895,21 @@
           openDrawer(tgt.dataset.key || '');
         }
       });
-      // 点击国家/地区选择框外部时收起列表并规范输入
+      // 点击选择框外部时收起项目/国家列表并规范输入
       document.addEventListener('mousedown', (e) => {
+        if (state.appOpen) {
+          const appCombo = $('#appCombo');
+          if (!(appCombo && e.target && appCombo.contains(e.target))) {
+            closeAppMenu();
+            if (state.tab === 'get' && !state.lockBusy) {
+              setTimeout(() => {
+                if (state.tab !== 'get' || state.lockBusy) return;
+                const input = $('#lockApp');
+                if (input) applyAppSelection(input.value);
+              }, 0);
+            }
+          }
+        }
         if (!state.countryOpen) return;
         const combo = $('#countryCombo');
         if (combo && e.target && combo.contains(e.target)) return;
@@ -4758,6 +4923,7 @@
       });
       window.addEventListener('resize', () => {
         if (state.countryOpen) positionCountryMenu();
+        if (state.appOpen) positionAppMenu();
       });
     }
 
