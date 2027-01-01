@@ -3412,7 +3412,7 @@
     if (state.messagesError) body = errorBlock(state.messagesError, 'refresh-inbox') + rechargeHint;
     else if (state.messagesLoading && state.messages === null) body = loadingBlock();
     else if (!state.messages || !state.messages.length) body = emptyBlock('inboxEmptyTitle', '', 'refresh-inbox');
-    else body = '<div class="h-list">' + state.messages.map(viewMessageItem).join('') + '</div>' + rechargeHint;
+    else body = '<div class="h-list h-list-scroll">' + state.messages.map(viewMessageItem).join('') + '</div>' + rechargeHint;
     return toolbar + filterChip + body;
   }
 
