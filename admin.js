@@ -30,7 +30,7 @@
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
-    users: ['用户管理', '创建/删除账号、启停、调整余额、重置密码，按全部/有余额/无余额/已停用分类查看（在线状态每 15 秒自动刷新）'],
+    users: ['用户管理', '创建/删除账号、启停、调整余额，重置密码在用户详情内，按全部/有余额/无余额/已停用分类查看（在线状态每 15 秒自动刷新）'],
     orders: ['充值订单', '订单确认与支付宝官方查单，支持单选/多选删除与按日期统计收入（已删除不计入）'],
     ledger: ['流水对账', '消费与充值流水，支持单选/多选删除、导出 CSV 与日/月/年/总成本收益统计（已删除不计入）'],
     audit: ['审计日志', '关键操作记录'],
@@ -225,7 +225,6 @@
         ${u.status === 'active'
           ? `<button class="btn sm danger" data-action="user-suspend" data-id="${esc(u.id)}">停用</button>`
           : `<button class="btn sm" data-action="user-activate" data-id="${esc(u.id)}">启用</button>`}
-        <button class="btn sm" data-action="user-reset" data-id="${esc(u.id)}" data-email="${esc(u.email)}">重置密码</button>
         <button class="btn sm danger" data-action="user-delete" data-id="${esc(u.id)}" data-email="${esc(u.email)}" data-balance="${esc(yuan(u.balanceFen))}">删除</button>
       </td></tr>`).join('');
     const emptyText = flt === 'balance' ? '暂无有余额的用户' : flt === 'zero' ? '暂无无余额的用户' : flt === 'suspended' ? '暂无已停用的用户' : '暂无用户';
@@ -1032,6 +1031,7 @@
       const block = (title, rows, cols) => `<h3>${title}</h3><div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${cols.length}">${empty('无记录')}</td></tr>`}</tbody></table></div>`;
       openDrawer(`<div class="drawer-head"><h2>${esc(u.email)}</h2><button class="close-x" data-action="close-drawer">×</button></div>
         <p class="hint">ID：${esc(u.id)}　余额：${yuan(u.balanceFen)}　状态：${statusTag(u.status)} ${presenceTag(pr.online, pr.lastSeenText)}${pr.lastSeenText ? '（最后在线：' + esc(pr.lastSeenText) + '）' : ''}　注册：${fmtTime(u.createdAt)}</p>
+        <div class="toolbar" style="margin:4px 0 12px"><button class="btn sm" data-action="user-reset" data-id="${esc(u.id)}" data-email="${esc(u.email)}">重置密码</button></div>
         ${block('号码', d.numbers.map((n) => `<tr><td>${esc(n.app)}</td><td>${esc(n.number || n.phone || '')}</td><td>${esc(userNumberState(n))}</td></tr>`).join(''), ['平台', '号码', '状态'])}
         ${block('订单', d.orders.map((o) => `<tr><td>${esc(o.id)}</td><td>${yuan(o.amountFen)}</td><td>${esc(o.method)}</td><td>${statusTag(o.status)}</td></tr>`).join(''), ['订单', '金额', '方式', '状态'])}
         ${block('流水', d.ledger.map((l) => `<tr><td>${esc(l.type)}</td><td>${yuan(l.amountFen)}</td><td>${esc(l.note || '')}</td><td>${fmtTime(l.createdAt)}</td></tr>`).join(''), ['类型', '金额', '备注', '时间'])}`);
