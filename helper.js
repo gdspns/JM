@@ -1482,21 +1482,37 @@
     return appZh(k, hit ? hit.name : '');
   }
 
+  // 项目在获取号码输入框里的显示写法：openai 上游名为 openai/codex，前台显示为 codex/openai，用户搜 codex 或 openai 都能命中
+  const APP_INPUT_ALIAS = { openai: 'codex/openai' };
+  function appInputLabel(app) {
+    const k = String(app || '').trim().toLowerCase();
+    return APP_INPUT_ALIAS[k] || String(app || '');
+  }
+
   function appSearchText(a) {
     const name = String(a.name || '').toLowerCase();
     const parts = name.split(/[\/|,()\s]+/).filter(Boolean);
     const kw = String(a.keyword || '').toLowerCase();
-    return (String(a.app || '') + ' ' + name + ' ' + parts.join(' ') + ' ' + kw + ' ' + appZh(a.app, a.name)).toLowerCase();
+    return (String(a.app || '') + ' ' + name + ' ' + parts.join(' ') + ' ' + kw + ' ' + appInputLabel(a.app) + ' ' + appZh(a.app, a.name)).toLowerCase();
   }
 
-  // 用户可能直接输入中文名（如“京东”）或上游显示名里的别名（如 codex → openai），提交前换算回 app 标识
+  // 用户可能直接输入中文名（如“京东”）或上游显示名里的别名（如 codex / codex/openai → openai），提交前换算回 app 标识
   function resolveAppInput(value) {
     const v = String(value || '').trim();
     if (!v) return '';
     const vl = v.toLowerCase();
+    const slashNorm = vl.replace(/\s*\/\s*/g, '/');
     const list = state.apps || [];
     const exact = list.find((a) => String(a.app || '').toLowerCase() === vl);
     if (exact) return exact.app;
+    // 输入框显示写法（codex/openai → openai），并兼容正反写法（openai/codex）
+    const slashTokens = (s) => String(s || '').toLowerCase().split(/[\/,|\s]+/).filter(Boolean).sort().join('/');
+    const aliasHit = list.find((a) => {
+      const al = appInputLabel(a.app).toLowerCase();
+      if (al === slashNorm) return true;
+      return slashNorm.indexOf('/') !== -1 && slashTokens(al) === slashTokens(slashNorm);
+    });
+    if (aliasHit) return aliasHit.app;
     const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === vl);
     if (zhHit) return zhHit.app;
     // 上游 keyword 别名（逗号分隔，如 openai 的 keyword 含 codex）
@@ -2802,6 +2818,8 @@
     const list = state.apps || [];
     const exact = list.find((a) => String(a.app || '').toLowerCase() === v.toLowerCase());
     if (exact) return exact.app;
+    const alias = resolveAppInput(v);
+    if (alias && alias !== v) return alias;
     const zhHit = list.find((a) => appZh(a.app, a.name).toLowerCase() === v.toLowerCase());
     return zhHit ? zhHit.app : v;
   }
@@ -3018,7 +3036,9 @@
   function viewGet() {
     const options = (state.apps || []).map((a) => {
       const label = appZh(a.app, a.name);
-      return '<option value="' + esc(a.app) + '" label="' + esc(label === a.app ? a.app : label + ' · ' + a.app) + '"></option>';
+      const val = appInputLabel(a.app);
+      const desc = val !== a.app ? label : (label === a.app ? a.app : label + ' · ' + a.app);
+      return '<option value="' + esc(val) + '" label="' + esc(desc) + '"></option>';
     }).join('');
 
     let resultHtml = '';
@@ -3116,7 +3136,7 @@
       '<form class="lock-form" id="lockForm" novalidate>' +
         '<div class="h-field">' +
           '<label for="lockApp">' + esc(t('labelApp')) + '</label>' +
-          '<input id="lockApp" name="app" type="text" list="appOptions" maxlength="64" autocomplete="off" placeholder="' + esc(t('phApp')) + '" value="' + esc(state.lastApp) + '" required>' +
+          '<input id="lockApp" name="app" type="text" list="appOptions" maxlength="64" autocomplete="off" placeholder="' + esc(t('phApp')) + '" value="' + esc(appInputLabel(state.lastApp)) + '" required>' +
           '<datalist id="appOptions">' + options + '</datalist>' +
           '<span class="h-hint">' + esc(t('appHint')) + '</span>' +
         '</div>' +
@@ -3886,7 +3906,7 @@
     if (app !== rawApp) {
       state.lastApp = app;
       const appInput = $('#lockApp');
-      if (appInput) appInput.value = app;
+      if (appInput) appInput.value = appInputLabel(app);
     }
     // 把国家/地区输入框规范为「名称 (+区号)」，避免锁号重绘后仍显示手输的别名（如 81）
     state.countryText = '';
@@ -4673,6 +4693,7 @@
         if (e.target.id !== 'lockApp') return;
         const resolved = resolveAppInput(e.target.value);
         state.lastApp = resolved;
+        if (resolved && appInputLabel(resolved) !== e.target.value.trim()) e.target.value = appInputLabel(resolved);
         const hit = (state.apps || []).find((a) => String(a.app || '').toLowerCase() === resolved.toLowerCase());
         if (hit && /\+44|\bUK\b|英国/i.test(String(hit.name || '')) && (!state.lastCountry || state.lastCountry === 'US')) {
           state.lastCountry = 'GB';
