@@ -3507,7 +3507,7 @@
           '<input id="appsSearch" class="apps-search" type="search" autocomplete="off" placeholder="' + esc(t('appsSearchPh')) + '" value="' + esc(state.appsQuery || '') + '" aria-label="' + esc(t('appsSearchPh')) + '">' +
           '<span class="apps-count" id="appsCount"></span>' +
         '</div>' +
-        '<div class="apps-grid" id="appsGrid"></div>' +
+        '<div class="apps-grid apps-grid-scroll" id="appsGrid"></div>' +
         '<div class="apps-more" id="appsMore"></div>';
     }
     return toolbar + body;
