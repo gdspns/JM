@@ -3076,9 +3076,29 @@ function handleAdminList(req, res, url, kind) {
   let list = [];
   let extra = {};
   if (kind === 'users') {
-    const totalBalanceFen = db.users.reduce((n, u) => n + Number((u && u.balanceFen) || 0), 0);
-    extra = { total: db.users.length, totalBalanceFen, totalBalanceText: fenYuan(totalBalanceFen) };
-    list = db.users.map((u) => {
+    const all = (db.users || []).filter(Boolean);
+    const balOf = (u) => Number((u && u.balanceFen) || 0);
+    const filterRaw = String(url.searchParams.get('filter') || 'all').trim();
+    let filter = filterRaw;
+    if (['all', 'balance', 'zero', 'suspended'].indexOf(filter) === -1) filter = 'all';
+    const counts = {
+      all: all.length,
+      balance: all.filter((u) => balOf(u) > 0).length,
+      zero: all.filter((u) => balOf(u) <= 0).length,
+      suspended: all.filter((u) => u.status === 'suspended').length
+    };
+    const picked = filter === 'balance' ? all.filter((u) => balOf(u) > 0)
+      : filter === 'zero' ? all.filter((u) => balOf(u) <= 0)
+      : filter === 'suspended' ? all.filter((u) => u.status === 'suspended')
+      : all;
+    const totalBalanceFen = all.reduce((n, u) => n + balOf(u), 0);
+    const filteredBalanceFen = picked.reduce((n, u) => n + balOf(u), 0);
+    extra = {
+      total: all.length, filter, counts,
+      totalBalanceFen, totalBalanceText: fenYuan(totalBalanceFen),
+      filteredBalanceFen, filteredBalanceText: fenYuan(filteredBalanceFen)
+    };
+    list = picked.map((u) => {
       const p = userPresence(u.id);
       return Object.assign(publicUser(u), { activeNumbers: activeOwnerCount(u.id), online: p.online, lastSeenAt: p.lastSeenAt, lastSeenText: p.lastSeenText });
     }).sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
@@ -3122,6 +3142,24 @@ async function handleAdminOrder(req, res, body, action) {
   }
   audit(order.userId, 'order_' + action, `订单 ${order.id} ${action}`, req);
   sendJson(res, 200, { ok: true });
+}
+/** 后台删除用户：有持有中的号码或待处理充值订单时禁止删除；删除后历史订单/流水保留用于对账 */
+function handleAdminUserDelete(req, res, body) {
+  requireAdmin(req);
+  const userId = String((body && body.userId) || '').trim();
+  const user = db.users.find((u) => u && u.id === userId);
+  if (!user) throw new ApiError(404, 'user_not_found', '用户不存在');
+  const activeNumbers = activeOwnerCount(user.id);
+  if (activeNumbers > 0) throw new ApiError(409, 'user_has_active_numbers', `该用户还有 ${activeNumbers} 个持有中的号码，请等待号码释放后再删除`);
+  const pendingOrders = db.orders.filter((o) => o && o.userId === user.id && o.status === 'pending' && !isDeletedOrder(o)).length;
+  if (pendingOrders > 0) throw new ApiError(409, 'user_has_pending_orders', `该用户还有 ${pendingOrders} 笔待处理充值订单，请先处理后再删除`);
+  clearUserPresence(user.id);
+  mutate((s) => {
+    s.users = (s.users || []).filter((u) => u && u.id !== user.id);
+    for (const [k, sess] of Object.entries(s.sessions || {})) if (sess && sess.userId === user.id) delete s.sessions[k];
+  });
+  audit(user.id, 'admin_delete_user', `管理员删除用户 ${user.email}（${user.id}），余额 ${fenYuan(Number(user.balanceFen || 0))} 一并清除；历史订单与流水保留`, req);
+  sendJson(res, 200, { ok: true, deleted: user.id });
 }
 function handleAdminUser(req, res, body, action) {
   requireAdmin(req);
@@ -6547,6 +6585,7 @@ async function handleApi(req, res, url) {
     'POST /api/admin/user/activate': async () => handleAdminUser(req, res, await bodyFor(), 'activate'),
     'POST /api/admin/user/adjust': async () => handleAdminUser(req, res, await bodyFor(), 'adjust'),
     'POST /api/admin/user/create': async () => handleAdminUserCreate(req, res, await bodyFor()),
+    'POST /api/admin/user/delete': async () => handleAdminUserDelete(req, res, await bodyFor()),
     'GET /api/admin/user/detail': () => handleAdminUserDetail(req, res, url),
     'POST /api/admin/user/reset-password': async () => handleAdminUserResetPassword(req, res, await bodyFor()),
     'POST /api/admin/order/query': async () => handleAdminOrderQuery(req, res, await bodyFor()),

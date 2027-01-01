@@ -20,6 +20,7 @@
     autoRefreshMs: 30000,
     autoRefreshTimer: null,
     usersPollTimer: null,
+    usersFilter: 'all',
     ordersRange: { preset: 'all', from: '', to: '' },
     ordersUser: '',
     ledgerRange: { preset: 'all', from: '', to: '' },
@@ -29,7 +30,7 @@
   };
   const TITLES = {
     overview: ['总览', '运营数据与系统状态'],
-    users: ['用户管理', '创建账号、启停、调整余额、重置密码，查看在线状态（在线状态每 15 秒自动刷新）'],
+    users: ['用户管理', '创建/删除账号、启停、调整余额、重置密码，按全部/有余额/无余额/已停用分类查看（在线状态每 15 秒自动刷新）'],
     orders: ['充值订单', '订单确认与支付宝官方查单，支持单选/多选删除与按日期统计收入（已删除不计入）'],
     ledger: ['流水对账', '消费与充值流水，支持单选/多选删除、导出 CSV 与日/月/年/总成本收益统计（已删除不计入）'],
     audit: ['审计日志', '关键操作记录'],
@@ -207,7 +208,14 @@
   }
 
   async function renderUsers() {
-    const d = await api('/api/admin/users?limit=300');
+    const flt = state.usersFilter || 'all';
+    const qs = new URLSearchParams();
+    qs.set('limit', '500');
+    if (flt !== 'all') qs.set('filter', flt);
+    const d = await api('/api/admin/users?' + qs.toString());
+    const cnt = d.counts || {};
+    const filterLabel = { all: '全部用户', balance: '有余额', zero: '无余额', suspended: '已停用' }[flt] || '全部用户';
+    const fbtn = (f, label, n) => `<button class="btn sm ${flt === f ? 'primary' : ''}" data-action="users-filter" data-filter="${f}">${label} (${Number(n || 0)})</button>`;
     const rows = d.users.map((u) => `<tr>
       <td class="mono">${esc(u.id)}</td><td>${esc(u.email)}</td><td>${esc(u.nickname)}</td>
       <td>${yuan(u.balanceFen)}</td><td>${statusTag(u.status)}<span data-presence-id="${esc(u.id)}"> ${presenceTag(u.online, u.lastSeenText)}</span></td>
@@ -218,12 +226,18 @@
           ? `<button class="btn sm danger" data-action="user-suspend" data-id="${esc(u.id)}">停用</button>`
           : `<button class="btn sm" data-action="user-activate" data-id="${esc(u.id)}">启用</button>`}
         <button class="btn sm" data-action="user-reset" data-id="${esc(u.id)}" data-email="${esc(u.email)}">重置密码</button>
+        <button class="btn sm danger" data-action="user-delete" data-id="${esc(u.id)}" data-email="${esc(u.email)}" data-balance="${esc(yuan(u.balanceFen))}">删除</button>
       </td></tr>`).join('');
+    const emptyText = flt === 'balance' ? '暂无有余额的用户' : flt === 'zero' ? '暂无无余额的用户' : flt === 'suspended' ? '暂无已停用的用户' : '暂无用户';
     $('#content').innerHTML = `
       <div class="panel"><h2>用户列表 <button class="btn primary sm" data-action="create-user">＋ 创建用户</button></h2>
-        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。状态列的「在线 / 离线」按前台页面心跳判断（30 秒一次，超过 90 秒无心跳即离线），鼠标悬停可看最后活跃时间。余额列标题后的「合计」为全部用户当前余额之和（充值未消费部分，属预收款，不计入网站收益）。</p>
+        <p class="hint">创建用户时可设置初始余额，并选择是否发送开通邮件；验证码邮件由注册/验证流程自动发送。状态列的「在线 / 离线」按前台页面心跳判断（30 秒一次，超过 90 秒无心跳即离线），鼠标悬停可看最后活跃时间。余额列标题后的「合计」为全部用户当前余额之和（充值未消费部分，属预收款，不计入网站收益）。点击「删除」会移除账号并清除余额（不可恢复），持有中的号码或待处理订单需先处理；历史充值订单与流水保留用于对账。</p>
+        <div class="toolbar">
+          ${fbtn('all', '全部用户', cnt.all)}${fbtn('balance', '有余额', cnt.balance)}${fbtn('zero', '无余额', cnt.zero)}${fbtn('suspended', '已停用', cnt.suspended)}
+          <span class="hint" style="margin:0 0 0 auto">当前分类：${esc(filterLabel)} · ${d.users.length} 人 · 余额合计 ${esc(d.filteredBalanceText || yuan(0))}（全部用户余额合计 ${esc(d.totalBalanceText || yuan(0))}）</span>
+        </div>
         <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额<span class="th-total">合计 ${esc(d.totalBalanceText || yuan(0))}</span></th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody></table></div>
+        <tbody>${rows || `<tr><td colspan="8">${empty(emptyText)}</td></tr>`}</tbody></table></div>
       </div>`;
     clearInterval(state.usersPollTimer);
     state.usersPollTimer = setInterval(() => {
@@ -234,7 +248,7 @@
   /** 只刷新用户列表「状态」列里的在线/离线标签，不重绘整张表 */
   async function refreshUserPresence() {
     try {
-      const d = await api('/api/admin/users?limit=300');
+      const d = await api('/api/admin/users?limit=500');
       const map = {};
       (d.users || []).forEach((u) => { map[u.id] = u; });
       document.querySelectorAll('[data-presence-id]').forEach((el) => {
@@ -1041,6 +1055,16 @@
           } });
           closeModal(); toast('用户已创建，初始密码：' + d.initialPassword, 'good'); render();
         });
+      } else if (action === 'users-filter') {
+        state.usersFilter = el.dataset.filter || 'all';
+        await render();
+      } else if (action === 'user-delete') {
+        const email = el.dataset.email || id;
+        const bal = el.dataset.balance || yuan(0);
+        if (!window.confirm(`确定删除用户 ${email} 吗？\n\n删除后：\n· 该账号无法再登录，并从用户列表移除；\n· 余额 ${bal} 一并清除，不可恢复；\n· 历史充值订单和流水保留，不影响对账统计。\n\n若用户还有持有中的号码或待处理充值订单，需先处理后再删除。`)) return;
+        await api('/api/admin/user/delete', { method: 'POST', body: { userId: id } });
+        toast('用户已删除', 'good');
+        await render();
       } else if (action === 'user-detail') { return userDetail(id); }
       else if (action === 'user-suspend' || action === 'user-activate') {
         await api('/api/admin/user/' + (action === 'user-suspend' ? 'suspend' : 'activate'), { method: 'POST', body: { userId: id } });
