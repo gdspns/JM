@@ -4003,7 +4003,7 @@ function handleAdminUserDetail(req, res, url) {
     ok: true,
     user: publicUser(user),
     presence: userPresence(user.id),
-    numbers: db.numbers.filter((n) => n.ownerId === user.id).slice(-30).reverse(),
+    numbers: db.numbers.filter((n) => n && n.ownerId === user.id && n.to === null).slice(-30).reverse(),
     orders: db.orders.filter((o) => o.userId === user.id && !isDeletedOrder(o)).slice().reverse().slice(0, 30),
     ledger: db.ledger.filter((l) => l.userId === user.id && !isDeletedLedger(l)).slice().reverse().slice(0, 30),
     messages: db.messages.filter((m) => m.ownerId === user.id).slice().reverse().slice(0, 30)
@@ -4506,10 +4506,68 @@ function sweepIdleUnsubscribedWebNumbers() {
   }
   return released.length;
 }
-/** 网页端号码生命周期清理：到期自动释放 + 未订阅且未收到短信的闲置自动释放 */
+/** 已释放号码自动清理的保留时长：默认 24 小时，可用 RELEASED_NUMBER_RETENTION_MS 覆盖（毫秒，仅测试/运维用） */
+const RELEASED_NUMBER_RETENTION_MS = (() => {
+  const raw = process.env.RELEASED_NUMBER_RETENTION_MS;
+  if (raw === undefined || raw === '') return 24 * 60 * 60 * 1000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 24 * 60 * 60 * 1000;
+})();
+const RELEASED_NUMBER_PURGE_MAX = 200;
+/** 记录被释放的时间（取 to / releasedAt / expiredAt / unsubscribedAt 中最晚的有效值） */
+function releasedNumberAt(rec) {
+  const vals = [rec.to, rec.releasedAt, rec.expiredAt, rec.unsubscribedAt]
+    .map((v) => Number(v || 0)).filter((v) => Number.isFinite(v) && v > 0);
+  return vals.length ? Math.max.apply(null, vals) : 0;
+}
+/** 是否仍处于可恢复有效期（取消订阅后未到期的号码可从「订阅记录」恢复，需保留原记录，不能清理） */
+function releasedNumberRestorable(rec, now) {
+  if (rec.releasedReason) return false; // 到期/闲置/上游失效等自动释放记录不可恢复
+  const exp = Math.max(Number(rec.expiresAt || 0), Number(rec.nextPaymentAt || 0));
+  return exp > now;
+}
+/**
+ * 自动清理已释放的号码记录（to !== null），保留：
+ *  - 所有持有中的号码（to === null）—— 无论何时都绝不清理；
+ *  - 同号码仍有其他持有中记录（任何用户）的旧记录；
+ *  - 取消订阅后仍在有效期内、可从「订阅记录」恢复的号码；
+ *  - 释放未满保留时长的记录（默认 24 小时，便于排查）。
+ */
+function purgeReleasedNumbers() {
+  const now = Date.now();
+  const cut = now - RELEASED_NUMBER_RETENTION_MS;
+  const due = [];
+  for (const n of db.numbers) {
+    if (!n || n.id === undefined || n.to === null) continue;
+    const at = releasedNumberAt(n);
+    if (!at || at > cut) continue;
+    if (releasedNumberRestorable(n, now)) continue;
+    due.push(n.id);
+    if (due.length >= RELEASED_NUMBER_PURGE_MAX) break;
+  }
+  if (!due.length) return 0;
+  const ids = new Set(due);
+  let removed = 0;
+  mutate((s) => {
+    // 在最新状态中再次确认：只清理已释放记录，且该号码当前没有任何持有中的记录（任何用户）
+    const activePhones = new Set();
+    for (const n of s.numbers) if (n && n.to === null && n.phone) activePhones.add(normPhone(n.phone));
+    s.numbers = s.numbers.filter((n) => {
+      if (!n || !ids.has(n.id)) return true;
+      if (n.to === null) return true;
+      if (activePhones.has(normPhone(n.phone))) return true;
+      if (releasedNumberRestorable(n, now)) return true;
+      removed++;
+      return false;
+    });
+  });
+  return removed;
+}
+/** 网页端号码生命周期清理：到期自动释放 + 未订阅且未收到短信的闲置自动释放 + 清理已释放的旧记录 */
 function sweepWebNumbersLifecycle() {
   sweepExpiredWebNumbers();
   sweepIdleUnsubscribedWebNumbers();
+  purgeReleasedNumbers();
 }
 /**
  * 接口通道（US/GB 第三方 API 号）与上游持有列表对账：
