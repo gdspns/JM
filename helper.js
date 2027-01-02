@@ -156,7 +156,7 @@
       lockUnlocked: '充值已到账，完整号码已显示',
       smsLimitedTip: '余额不足，还有短信未能显示；请充值后刷新查看。',
 
-      numbersDesc: '仅展示你名下未过期的号码（用户之间相互隔离，其他用户的号码不会出现在这里）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
+      numbersDesc: '仅展示你名下未过期的号码（如需保留号码，点击号码查看号码是否已经订阅）。点击号码可查看详情、接收验证码或取消订阅（停止自动续费）。',
       numbersTabNumbers: '我的号码',
       numbersTabHistory: '订阅记录',
       historyDesc: '记录每月的订阅 / 删除号码操作。取消订阅后号码会移入这里并停止接收验证码，未到期前可点击「恢复号码」继续使用。',
@@ -496,7 +496,7 @@
       lockUnlocked: 'Recharge received — full number revealed',
       smsLimitedTip: 'Insufficient balance: some messages are hidden. Recharge and refresh to view them.',
 
-      numbersDesc: 'Only unexpired numbers owned by you are shown (users are isolated from each other). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
+      numbersDesc: 'Only unexpired numbers owned by you are shown (to keep a number, click it to check whether it is subscribed). Click a number for details, to receive codes or to cancel the subscription (stop auto-renewal).',
       numbersTabNumbers: 'My Numbers',
       numbersTabHistory: 'Subscription Records',
       historyDesc: 'Monthly subscription / deletion records. After cancelling, the number moves here and stops receiving codes; before it expires you can restore it with "Restore number".',
