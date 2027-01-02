@@ -148,6 +148,7 @@ const ADMIN_SESSION_COOKIE = 'jm_admin_session';
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const adminLoginFailures = new Map();
 const MAX_BODY = 64 * 1024;
+const MAX_RESTORE_BODY = 64 * 1024 * 1024;
 const MAX_CALLBACK_BODY = 256 * 1024;
 const MAX_MESSAGES_PER_OWNER = 200;
 const MAX_MESSAGES_TOTAL = 20000;
@@ -2849,6 +2850,114 @@ function handleAdminOverview(req, res) {
     consumedFen: consumed, consumedText: fenYuan(consumed),
     pendingOrders: db.orders.filter((o) => o && o.status === 'pending' && !isDeletedOrder(o)).length,
     arrearsUsers: db.users.filter((u) => u.arrears).length,
+    store: store.kind
+  });
+}
+/* ------------------------------------------------------------------ *
+ * 后台数据备份与恢复：导出/导入数据库内的全部业务数据与设置
+ *  - 备份内容：用户、号码、短信、余额流水、充值订单、验证码记录、KYC、审计、
+ *    访客、管理员账号、平台原价、调价记录、settings（资费/额度/邮件/支付宝/
+ *    虚拟币/PingMe/平台备注与隐藏设置等所有后台配置）。
+ *  - 不包含 sessions / adminSessions（临时登录态）：恢复时清空全部用户会话，
+ *    后台只保留当前操作管理员的登录态，避免把旧会话写回数据库。
+ * ------------------------------------------------------------------ */
+const BACKUP_FORMAT = 'jm-admin-backup';
+const BACKUP_VERSION = 1;
+const BACKUP_COLLECTIONS = ['users', 'numbers', 'messages', 'ledger', 'orders', 'codeLog', 'kyc', 'audit', 'visitors', 'admins', 'appPrices', 'priceChanges'];
+function adminBackupCounts(data) {
+  const counts = {};
+  for (const key of BACKUP_COLLECTIONS) counts[key] = Array.isArray(data && data[key]) ? data[key].length : 0;
+  return counts;
+}
+function adminBackupFileName() {
+  const d = new Date(Date.now() + ADMIN_TZ_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, '0');
+  return `jm-backup-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}.json`;
+}
+function buildAdminBackup() {
+  const data = {};
+  for (const key of BACKUP_COLLECTIONS) data[key] = Array.isArray(db[key]) ? db[key] : [];
+  data.settings = (db.settings && typeof db.settings === 'object' && !Array.isArray(db.settings)) ? db.settings : {};
+  const doc = {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    store: store.kind,
+    counts: adminBackupCounts(data),
+    data
+  };
+  return JSON.parse(JSON.stringify(doc));
+}
+/** GET /api/admin/backup：下载当前后台全量数据备份（需要管理员账号登录） */
+function handleAdminBackupExport(req, res) {
+  const auth = requireAdminAccount(req);
+  const doc = buildAdminBackup();
+  audit(auth.adminId, 'admin_backup', `导出后台数据备份（用户 ${doc.counts.users}、订单 ${doc.counts.orders}、流水 ${doc.counts.ledger}、号码 ${doc.counts.numbers}）`, req);
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${adminBackupFileName()}"`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(JSON.stringify(doc));
+}
+/** 校验备份文件结构与各集合记录（返回 data 引用） */
+function validateAdminBackup(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new ApiError(400, 'invalid_backup', '备份文件内容不是有效的备份数据');
+  if (doc.format !== BACKUP_FORMAT) throw new ApiError(400, 'invalid_backup', '备份文件格式不匹配：不是本系统导出的备份文件');
+  if (Number(doc.version) !== BACKUP_VERSION) throw new ApiError(400, 'invalid_backup', `不支持的备份版本：${String(doc.version || '未知')}`);
+  const data = doc.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError(400, 'invalid_backup', '备份文件缺少数据内容');
+  for (const key of BACKUP_COLLECTIONS) {
+    if (!Array.isArray(data[key])) throw new ApiError(400, 'invalid_backup', `备份文件缺少数据集合：${key}`);
+    for (const item of data[key]) {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || item.id === undefined || item.id === null || String(item.id) === '') {
+        throw new ApiError(400, 'invalid_backup', `备份文件中的 ${key} 记录格式不正确（缺少 id）`);
+      }
+    }
+  }
+  if (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings)) {
+    throw new ApiError(400, 'invalid_backup', '备份文件缺少设置内容（settings）');
+  }
+  return data;
+}
+/** POST /api/admin/restore：用备份文件覆盖当前全部后台数据（不可撤销） */
+async function handleAdminRestore(req, res) {
+  const auth = requireAdminAccount(req);
+  const body = await readJsonBody(req, MAX_RESTORE_BODY);
+  if (String(body.confirm || '') !== 'RESTORE') throw new ApiError(400, 'restore_confirm_required', '缺少恢复确认标记，请在后台确认后再恢复');
+  const data = validateAdminBackup(body.backup);
+  const snapshot = JSON.parse(JSON.stringify(data));
+  const currentAdmin = auth.admin;
+  const exportedAt = String((body.backup && body.backup.exportedAt) || '');
+  let preservedAdmin = false;
+  mutate((s) => {
+    for (const key of BACKUP_COLLECTIONS) s[key] = snapshot[key];
+    s.settings = snapshot.settings;
+    // 恢复后所有前台用户会话失效；后台只保留当前正在操作的管理员的会话
+    s.sessions = {};
+    const currentSess = s.adminSessions && auth.key ? s.adminSessions[auth.key] : null;
+    s.adminSessions = {};
+    if (currentSess) s.adminSessions[auth.key] = currentSess;
+    // 防止恢复旧备份后无法进入后台：备份里没有当前管理员或该账号已被停用时，保留/启用当前管理员账号
+    const idx = s.admins.findIndex((a) => a && (a.id === currentAdmin.id || a.email === currentAdmin.email));
+    if (idx === -1) {
+      s.admins.push(Object.assign({}, currentAdmin));
+      preservedAdmin = true;
+    } else if (s.admins[idx].status !== 'active') {
+      s.admins[idx].status = 'active';
+      s.admins[idx].updatedAt = Date.now();
+      preservedAdmin = true;
+    }
+  });
+  const counts = adminBackupCounts(snapshot);
+  audit(auth.adminId, 'admin_restore', `从备份恢复后台数据（备份时间 ${exportedAt || '未知'}；用户 ${counts.users}、订单 ${counts.orders}、流水 ${counts.ledger}、号码 ${counts.numbers}）`, req);
+  sendJson(res, 200, {
+    ok: true,
+    restoredAt: new Date().toISOString(),
+    exportedAt,
+    counts,
+    preservedAdmin,
     store: store.kind
   });
 }
@@ -6560,6 +6669,8 @@ async function handleApi(req, res, url) {
     'GET /api/admin/session': () => handleAdminSession(req, res),
     'POST /api/admin/logout': () => handleAdminLogout(req, res),
     'GET /api/admin/overview': () => handleAdminOverview(req, res),
+    'GET /api/admin/backup': () => handleAdminBackupExport(req, res),
+    'POST /api/admin/restore': async () => handleAdminRestore(req, res),
     'GET /api/admin/config': () => handleAdminConfig(req, res),
     'GET /api/admin/prices': () => handleAdminPrices(req, res, url),
     'GET /api/admin/prices/status': () => handleAdminPricesStatus(req, res),

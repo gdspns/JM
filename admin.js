@@ -204,6 +204,15 @@
           <div class="status-item"><b>PingMe 验证码接口 ${ready(c.pingme.configured)}</b><span>接口地址：${esc(c.pingme.base)}<br>回调 Token：${c.pingme.hasCallbackToken ? '已设置' : '未设置'}</span></div>
         </div>
         <p class="hint">生产上线检查项：在「账号安全」修改初始管理员密码 · MAIL_DRIVER 改为 smtp/webhook · 支付宝回调设为公网 HTTPS 地址 · PUBLIC_BASE_URL 与 HOST 正确配置 · 用户协议与隐私政策可访问。</p>
+      </div>
+      <div class="panel">
+        <h2>数据备份与恢复</h2>
+        <p class="hint">「备份数据」会把后台全部数据导出为 JSON 文件：资费与额度、邮件 / 支付宝 / 虚拟币 / PingMe 等所有设置，管理员账号，用户、号码、短信记录、充值订单、余额流水、平台原价与备注 / 隐藏设置、审计日志与访客记录（临时登录会话不导出）。备份文件包含账号密码哈希与各类密钥，请妥善保管。<br>「恢复数据」会先校验备份文件，再用它<strong style="color:var(--danger)">覆盖当前全部后台数据且不可撤销</strong>；恢复后所有前台用户与其他管理员需重新登录，当前管理员保持登录，备份中的设置立即生效。</p>
+        <div class="toolbar">
+          <button class="btn primary" data-action="backup-download">备份数据</button>
+          <button class="btn danger" data-action="backup-restore">恢复数据</button>
+          <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none">
+        </div>
       </div>`;
   }
 
@@ -1038,6 +1047,31 @@
     } catch (err) { toast(err.message, 'bad'); }
   }
 
+  /** 读取用户选择的备份文件 → 显示恢复确认弹窗 → 校验确认文字后调用恢复接口 */
+  async function handleRestoreFile(file) {
+    if (file.size > 64 * 1024 * 1024) throw new Error('备份文件超过 64MB 上限');
+    let parsed;
+    try { parsed = JSON.parse(await file.text()); } catch (_) { throw new Error('文件不是有效的 JSON 备份文件'); }
+    if (!parsed || parsed.format !== 'jm-admin-backup' || !parsed.data) throw new Error('不是本系统导出的备份文件');
+    const d = parsed.data;
+    const cnt = (k) => Array.isArray(d[k]) ? d[k].length : 0;
+    const exportedRaw = parsed.exportedAt ? Date.parse(parsed.exportedAt) : 0;
+    const exported = exportedRaw ? fmtTime(exportedRaw) : '未知';
+    const sizeKb = (file.size / 1024).toFixed(1);
+    openModal('恢复数据', '请核对备份文件内容；恢复会覆盖当前全部后台数据，且不可撤销。', `
+      <div class="hint" style="margin:0 0 10px">文件：${esc(file.name)}（${esc(sizeKb)} KB）<br>备份时间：${esc(exported)}<br>包含：用户 ${cnt('users')} 人 · 充值订单 ${cnt('orders')} 条 · 余额流水 ${cnt('ledger')} 条 · 号码 ${cnt('numbers')} 个 · 短信 ${cnt('messages')} 条 · 管理员 ${cnt('admins')} 个 · 平台价格 ${cnt('appPrices')} 条</div>
+      <p class="hint" style="margin:0 0 10px">恢复后：前台用户与其他管理员需重新登录，当前管理员保持登录；资费、邮件、支付宝、虚拟币、PingMe 等设置立即按备份生效。</p>
+      <div class="field"><label>请输入「确认恢复」以继续</label><input id="restoreConfirmInput" style="width:100%" autocomplete="off" placeholder="确认恢复"></div>`, async () => {
+      const typed = ($('#restoreConfirmInput') && $('#restoreConfirmInput').value || '').trim();
+      if (typed !== '确认恢复') throw new Error('请输入「确认恢复」后再执行');
+      const resp = await api('/api/admin/restore', { method: 'POST', body: { confirm: 'RESTORE', backup: parsed } });
+      closeModal();
+      const c = resp.counts || {};
+      toast(`数据已恢复：用户 ${Number(c.users || 0)} 人、订单 ${Number(c.orders || 0)} 条、流水 ${Number(c.ledger || 0)} 条`, 'good');
+      await render();
+    });
+  }
+
   async function onAction(action, el) {
     const id = el.dataset.id || '';
     try {
@@ -1355,6 +1389,32 @@
         const next = el.dataset.next === 'suspend' ? 'suspend' : 'activate';
         await api('/api/admin/admins/status', { method: 'POST', body: { adminId: id, action: next } });
         toast(next === 'suspend' ? '管理员已停用' : '管理员已启用', 'good'); render();
+      } else if (action === 'backup-download') {
+        const resp = await fetch('/api/admin/backup', { credentials: 'same-origin' });
+        if (resp.status === 401) {
+          state.authed = false; showLogin();
+          throw new Error('登录已失效，请重新登录');
+        }
+        if (!resp.ok) {
+          let msg = '备份失败 HTTP ' + resp.status;
+          try { const j = await resp.json(); if (j && j.message) msg = j.message; } catch (_) { /* ignore */ }
+          throw new Error(msg);
+        }
+        const blob = await resp.blob();
+        const cd = resp.headers.get('content-disposition') || '';
+        const m = /filename="?([^";]+)"?/i.exec(cd);
+        const name = (m && m[1]) || ('jm-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast('备份文件已下载，请妥善保管', 'good');
+      } else if (action === 'backup-restore') {
+        const input = $('#backupFileInput');
+        if (input) { input.value = ''; input.click(); }
       } else if (action === 'goto-channels') {
         state.section = 'channels'; render();
       } else if (action === 'prices-sync') {
@@ -1460,6 +1520,12 @@
       state.pricesCountry = e.target.value || '';
       state.pricesPage = 0;
       render();
+    }
+    if (e.target && e.target.id === 'backupFileInput') {
+      const input = e.target;
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (file) handleRestoreFile(file).catch((err) => toast('读取备份文件失败：' + err.message, 'bad'));
     }
     if (e.target && e.target.id === 'orderCheckAll') {
       document.querySelectorAll('[data-order-check]').forEach((c) => { c.checked = e.target.checked; });

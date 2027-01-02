@@ -75,7 +75,7 @@ node server.js           # 默认 http://127.0.0.1:3000
 - 后台「邮件与支付 → 虚拟币收款」支持三种方式独立开关、收款地址校验（TRON `T` 开头 34 位 / BSC `0x` 开头 40 位十六进制）、汇率模式（实时/手动）、兜底汇率、TronGrid API Key（可选，不回显）、BSC RPC 节点（可选，需 https）、「刷新币安汇率」与「用最后一次实时汇率填入兜底汇率」；不提供手续费配置项。
 
 ### 管理后台
-`/admin.html` 提供总览、用户管理（创建/删除/启停/调额/详情，重置密码在用户详情的抽屉内；支持按「全部用户 / 有余额 / 无余额 / 已停用」分类查看并显示各分类人数与余额合计；删除用户会移除账号、清除余额并注销会话，持有中的号码或待处理充值订单需先处理，历史充值订单与流水保留用于对账；状态列在「正常/停用」标签后显示「在线/离线」标签，在线按前台 30 秒心跳、90 秒内有活动判定，悬停可看最后在线时间（离线后仍保留最后在线时间），列表每 15 秒自动刷新在线标签）、充值订单（支付宝查单/虚拟币链上查单、单选/多选批量删除、按邮箱/昵称/用户ID 搜索用户记录、今日/本月/今年/总收入卡片与自定义日期范围查看，已删除订单不计入）、流水对账（单选/多选批量删除、按邮箱/昵称/用户ID 搜索用户记录、今日/本月/今年/总计的 PingMe 原价成本/用户消费/网站收益统计，支持自定义日期筛选与 CSV 导出，已删除流水不计入；收益只按已消费部分计算，用户预存余额属预收款不计入收益，合计显示在用户管理「余额」列标题后）、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
+`/admin.html` 提供总览、用户管理（创建/删除/启停/调额/详情，重置密码在用户详情的抽屉内；支持按「全部用户 / 有余额 / 无余额 / 已停用」分类查看并显示各分类人数与余额合计；删除用户会移除账号、清除余额并注销会话，持有中的号码或待处理充值订单需先处理，历史充值订单与流水保留用于对账；状态列在「正常/停用」标签后显示「在线/离线」标签，在线按前台 30 秒心跳、90 秒内有活动判定，悬停可看最后在线时间（离线后仍保留最后在线时间），列表每 15 秒自动刷新在线标签）、充值订单（支付宝查单/虚拟币链上查单、单选/多选批量删除、按邮箱/昵称/用户ID 搜索用户记录、今日/本月/今年/总收入卡片与自定义日期范围查看，已删除订单不计入）、流水对账（单选/多选批量删除、按邮箱/昵称/用户ID 搜索用户记录、今日/本月/今年/总计的 PingMe 原价成本/用户消费/网站收益统计，支持自定义日期筛选与 CSV 导出，已删除流水不计入；收益只按已消费部分计算，用户预存余额属预收款不计入收益，合计显示在用户管理「余额」列标题后）、审计日志、访客记录（IP、地区、访问时间、停留时间、访问页面、来源应用、设备，支持单条删除与自动刷新）、资费额度设置、账号安全（修改自己的密码、新增/停用/重置其他管理员）、邮件/支付宝/虚拟币收款配置状态；总览页提供「备份数据 / 恢复数据」，可导出/导入包含全部配置、用户、充值订单、余额流水、号码、短信、管理员与平台原价等数据的 JSON 备份（恢复为整库覆盖，不可撤销，恢复后前台用户与其他管理员需重新登录）。管理员账号密码与登录会话都保存在数据库（`jm_admins` / `jm_admin_sessions`），密码为 scrypt 加盐哈希；登录成功后下发 HttpOnly 会话 Cookie（12 小时，重启不掉线），失败 8 次/15 分钟锁定。旧的 `ADMIN_TOKEN`（Header `x-admin-token`）继续兼容，方便脚本调用。
 
 访客记录由前台公开页的 `assets/visitor-track.js` 采集（访问/心跳/离开事件上报 `POST /api/track`），后台不记录；IP 优先取 Cloudflare `CF-Connecting-IP`，地区优先用 `CF-IPCountry` 并异步补全，停留时间按心跳累计，最多保留 3000 条会话记录。后台顶部「自动刷新」按钮可开关定时刷新（10/30/60 秒），访客记录页开启时只增量刷新列表，不打断操作。
 
@@ -219,6 +219,7 @@ server {
 - `POST /api/admin/password`（body `{currentPassword,newPassword}`，修改当前登录管理员密码并使其他设备会话失效）
 - `GET /api/admin/admins`、`POST /api/admin/admins`（新增管理员）、`POST /api/admin/admins/reset-password`、`POST /api/admin/admins/status`（启用/停用）
 - `GET /api/admin/overview`、`GET /api/admin/config`（邮件/支付/PingMe 配置状态，密钥不下发）
+- `GET /api/admin/backup`（总览页「备份数据」，需管理员账号登录；下载 JSON 备份，内容含 `users/numbers/messages/ledger/orders/codeLog/kyc/audit/visitors/admins/appPrices/priceChanges/settings` 全部业务数据与设置，不含临时登录会话 `sessions/adminSessions`）、`POST /api/admin/restore`（总览页「恢复数据」，body `{confirm:"RESTORE", backup: <备份文件 JSON>}`，请求体上限 64MB，需管理员账号登录；严格校验 `format="jm-admin-backup"`、`version=1` 及各集合记录含 `id` 后，在单次 `mutate` 内整体覆盖全部数据与设置：清空前台用户会话、后台仅保留当前管理员会话并确保当前管理员账号存在且启用、备份中的设置立即重新注入邮件/支付宝模块，并记审计 `admin_backup` / `admin_restore`）
 - `GET /api/admin/users`（支持 `filter=all|balance|zero|suspended`，返回 `counts` 分类人数、`filteredBalanceText` 当前分类余额合计与 `totalBalanceText` 全部用户余额合计）、`/orders`、`/ledger`、`/audit`
 - `POST /api/admin/order/confirm`、`/order/reject`（历史人工订单与虚拟币待支付订单可用；虚拟币确认前会先查链上，命中则按链上交易入账；支付宝订单不可人工确认，body `{orderId}`）
 - `POST /api/admin/order/query`（支付宝官方查单或虚拟币链上查单，body `{orderId}`，返回 `paid/tradeStatus/order/crypto`）
