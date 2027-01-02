@@ -409,7 +409,7 @@
       <td>${esc(a.action)}</td><td>${esc(a.detail)}</td><td>${esc(a.ip)}</td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="panel"><h2>审计日志</h2>
-        <div class="table-wrap"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
+        <div class="table-wrap audit-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="5">${empty('暂无日志')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
