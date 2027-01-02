@@ -384,7 +384,10 @@ function audit(userId, action, detail, req) {
       detail: String(detail || '').slice(0, 300),
       ip: req ? clientIp(req) : '', createdAt: Date.now()
     });
-    if (s.audit.length > 5000) s.audit = s.audit.slice(-5000);
+    if (s.audit.length > 5000) {
+      s.audit.sort((a, b) => adminSortTimeMs(a.createdAt) - adminSortTimeMs(b.createdAt));
+      s.audit = s.audit.slice(-5000);
+    }
   });
 }
 
@@ -3214,7 +3217,7 @@ function handleAdminList(req, res, url, kind) {
   }
   else if (kind === 'orders') list = db.orders.filter((o) => o && !isDeletedOrder(o)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   else if (kind === 'ledger') list = db.ledger.filter((l) => l && !isDeletedLedger(l)).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-  else if (kind === 'audit') list = db.audit.slice().reverse();
+  else if (kind === 'audit') list = db.audit.filter(Boolean).slice().sort((a, b) => adminSortTimeMs(b.createdAt) - adminSortTimeMs(a.createdAt));
   const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
   sendJson(res, 200, Object.assign({ ok: true, [kind]: list.slice(0, limit) }, extra));
 }
