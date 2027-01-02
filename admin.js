@@ -244,7 +244,7 @@
           ${fbtn('all', '全部用户', cnt.all)}${fbtn('balance', '有余额', cnt.balance)}${fbtn('zero', '无余额', cnt.zero)}${fbtn('suspended', '已停用', cnt.suspended)}
           <span class="hint" style="margin:0 0 0 auto">当前分类：${esc(filterLabel)} · ${d.users.length} 人 · 余额合计 ${esc(d.filteredBalanceText || yuan(0))}（全部用户余额合计 ${esc(d.totalBalanceText || yuan(0))}）</span>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额<span class="th-total">合计 ${esc(d.totalBalanceText || yuan(0))}</span></th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
+        <div class="table-wrap list-scroll"><table><thead><tr><th>ID</th><th>邮箱</th><th>昵称</th><th>余额<span class="th-total">合计 ${esc(d.totalBalanceText || yuan(0))}</span></th><th>状态</th><th>号码</th><th>注册时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="8">${empty(emptyText)}</td></tr>`}</tbody></table></div>
       </div>`;
     clearInterval(state.usersPollTimer);
@@ -359,7 +359,7 @@
       <div class="panel"><h2>充值订单 <span class="hint" style="margin:0">已删除 ${Number(st.deletedExcluded || 0)} 笔（不显示、不计入任何收入统计）</span></h2>
         ${dateFilterBar('orders', rg, userQ)}
         <p class="hint">${rangeLine}${userLine}。可勾选多条订单后点「批量删除所选」。删除仅把订单从列表和收入统计中移除（已到账的测试订单也可删除，不会改动用户余额和充值流水）；待处理订单删除前会先核对支付状态。输入邮箱、昵称或用户ID后点「筛选」可只看该用户订单（清空后点「筛选」恢复全部）。</p>
-        <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="orderCheckAll" title="全选"></th><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
+        <div class="table-wrap list-scroll"><table><thead><tr><th style="width:34px"><input type="checkbox" id="orderCheckAll" title="全选"></th><th>订单号</th><th>用户</th><th>充值金额</th><th>方式</th><th>状态</th><th>交易号</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9">${empty('暂无订单')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
@@ -398,7 +398,7 @@
           ${statRow('总计', st.total || {}, rg.preset === 'all' && !userQ)}
           ${(rg.from || rg.to || userQ) ? statRow(rangeLabel, st.range || {}, true) : ''}
         </tbody></table></div>
-        <div class="table-wrap"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ledgerCheckAll" title="全选"></th><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th><th>操作</th></tr></thead>
+        <div class="table-wrap list-scroll"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ledgerCheckAll" title="全选"></th><th>流水号</th><th>用户</th><th>类型</th><th>金额</th><th>余额</th><th>备注</th><th>时间</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9">${empty('暂无流水')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
@@ -409,7 +409,7 @@
       <td>${esc(a.action)}</td><td>${esc(a.detail)}</td><td>${esc(a.ip)}</td></tr>`).join('');
     $('#content').innerHTML = `
       <div class="panel"><h2>审计日志</h2>
-        <div class="table-wrap audit-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
+        <div class="table-wrap list-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="5">${empty('暂无日志')}</td></tr>`}</tbody></table></div>
       </div>`;
   }
@@ -470,7 +470,7 @@
         </span></h2>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0" id="visitorFilterBar"></div>
         <div class="hint">按最近活跃倒序；停留时间由页面心跳与离开事件统计，仅记录前台公开页面，不记录后台。爬虫按 UA 与 IP 段识别具体来源，可筛选真人访客；单条记录可独立删除。</div>
-        <div class="table-wrap" id="visitorTableWrap"><div class="empty">加载中…</div></div>
+        <div class="table-wrap list-scroll" id="visitorTableWrap"><div class="empty">加载中…</div></div>
       </div>`;
     await loadVisitors();
   }
